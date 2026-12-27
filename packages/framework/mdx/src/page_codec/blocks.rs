@@ -131,6 +131,18 @@ fn write_block(w: &mut ByteWriter, block: &Block) -> Result<(), PageCodecError> 
             w.write_u8(9);
             write_component(w, comp)?;
         }
+        Block::Details {
+            summary,
+            blocks,
+            open,
+            line,
+        } => {
+            w.write_u8(10);
+            write_inlines(w, summary)?;
+            write_blocks(w, blocks)?;
+            w.write_bool(*open);
+            write_usize(w, *line)?;
+        }
     }
     Ok(())
 }
@@ -227,6 +239,12 @@ fn read_block(r: &mut ByteReader<'_>, depth: usize) -> Result<Block, PageCodecEr
         }),
         8 => Ok(Block::Directive(read_directive(r, next_depth)?)),
         9 => Ok(Block::Component(read_component(r, next_depth)?)),
+        10 => Ok(Block::Details {
+            summary: read_inlines(r, next_depth)?,
+            blocks: read_blocks(r, next_depth)?,
+            open: r.read_bool()?,
+            line: read_usize(r)?,
+        }),
         raw => Err(PageCodecError::InvalidTag { kind: "Block", raw }),
     }
 }

@@ -154,6 +154,12 @@ fn validate_blocks(
             Block::Component(comp) => {
                 validate_component(comp, page, routes, api_index, registry, out);
             }
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                validate_inlines(summary, page, routes, api_index, registry, out);
+                validate_blocks(blocks, page, routes, api_index, registry, out);
+            }
             Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
@@ -169,7 +175,14 @@ fn validate_inlines(
 ) {
     for inline in inlines {
         match inline {
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            Inline::Strong(c)
+            | Inline::Emphasis(c)
+            | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c) => {
                 validate_inlines(c, page, routes, api_index, registry, out);
             }
             Inline::Link { text, url, pos, .. } => {

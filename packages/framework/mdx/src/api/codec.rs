@@ -7,15 +7,15 @@ use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, Nv
 use nativeview_hash::xxh64;
 
 use crate::api::{
-    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    stored::StoredCrate,
+    ApiCrate, ApiIndex, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberExample,
+    ApiMemberKind, stored::StoredCrate,
 };
 use crate::page_codec::PageCodecError;
 
 /// 16-byte ASCII magic header identifying a binary [`ApiIndex`] artifact.
 pub const API_INDEX_MAGIC: &[u8; 16] = b"NV_API_INDEX\0\0\0\0";
 /// Current binary [`ApiIndex`] wire format version.
-pub const API_INDEX_VERSION: u16 = 3;
+pub const API_INDEX_VERSION: u16 = 4;
 /// Canonical static-site filename for the full cached binary API reference index.
 pub const API_INDEX_FILE_NAME: &str = "api.nv-api";
 /// Canonical static-site filename for the slim API manifest (crates + item/member names & short
@@ -115,6 +115,8 @@ impl fmt::Display for ApiIndexError {
 
 impl std::error::Error for ApiIndexError {}
 
+const MAX_MEMBER_EXAMPLES: usize = 1024;
+
 pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexError> {
     let mut w = ByteWriter::with_capacity(
         HEADER_BYTES + CHECKSUM_BYTES + index.crates.len() * 128 + index.items.len() * 256,
@@ -152,6 +154,31 @@ pub(crate) fn encode_api_index(index: &ApiIndex) -> Result<Vec<u8>, ApiIndexErro
             w.write_str(&member.signature)?;
             w.write_str(&member.summary)?;
             w.write_str(&member.docs)?;
+            if member.examples.len() > MAX_MEMBER_EXAMPLES {
+                return Err(nativeview_codec::CodecError::LenOverflow {
+                    len: member.examples.len(),
+                    max: MAX_MEMBER_EXAMPLES,
+                }
+                .into());
+            }
+            w.write_len(member.examples.len())?;
+            for ex in &member.examples {
+                match &ex.label {
+                    Some(l) => {
+                        w.write_u8(1);
+                        w.write_str(l)?;
+                    }
+                    None => w.write_u8(0),
+                }
+                w.write_str(&ex.code)?;
+                match &ex.language {
+                    Some(lang) => {
+                        w.write_u8(1);
+                        w.write_str(lang)?;
+                    }
+                    None => w.write_u8(0),
+                }
+            }
         }
     }
 
@@ -240,12 +267,33 @@ pub(crate) fn decode_api_index(bytes: &[u8]) -> Result<ApiIndex, ApiIndexError> 
             let msig = r.read_string(DEFAULT_MAX_BYTES)?;
             let msum = r.read_string(DEFAULT_MAX_BYTES)?;
             let mdocs = r.read_string(DEFAULT_MAX_BYTES)?;
+            let ex_count = r.read_len(MAX_MEMBER_EXAMPLES, 6)?;
+            let mut examples = Vec::with_capacity(ex_count.min(32));
+            for _ in 0..ex_count {
+                let label = if r.read_bool()? {
+                    Some(r.read_string(DEFAULT_MAX_BYTES)?)
+                } else {
+                    None
+                };
+                let code = r.read_string(DEFAULT_MAX_BYTES)?;
+                let language = if r.read_bool()? {
+                    Some(r.read_string(DEFAULT_MAX_BYTES)?)
+                } else {
+                    None
+                };
+                examples.push(ApiMemberExample {
+                    label,
+                    code,
+                    language,
+                });
+            }
             members.push(ApiMember {
                 kind: mkind,
                 name: mname,
                 signature: msig,
                 summary: msum,
                 docs: mdocs,
+                examples,
             });
         }
         items.push(ApiItem {
@@ -306,6 +354,11 @@ mod tests {
                     signature: "pub fn take_photo(&self, session_id: u32) -> Option<u64>".into(),
                     summary: "Captures a still photo.".into(),
                     docs: "Captures a still photo asynchronously.".into(),
+                    examples: vec![ApiMemberExample {
+                        label: Some("Basic capture".into()),
+                        code: "client.take_photo(1);".into(),
+                        language: Some("rust".into()),
+                    }],
                 }],
             }],
         );
@@ -313,6 +366,72 @@ mod tests {
         let mut bytes = idx.encode().expect("encode");
         let decoded = ApiIndex::decode(&bytes).expect("decode");
         assert_eq!(decoded, idx);
+
+        // Truncated payloads fail cleanly.
+        for cut in [0, 8, bytes.len() - 12, bytes.len() - 1] {
+            assert!(ApiIndex::decode(&bytes[..cut]).is_err(), "cut={cut}");
+        }
+
+        // Absent optional metadata + Unicode round-trip.
+        let unicode_idx = ApiIndex::new(
+            vec![ApiCrate {
+                name: "unicode-crate".into(),
+                lib_name: "unicode_crate".into(),
+                version: "0.1.0".into(),
+                summary: "Übersicht".into(),
+                docs: String::new(),
+                published: true,
+            }],
+            vec![ApiItem {
+                crate_idx: 0,
+                language: ApiLanguage::Rust,
+                kind: ApiItemKind::Function,
+                name: "greet".into(),
+                module_path: String::new(),
+                signature: "pub fn greet()".into(),
+                summary: String::new(),
+                docs: String::new(),
+                source_file: "src/lib.rs".into(),
+                source_line: 1,
+                members: vec![ApiMember {
+                    kind: ApiMemberKind::Method,
+                    name: "say".into(),
+                    signature: "fn say()".into(),
+                    summary: String::new(),
+                    docs: String::new(),
+                    examples: vec![ApiMemberExample {
+                        label: None,
+                        code: "println!(\"日本語 — 🚀\");".into(),
+                        language: None,
+                    }],
+                }],
+            }],
+        );
+        let ubytes = unicode_idx.encode().expect("unicode encode");
+        assert_eq!(ApiIndex::decode(&ubytes).expect("unicode decode"), unicode_idx);
+
+        // Noncanonical bool byte (2) with valid recomputed checksum must be rejected.
+        let mut noncanon = ubytes.clone();
+        // Flip the first `label` presence byte (0 -> 2) right before `println!` string length.
+        let needle = "println!".as_bytes();
+        let code_pos = noncanon
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("code needle");
+        // 4-byte length prefix + 1-byte bool flag precede code bytes.
+        noncanon[code_pos - 5] = 2;
+        let payload_len = noncanon.len() - CHECKSUM_BYTES;
+        let ck = xxh64(&noncanon[..payload_len], 0);
+        noncanon[payload_len..].copy_from_slice(&ck.to_le_bytes());
+        assert!(ApiIndex::decode(&noncanon).is_err());
+
+        // Malformed huge example count with valid checksum must fail via read_len.
+        let mut bad_count = ubytes;
+        bad_count[code_pos - 9..code_pos - 5].copy_from_slice(&u32::MAX.to_le_bytes());
+        let p2 = bad_count.len() - CHECKSUM_BYTES;
+        let ck2 = xxh64(&bad_count[..p2], 0);
+        bad_count[p2..].copy_from_slice(&ck2.to_le_bytes());
+        assert!(ApiIndex::decode(&bad_count).is_err());
 
         bytes[20] ^= 0x55;
         assert!(matches!(

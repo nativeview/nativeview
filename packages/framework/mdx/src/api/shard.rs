@@ -54,6 +54,7 @@ impl ApiIndex {
                         signature: m.signature.clone(),
                         summary: String::new(),
                         docs: String::new(),
+                        examples: Vec::new(),
                     })
                     .collect(),
             })
@@ -237,6 +238,7 @@ mod tests {
                         signature: "pub fn take_photo(&self, session_id: u32) -> Option<u64>".into(),
                         summary: "Captures a still photo.".into(),
                         docs: "Captures a still photo asynchronously and returns a handle.".repeat(10),
+                        examples: Vec::new(),
                     }],
                 },
                 ApiItem {
@@ -386,6 +388,7 @@ mod tests {
                 signature: "public func takePhoto() async throws -> Data".into(),
                 summary: "Captures a still photo.".into(),
                 docs: "Swift capture method docs.".into(),
+                examples: Vec::new(),
             }],
         });
         let full = ApiIndex::new(full.crates, full.items);

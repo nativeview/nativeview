@@ -130,12 +130,16 @@ pub(crate) fn write_inlines(w: &mut ByteWriter, inlines: &[Inline]) -> Result<()
                 alt,
                 url,
                 title,
+                width,
+                height,
                 pos,
             } => {
                 w.write_u8(7);
                 write_compact_str(w, alt)?;
                 write_compact_str(w, url)?;
                 write_opt_compact_str(w, title.as_deref())?;
+                w.write_var_u32(width.unwrap_or(0));
+                w.write_var_u32(height.unwrap_or(0));
                 write_pos(w, *pos)?;
             }
             Inline::Autolink { url, pos } => {
@@ -149,6 +153,26 @@ pub(crate) fn write_inlines(w: &mut ByteWriter, inlines: &[Inline]) -> Result<()
             Inline::InlineComponent(comp) => {
                 w.write_u8(10);
                 write_component(w, comp)?;
+            }
+            Inline::Underline(xs) => {
+                w.write_u8(11);
+                write_inlines(w, xs)?;
+            }
+            Inline::Highlight(xs) => {
+                w.write_u8(12);
+                write_inlines(w, xs)?;
+            }
+            Inline::Kbd(xs) => {
+                w.write_u8(13);
+                write_inlines(w, xs)?;
+            }
+            Inline::Subscript(xs) => {
+                w.write_u8(14);
+                write_inlines(w, xs)?;
+            }
+            Inline::Superscript(xs) => {
+                w.write_u8(15);
+                write_inlines(w, xs)?;
             }
         }
     }
@@ -181,6 +205,14 @@ pub(crate) fn read_inlines(
                 alt: read_compact_string(r)?,
                 url: read_compact_string(r)?,
                 title: read_opt_compact_string(r)?,
+                width: match r.read_var_u32()? {
+                    0 => None,
+                    v => Some(v),
+                },
+                height: match r.read_var_u32()? {
+                    0 => None,
+                    v => Some(v),
+                },
                 pos: read_pos(r)?,
             },
             8 => Inline::Autolink {
@@ -189,6 +221,11 @@ pub(crate) fn read_inlines(
             },
             9 => Inline::HardBreak,
             10 => Inline::InlineComponent(read_component(r, next_depth)?),
+            11 => Inline::Underline(read_inlines(r, next_depth)?),
+            12 => Inline::Highlight(read_inlines(r, next_depth)?),
+            13 => Inline::Kbd(read_inlines(r, next_depth)?),
+            14 => Inline::Subscript(read_inlines(r, next_depth)?),
+            15 => Inline::Superscript(read_inlines(r, next_depth)?),
             raw => {
                 return Err(PageCodecError::InvalidTag {
                     kind: "Inline",

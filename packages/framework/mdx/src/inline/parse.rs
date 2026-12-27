@@ -4,6 +4,7 @@ use crate::ast::{Frontmatter, Inline, SourcePos};
 use crate::tag::parse_inline_component;
 
 use nativeview_codec::html_entity;
+use super::html::{HtmlInlineOutcome, parse_inline_html};
 use super::inline_plain_text;
 use super::links::{
     LinkDefMap, parse_angle_autolink, parse_bare_email_autolink, parse_bare_url_autolink,
@@ -214,6 +215,8 @@ fn parse_inlines_depth(
                 alt,
                 url,
                 title,
+                width: None,
+                height: None,
                 pos: SourcePos::new(line, col),
             });
             advance_pos(rest, consumed + 1, &mut line, &mut col);
@@ -263,6 +266,47 @@ fn parse_inlines_depth(
                 advance_pos(rest, consumed, &mut line, &mut col);
                 i += consumed;
                 continue;
+            }
+            if let Some(outcome) = parse_inline_html(rest, SourcePos::new(line, col), |inner, pos| {
+                parse_inlines_depth(inner, pos, fm, defs, depth + 1, in_link)
+            }) {
+                match outcome {
+                    HtmlInlineOutcome::Node { node, consumed } => {
+                        flush_text(&mut text_buf, &mut out);
+                        out.push(node);
+                        advance_pos(rest, consumed, &mut line, &mut col);
+                        i += consumed;
+                        continue;
+                    }
+                    HtmlInlineOutcome::Drop { consumed } => {
+                        advance_pos(rest, consumed, &mut line, &mut col);
+                        i += consumed;
+                        continue;
+                    }
+                    HtmlInlineOutcome::Unwrap {
+                        inner_offset,
+                        inner_len,
+                        consumed,
+                    } => {
+                        flush_text(&mut text_buf, &mut out);
+                        let inner_slice = &rest[inner_offset..inner_offset + inner_len];
+                        let mut inner_line = line;
+                        let mut inner_col = col;
+                        advance_pos(rest, inner_offset, &mut inner_line, &mut inner_col);
+                        let children = parse_inlines_depth(
+                            inner_slice,
+                            SourcePos::new(inner_line, inner_col),
+                            fm,
+                            defs,
+                            depth + 1,
+                            in_link,
+                        );
+                        out.extend(children);
+                        advance_pos(rest, consumed, &mut line, &mut col);
+                        i += consumed;
+                        continue;
+                    }
+                }
             }
         }
 

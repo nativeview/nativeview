@@ -27,6 +27,7 @@ fn member(kind: ApiMemberKind, name: &str, signature: &str) -> ApiMember {
         signature: signature.into(),
         summary: String::new(),
         docs: "See [`Camera`].".into(),
+        examples: Vec::new(),
     }
 }
 
@@ -230,4 +231,44 @@ fn truncated_shards_and_blobs_return_errors() {
     }
     let docs = stored.docs.values().next().expect("docs");
     assert!(decode_docs(&docs[..docs.len() - 1]).is_err());
+}
+
+#[test]
+fn stored_shard_caches_stripped_member_docs_and_example_highlights() {
+    let mut full = index();
+    full.items[0].members.push(ApiMember {
+        kind: ApiMemberKind::Method,
+        name: "capture".into(),
+        signature: "pub fn capture(&self) -> Camera".into(),
+        summary: "Captures a frame.".into(),
+        docs: "Captures a frame.\n\n# Examples\n\n```rust\nlet c = Camera::open();\n```".into(),
+        examples: vec![crate::api::ApiMemberExample {
+            label: None,
+            code: "let c = Camera::open();".into(),
+            language: Some("rust".into()),
+        }],
+    });
+    let mut shard = full.crate_shard_in(0, ApiLanguage::Rust).expect("shard");
+    full.store_shard_analysis(&mut shard).expect("analysis");
+    let encoded = shard.encode().expect("encode shard");
+    let decoded = ApiIndex::decode(&encoded).expect("decode shard");
+
+    let route = "/api/nativeview-camera/struct.Camera";
+    let capture = full.items[0]
+        .members
+        .iter()
+        .find(|m| m.name == "capture")
+        .expect("capture member");
+    let prose = crate::api::member_prose_for_display(&capture.docs, true);
+    assert_eq!(prose, "Captures a frame.");
+    assert!(
+        decoded.stored_docs(route, prose.as_ref()).is_some(),
+        "browser parser-free build must find stored stripped member docs"
+    );
+    assert!(
+        decoded
+            .stored_highlight(ApiLanguage::Rust, "let c = Camera::open();")
+            .is_some(),
+        "stored shard must cache highlight spans for member example snippets"
+    );
 }

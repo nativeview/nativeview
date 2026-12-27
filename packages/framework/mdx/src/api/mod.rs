@@ -26,6 +26,7 @@ pub use codec::{
 };
 pub use language::ApiLanguage;
 pub use lookup::is_valid_api_route;
+pub use rustdoc::{extract_member_examples, member_prose_for_display, strip_member_examples_section};
 pub use resolve::ResolvedApiLink;
 pub use search::ApiSearchHit;
 pub use scope::ApiScope;
@@ -194,6 +195,17 @@ impl ApiMemberKind {
     }
 }
 
+/// One structured example extracted from a member's `# Examples` rustdoc section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiMemberExample {
+    /// Optional short label or caption describing the example value or snippet.
+    pub label: Option<String>,
+    /// Example code snippet or concrete value (rustdoc hidden `# ` lines stripped).
+    pub code: String,
+    /// Optional syntax highlighting language tag (`Some("rust")`, `None` for bare value literals).
+    pub language: Option<String>,
+}
+
 /// Single documented field, variant, method, or associated item inside an [`ApiItem`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiMember {
@@ -207,6 +219,8 @@ pub struct ApiMember {
     pub summary: String,
     /// Full rustdoc markdown documentation for this member.
     pub docs: String,
+    /// Structured examples extracted from any `# Examples` / `# Example` section in [`Self::docs`].
+    pub examples: Vec<ApiMemberExample>,
 }
 
 impl ApiMember {
@@ -562,30 +576,16 @@ pub fn first_doc_summary(docs: &str) -> String {
         let trimmed = raw.trim();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             in_fence = !in_fence;
-            if !para.is_empty() {
-                break;
-            }
+            if !para.is_empty() { break; }
             continue;
         }
-        if in_fence || trimmed.starts_with("![") || trimmed.starts_with('#') {
-            if !para.is_empty() {
-                break;
-            }
+        if in_fence || trimmed.starts_with("![") || trimmed.starts_with('#') || trimmed.is_empty() {
+            if !para.is_empty() { break; }
             continue;
         }
-        if trimmed.is_empty() {
-            if !para.is_empty() {
-                break;
-            }
-            continue;
-        }
-        if !para.is_empty() {
-            para.push(' ');
-        }
+        if !para.is_empty() { para.push(' '); }
         para.push_str(trimmed);
-        if para.len() >= 220 {
-            break;
-        }
+        if para.len() >= 220 { break; }
     }
     clean_inline_summary(&para)
 }

@@ -151,6 +151,21 @@ fn render_block(block: &Block, ctx: &dyn RenderContext) -> String {
         Block::ThematicBreak { .. } => String::from("---"),
         Block::Directive(directive) => render_directive(directive, ctx),
         Block::Component(node) => render_component(node, ctx),
+        Block::Details {
+            summary,
+            blocks,
+            open,
+            ..
+        } => {
+            let attr = if *open { " open" } else { "" };
+            let head = render_inlines(summary, ctx);
+            let body = render_blocks(blocks, ctx);
+            if body.is_empty() {
+                format!("<details{attr}>\n<summary>{head}</summary>\n</details>")
+            } else {
+                format!("<details{attr}>\n<summary>{head}</summary>\n\n{body}\n</details>")
+            }
+        }
     }
 }
 
@@ -461,6 +476,15 @@ pub fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> String {
             Inline::Strong(c) => out.push_str(&format!("**{}**", render_inlines(c, ctx))),
             Inline::Emphasis(c) => out.push_str(&format!("*{}*", render_inlines(c, ctx))),
             Inline::Strikethrough(c) => out.push_str(&format!("~~{}~~", render_inlines(c, ctx))),
+            Inline::Underline(c) => out.push_str(&format!("<u>{}</u>", render_inlines(c, ctx))),
+            Inline::Highlight(c) => {
+                out.push_str(&format!("<mark>{}</mark>", render_inlines(c, ctx)))
+            }
+            Inline::Kbd(c) => out.push_str(&format!("<kbd>{}</kbd>", render_inlines(c, ctx))),
+            Inline::Subscript(c) => out.push_str(&format!("<sub>{}</sub>", render_inlines(c, ctx))),
+            Inline::Superscript(c) => {
+                out.push_str(&format!("<sup>{}</sup>", render_inlines(c, ctx)))
+            }
             Inline::Code(code) => out.push_str(&code_span(code)),
             Inline::Math(latex) => out.push_str(&format!("${latex}$")),
             Inline::Link { text, url, title, .. } => {
@@ -471,13 +495,44 @@ pub fn render_inlines(inlines: &[Inline], ctx: &dyn RenderContext) -> String {
                     link_title(title.as_deref())
                 ));
             }
-            Inline::Image { alt, url, title, .. } => {
-                out.push_str(&format!(
-                    "![{}]({}{})",
-                    escape_link_label(&escape_text(alt)),
-                    format_link_dest(&ctx.asset(url)),
-                    link_title(title.as_deref())
-                ));
+            Inline::Image {
+                alt,
+                url,
+                title,
+                width,
+                height,
+                ..
+            } => {
+                let resolved = ctx.asset(url);
+                if width.is_some() || height.is_some() {
+                    let esc_attr = |s: &str| {
+                        s.replace('&', "&amp;")
+                            .replace('"', "&quot;")
+                            .replace('<', "&lt;")
+                            .replace('>', "&gt;")
+                    };
+                    out.push_str(&format!("<img src=\"{}\"", esc_attr(&resolved)));
+                    if !alt.is_empty() {
+                        out.push_str(&format!(" alt=\"{}\"", esc_attr(alt)));
+                    }
+                    if let Some(t) = title.as_deref().filter(|t| !t.is_empty()) {
+                        out.push_str(&format!(" title=\"{}\"", esc_attr(t)));
+                    }
+                    if let Some(w) = width {
+                        out.push_str(&format!(" width=\"{w}\""));
+                    }
+                    if let Some(h) = height {
+                        out.push_str(&format!(" height=\"{h}\""));
+                    }
+                    out.push_str(" />");
+                } else {
+                    out.push_str(&format!(
+                        "![{}]({}{})",
+                        escape_link_label(&escape_text(alt)),
+                        format_link_dest(&resolved),
+                        link_title(title.as_deref())
+                    ));
+                }
             }
             Inline::Autolink { url, .. } => out.push_str(&format!("<{url}>")),
             Inline::HardBreak => out.push_str("\\\n"),

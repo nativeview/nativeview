@@ -237,6 +237,9 @@ fn walk_blocks(
             Block::Component(comp) => {
                 walk_blocks(&comp.children, file, severity, out);
             }
+            Block::Details { blocks, .. } => {
+                walk_blocks(blocks, file, severity, out);
+            }
             Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }

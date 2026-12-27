@@ -25,6 +25,7 @@ fn member(kind: ApiMemberKind, name: &str, signature: &str) -> ApiMember {
         signature: signature.into(),
         summary: format!("{name} summary."),
         docs: String::new(),
+        examples: Vec::new(),
     }
 }
 
