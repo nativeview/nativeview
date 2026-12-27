@@ -60,6 +60,9 @@ pub const NV_UPDATER_NATIVE_BOOT_CONFIRMED: i32 = 2;
 pub const NV_UPDATER_NATIVE_BOOT_ROLLED_BACK: i32 = 3;
 /// Return code of native boot reconciliation: caller is not the replacement process.
 pub const NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT: i32 = 4;
+/// Return code of native boot reconciliation: Windows detached rollback script spawned; caller
+/// must exit cleanly without relaunching so the helper restores backup and launches the old binary.
+pub const NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED: i32 = 5;
 
 #[allow(dead_code)]
 struct PreparedOtaBoot {
@@ -134,6 +137,53 @@ fn native_boot_status_code(outcome: &SwapReconcileResult) -> i32 {
         SwapReconcileResult::ConfirmedHealthy { .. } => NV_UPDATER_NATIVE_BOOT_CONFIRMED,
         SwapReconcileResult::RolledBack { .. } => NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
         SwapReconcileResult::NotReplacementProcess => NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
+        SwapReconcileResult::RollbackDeferred { .. } => NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED,
+    }
+}
+
+/// Relaunches a restored native executable forwarding `std::env::args_os().skip(1)` via `exec` on
+/// desktop Unix or `CreateProcessW` + `exit(0)` on Windows (no-op when `NV_UPDATER_NO_RELAUNCH=1`).
+///
+/// # Safety
+/// `path_ptr..path_len` must be valid readable UTF-8 memory for the duration of the call.
+#[cfg(feature = "cabi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_updater_relaunch_executable(
+    path_ptr: *const u8,
+    path_len: usize,
+) -> i32 {
+    if path_ptr.is_null() || path_len == 0 {
+        return NvModStatus::InvalidArg as i32;
+    }
+    // SAFETY: Caller guarantees `path_ptr..path_len` is valid readable memory.
+    let Ok(exe) = core::str::from_utf8(unsafe { core::slice::from_raw_parts(path_ptr, path_len) })
+    else {
+        return NvModStatus::InvalidArg as i32;
+    };
+    if exe.is_empty() || std::env::var("NV_UPDATER_NO_RELAUNCH").is_ok_and(|v| v == "1") {
+        return NvModStatus::Ok as i32;
+    }
+    #[cfg(windows)]
+    {
+        match std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .spawn()
+        {
+            Ok(_child) => std::process::exit(0),
+            Err(_) => NvModStatus::IoError as i32,
+        }
+    }
+    #[cfg(all(unix, not(target_os = "ios")))]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(std::env::args_os().skip(1));
+        let _err = cmd.exec();
+        NvModStatus::IoError as i32
+    }
+    #[cfg(not(any(windows, all(unix, not(target_os = "ios")))))]
+    {
+        NvModStatus::Unsupported as i32
     }
 }
 
@@ -232,8 +282,10 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
         Ok(None) => return NvModStatus::NotFound as i32,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let allow_native_invalidation =
-        !matches!(recovery.outcome, SwapReconcileResult::AwaitingHealth { .. });
+    let allow_native_invalidation = !matches!(
+        recovery.outcome,
+        SwapReconcileResult::AwaitingHealth { .. } | SwapReconcileResult::RollbackDeferred { .. }
+    );
     let scope = match resolve_canonical_ota_scope(&recovery.effective_config) {
         Ok(s) => s,
         Err(ref err) => return updater_error_to_status(err) as i32,
@@ -281,6 +333,16 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
                     out_release_tag_buf,
                     out_release_tag_cap,
                     out_release_tag_len,
+                ) & preflight_buf(
+                    preview.wasm_sha256.as_bytes(),
+                    out_wasm_sha_buf,
+                    out_wasm_sha_cap,
+                    out_wasm_sha_len,
+                ) & preflight_buf(
+                    preview.assets_manifest_sha256.as_bytes(),
+                    out_assets_sha_buf,
+                    out_assets_sha_cap,
+                    out_assets_sha_len,
                 )
             }
         }) {

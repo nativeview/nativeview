@@ -12,23 +12,55 @@ use nativeview_resources::{
 use crate::ota::hot_swap::VerifiedSlotAssetSource;
 
 #[cfg(feature = "cabi")]
-const NV_ASSET_OK: i32 = 0;
+const fn asset_status_code(name: &str) -> Option<i32> {
+    let names = nativeview_assets::NV_ASSET_STATUS_NAMES;
+    let target = name.as_bytes();
+    let mut i = 0;
+    while i < names.len() {
+        let cand = names[i].as_bytes();
+        if cand.len() == target.len() {
+            let mut j = 0;
+            while j < cand.len() && cand[j] == target[j] {
+                j += 1;
+            }
+            if j == cand.len() {
+                return Some(i as i32);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 #[cfg(feature = "cabi")]
-const NV_ASSET_NOT_HANDLED: i32 = 1;
+macro_rules! nv_asset_status {
+    ($ident:ident, $name:literal) => {
+        const $ident: i32 = match asset_status_code($name) {
+            Some(code) => code,
+            None => -1,
+        };
+        const _: [(); 1] = [(); (asset_status_code($name).is_some()) as usize];
+    };
+}
+
 #[cfg(feature = "cabi")]
-const NV_ASSET_INVALID_URI: i32 = 2;
+nv_asset_status!(NV_ASSET_OK, "OK");
 #[cfg(feature = "cabi")]
-const NV_ASSET_INVALID_ENCODING: i32 = 3;
+nv_asset_status!(NV_ASSET_NOT_HANDLED, "NOT_HANDLED");
 #[cfg(feature = "cabi")]
-const NV_ASSET_PATH_TRAVERSAL: i32 = 4;
+nv_asset_status!(NV_ASSET_INVALID_URI, "INVALID_URI");
 #[cfg(feature = "cabi")]
-const NV_ASSET_NOT_FOUND: i32 = 5;
+nv_asset_status!(NV_ASSET_INVALID_ENCODING, "INVALID_ENCODING");
 #[cfg(feature = "cabi")]
-const NV_ASSET_NOT_REGULAR_FILE: i32 = 6;
+nv_asset_status!(NV_ASSET_PATH_TRAVERSAL, "PATH_TRAVERSAL");
 #[cfg(feature = "cabi")]
-const NV_ASSET_TOO_LARGE: i32 = 7;
+nv_asset_status!(NV_ASSET_NOT_FOUND, "NOT_FOUND");
 #[cfg(feature = "cabi")]
-const NV_ASSET_IO: i32 = 8;
+nv_asset_status!(NV_ASSET_NOT_REGULAR_FILE, "NOT_REGULAR_FILE");
+#[cfg(feature = "cabi")]
+nv_asset_status!(NV_ASSET_TOO_LARGE, "TOO_LARGE");
+#[cfg(feature = "cabi")]
+nv_asset_status!(NV_ASSET_IO, "IO");
 
 type ActiveOtaAssetsSlot = Option<(u64, Arc<VerifiedSlotAssetSource>)>;
 

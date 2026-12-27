@@ -28,6 +28,10 @@ pub struct PreviewBootSlot {
     pub update_id: String,
     /// Release tag (`"<slot>:<update_id>:<sequence>"`) for `Frame0Cache` invalidation.
     pub release_tag: String,
+    /// Expected SHA-256 hex digest of `app.wasm` (empty for embedded).
+    pub wasm_sha256: String,
+    /// Expected SHA-256 hex digest of `assets.nvmanifest` (empty when absent).
+    pub assets_manifest_sha256: String,
     /// Whether resolving this boot will trigger an automatic crash/integrity rollback.
     pub will_roll_back: bool,
 }
@@ -52,13 +56,15 @@ impl OtaSlotManager {
                 will_roll_back = true;
             } else {
                 let assets_dir = self.slot_assets_dir(pending);
-                let (update_id, release_tag) = self
+                let (update_id, release_tag, wasm_sha256, assets_manifest_sha256) = self
                     .state
                     .slot_meta(pending)
                     .map(|m| {
                         (
                             m.update_id.clone(),
                             format!("{}:{}:{}", pending.as_str(), m.update_id, m.sequence),
+                            m.wasm_sha256.clone(),
+                            m.assets_manifest_sha256.clone().unwrap_or_default(),
                         )
                     })
                     .unwrap_or_default();
@@ -68,6 +74,8 @@ impl OtaSlotManager {
                     assets_dir: assets_dir.exists().then_some(assets_dir),
                     update_id,
                     release_tag,
+                    wasm_sha256,
+                    assets_manifest_sha256,
                     will_roll_back: false,
                 };
             }
@@ -75,13 +83,15 @@ impl OtaSlotManager {
         if let Some(active) = self.state.active_slot {
             if self.verify_slot_integrity(active).is_ok() {
                 let assets_dir = self.slot_assets_dir(active);
-                let (update_id, release_tag) = self
+                let (update_id, release_tag, wasm_sha256, assets_manifest_sha256) = self
                     .state
                     .slot_meta(active)
                     .map(|m| {
                         (
                             m.update_id.clone(),
                             format!("{}:{}:{}", active.as_str(), m.update_id, m.sequence),
+                            m.wasm_sha256.clone(),
+                            m.assets_manifest_sha256.clone().unwrap_or_default(),
                         )
                     })
                     .unwrap_or_default();
@@ -91,6 +101,8 @@ impl OtaSlotManager {
                     assets_dir: assets_dir.exists().then_some(assets_dir),
                     update_id,
                     release_tag,
+                    wasm_sha256,
+                    assets_manifest_sha256,
                     will_roll_back,
                 };
             }
@@ -102,6 +114,8 @@ impl OtaSlotManager {
             assets_dir: None,
             update_id: String::new(),
             release_tag: String::new(),
+            wasm_sha256: String::new(),
+            assets_manifest_sha256: String::new(),
             will_roll_back,
         }
     }

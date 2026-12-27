@@ -33,14 +33,15 @@ use nativeview_updater::ota::boot_c_api::{
     NV_UPDATER_BOOT_FLAG_OTA_SLOT, NV_UPDATER_BOOT_FLAG_ROLLED_BACK,
     NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
     NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
-    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, nv_updater_abort_ota_boot, nv_updater_activate_boot_assets,
+    NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED, NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
+    nv_updater_abort_ota_boot, nv_updater_activate_boot_assets,
     nv_updater_active_ota_release_tag, nv_updater_boot_expected_digests,
     nv_updater_boot_mark_healthy, nv_updater_boot_resolve_from_config,
     nv_updater_boot_resolve_slot, nv_updater_boot_resolve_slot_token, nv_updater_boot_rollback,
     nv_updater_commit_ota_boot, nv_updater_free_buffer, nv_updater_mark_healthy,
     nv_updater_mark_healthy_token, nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
     nv_updater_read_verified_ota_asset, nv_updater_reconcile_native_boot,
-    nv_updater_reconcile_native_boot_ex,
+    nv_updater_reconcile_native_boot_ex, nv_updater_relaunch_executable,
 };
 use nativeview_updater::{
     ApplyMode, InstallOrigin, PayloadFormat, StagedPayload, UpdateKind, UpdatePhase, UpdaterError,
@@ -395,8 +396,10 @@ fn c_abi_layout_and_policy_header_parity() {
         "NV_UPDATER_BOOT_FLAG_OTA_SLOT    (1u << 0)",
         "NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)",
         "typedef struct NvUpdatePlatformBridge",
+        "NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED",
         "nv_updater_reconcile_native_boot(",
         "nv_updater_reconcile_native_boot_ex(",
+        "nv_updater_relaunch_executable(",
         "nv_updater_prepare_ota_boot(",
         "nv_updater_commit_ota_boot(",
         "nv_updater_abort_ota_boot(",
@@ -443,6 +446,7 @@ fn c_abi_layout_and_policy_header_parity() {
 const _: extern "C" fn() -> i32 = nv_updater_reconcile_native_boot;
 const _: unsafe extern "C" fn(*mut u8, usize, *mut usize) -> i32 =
     nv_updater_reconcile_native_boot_ex;
+const _: unsafe extern "C" fn(*const u8, usize) -> i32 = nv_updater_relaunch_executable;
 const _: unsafe extern "C" fn(
     *const u8, usize, u64, *mut *mut u8, *mut usize, *mut u64,
 ) -> i32 = nv_updater_read_verified_ota_asset;
@@ -548,12 +552,14 @@ _Static_assert(NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH == {nb_await}, "NV_UPDATER
 _Static_assert(NV_UPDATER_NATIVE_BOOT_CONFIRMED == {nb_conf}, "NV_UPDATER_NATIVE_BOOT_CONFIRMED mismatch");
 _Static_assert(NV_UPDATER_NATIVE_BOOT_ROLLED_BACK == {nb_rb}, "NV_UPDATER_NATIVE_BOOT_ROLLED_BACK mismatch");
 _Static_assert(NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT == {nb_notrep}, "NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT mismatch");
+_Static_assert(NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED == {nb_def}, "NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED mismatch");
 _Static_assert(NV_UPDATER_PLATFORM_COMPLETION_OK == {pc_ok}, "NV_UPDATER_PLATFORM_COMPLETION_OK mismatch");
 _Static_assert(NV_UPDATER_PLATFORM_COMPLETION_CANCELLED == {pc_cancel}, "NV_UPDATER_PLATFORM_COMPLETION_CANCELLED mismatch");
 _Static_assert(NV_UPDATER_PLATFORM_COMPLETION_FAILED == {pc_fail}, "NV_UPDATER_PLATFORM_COMPLETION_FAILED mismatch");
 
 typedef int32_t (*fn_reconcile_native)(void);
 typedef int32_t (*fn_reconcile_native_ex)(uint8_t*, size_t, size_t*);
+typedef int32_t (*fn_relaunch_exe)(const uint8_t*, size_t);
 typedef int32_t (*fn_prepare_ota)(uint64_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint32_t*);
 typedef int32_t (*fn_tx_op)(uint64_t);
 typedef int32_t (*fn_read_ota_asset)(const uint8_t*, size_t, uint64_t, uint8_t**, size_t*, uint64_t*);
@@ -595,6 +601,7 @@ int nv_updater_abi_conformance_anchor(void) {{
 
     fn_reconcile_native f0 = &nv_updater_reconcile_native_boot;
     fn_reconcile_native_ex f0ex = &nv_updater_reconcile_native_boot_ex;
+    fn_relaunch_exe f0r = &nv_updater_relaunch_executable;
     fn_prepare_ota f0a = &nv_updater_prepare_ota_boot;
     fn_tx_op f0b = &nv_updater_commit_ota_boot;
     fn_tx_op f0c = &nv_updater_abort_ota_boot;
@@ -630,7 +637,7 @@ int nv_updater_abi_conformance_anchor(void) {{
     fn_report_comp f24 = &nv_updater_report_platform_completion;
 
     return (f_ctx == 0) + (f_cb1 == 0) + (f_cb2 == 0) + (f_cb3 == 0)
-        + (f0 != 0) + (f0ex != 0) + (f0a != 0) + (f0b != 0) + (f0c != 0) + (f0d != 0)
+        + (f0 != 0) + (f0ex != 0) + (f0r != 0) + (f0a != 0) + (f0b != 0) + (f0c != 0) + (f0d != 0)
         + (f0e != 0) + (f0f != 0)
         + (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0)
         + (f6 != 0) + (f7 != 0) + (f8 != 0) + (f9 != 0) + (f10 != 0)
@@ -647,6 +654,7 @@ int nv_updater_abi_conformance_anchor(void) {{
         nb_conf = NV_UPDATER_NATIVE_BOOT_CONFIRMED,
         nb_rb = NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
         nb_notrep = NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
+        nb_def = NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED,
         pc_ok = NV_UPDATER_PLATFORM_COMPLETION_OK,
         pc_cancel = NV_UPDATER_PLATFORM_COMPLETION_CANCELLED,
         pc_fail = NV_UPDATER_PLATFORM_COMPLETION_FAILED,

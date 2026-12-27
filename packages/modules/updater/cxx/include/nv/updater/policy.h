@@ -21,7 +21,8 @@ extern "C" {
 #define NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH 1
 #define NV_UPDATER_NATIVE_BOOT_CONFIRMED       2
 #define NV_UPDATER_NATIVE_BOOT_ROLLED_BACK     3
-#define NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT 4
+#define NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT   4
+#define NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED 5
 #define NV_UPDATER_PLATFORM_COMPLETION_OK        0
 #define NV_UPDATER_PLATFORM_COMPLETION_CANCELLED 1
 #define NV_UPDATER_PLATFORM_COMPLETION_FAILED   (-1)
@@ -41,6 +42,7 @@ static inline uint32_t nv_updater_min_check_interval_ms(void) { return (uint32_t
 
 int32_t nv_updater_reconcile_native_boot(void);
 int32_t nv_updater_reconcile_native_boot_ex(uint8_t* out_relaunch_buf, size_t out_relaunch_cap, size_t* out_relaunch_len);
+int32_t nv_updater_relaunch_executable(const uint8_t* path_ptr, size_t path_len);
 int32_t nv_updater_prepare_ota_boot(uint64_t* out_boot_token, uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint8_t* out_release_tag_buf, size_t out_release_tag_cap, size_t* out_release_tag_len, uint8_t* out_wasm_sha_buf, size_t out_wasm_sha_cap, size_t* out_wasm_sha_len, uint8_t* out_assets_sha_buf, size_t out_assets_sha_cap, size_t* out_assets_sha_len, uint32_t* out_flags);
 int32_t nv_updater_commit_ota_boot(uint64_t boot_token);
 int32_t nv_updater_abort_ota_boot(uint64_t boot_token);

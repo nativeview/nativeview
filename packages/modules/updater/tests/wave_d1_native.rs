@@ -362,12 +362,14 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
     assert_eq!(engine.native_identity().native_sequence, 0);
     assert!(load_native_state(&data_dir).unwrap().is_none());
 
-    // 6. Factory propagates startup reconciliation errors (missing backup in RollingBack phase).
+    // 6. Factory propagates startup reconciliation errors (missing backup and missing target in
+    // RollingBack phase, i.e. genuinely unrecoverable).
     let broken_data = tmp.path().join("broken_factory_data");
     let broken_swap = DesktopSwapper::new(broken_data.join("swap"), Box::new(NoopSwapVerifier));
+    let missing_target = tmp.path().join("missing_live_target");
     broken_swap
         .write_pending(&PendingSwapRecord {
-            target_path: live.clone(),
+            target_path: missing_target.clone(),
             backup_path: tmp.path().join("missing.nv_backup"),
             from_version: "1.0.0".into(),
             to_version: "2.0.0".into(),
@@ -397,7 +399,7 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
         native_version: "1.0.0".into(),
         app_store_id: Some("123456".into()),
         data_dir: Some(broken_data),
-        target_path: Some(live),
+        target_path: Some(missing_target),
         ..UpdaterRuntimeConfig::default()
     };
     assert!(build_production_engine_for_origin(

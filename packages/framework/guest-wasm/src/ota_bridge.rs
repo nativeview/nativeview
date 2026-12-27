@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use nativeview_abi::{
     ColorScheme, FrameId, HostServiceId, KeyOutcome, MemoryPressureLevel, NodeId, NvAnimKeyframe,
     NvCommitView, NvCompositorAnimation, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
-    NvIntrinsicSize, NvLayoutRect, NvMapEntry, NvPropsRef, NvPublishOverride, NvRuntimeStatus,
-    NvScrollContainer, NvScrollOffset, NvSizeConstraints, NvStrSlice, NvTickHookRegistrar,
-    NvTickHookVtable, NvValue, SurfaceId, ValidatedEvents, NV_TICK_DEMAND_AFTER_MS,
+    NvIntrinsicSize, NvLayoutRect, NvPropsRef, NvPublishOverride, NvRuntimeStatus,
+    NvScrollContainer, NvScrollOffset, NvSizeConstraints, NvTickHookRegistrar,
+    NvTickHookVtable, SurfaceId, ValidatedEvents, NV_TICK_DEMAND_AFTER_MS,
     NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_engine::tracker::PointerCaptureRequest;
@@ -368,12 +368,10 @@ impl NvApp for OtaGuestNvApp {
     }
 
     fn set_scale_factor(&mut self, dpr: f32) -> bool {
-        if !dpr.is_finite() || dpr <= 0.0 || (dpr - self.last_dpr).abs() < f32::EPSILON { return false; }
-        self.last_dpr = dpr;
-        let entry = [NvMapEntry { key: NvStrSlice::from_str("dpr"), value: NvValue::f64(f64::from(dpr)) }];
-        // SAFETY: Stack-owned `entry` borrows static `"dpr"` and inline `f64` for this call.
-        let props = unsafe { NvPropsRef::from_slice(&entry) };
-        self.live_mut().is_some_and(|g| matches!(g.set_props(props), Ok(true)) && !g.is_trapped())
+        if dpr.is_finite() && dpr > 0.0 {
+            self.last_dpr = dpr;
+        }
+        false
     }
 }
 

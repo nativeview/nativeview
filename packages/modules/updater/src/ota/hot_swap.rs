@@ -424,8 +424,17 @@ fn apply_verified_asset_source(
     source: Option<Arc<VerifiedSlotAssetSource>>,
 ) {
     match source {
-        Some(src) => chain.register(src),
+        Some(src) => {
+            #[cfg(feature = "cabi")]
+            crate::ota::boot_assets_c_api::set_active_committed_assets(Some((
+                0,
+                Arc::clone(&src),
+            )));
+            chain.register(src);
+        }
         None => {
+            #[cfg(feature = "cabi")]
+            crate::ota::boot_assets_c_api::set_active_committed_assets(None);
             let _ = chain.unregister(OTA_ASSET_SOURCE_NAME);
         }
     }

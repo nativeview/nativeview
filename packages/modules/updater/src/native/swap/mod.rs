@@ -352,10 +352,15 @@ impl DesktopSwapper {
 
         if matches!(
             record.phase,
-            SwapPhase::Staging | SwapPhase::Staged | SwapPhase::HandedOff | SwapPhase::BackingUp
+            SwapPhase::Staging
+                | SwapPhase::Staged
+                | SwapPhase::HandedOff
+                | SwapPhase::BackingUp
+                | SwapPhase::RollingBack
         ) && !record.backup_path.exists()
             && record.target_path.exists()
         {
+            remove_path_if_exists(&record.healthy_marker_path)?;
             remove_path_if_exists(&pending_file)?;
             clear_active_native_swap_generation(&self.state_dir);
             return Ok(SwapReconcileResult::Clean);
@@ -412,7 +417,7 @@ impl DesktopSwapper {
                         &self.lock_path(),
                         no_relaunch,
                     )?;
-                    return Ok(SwapReconcileResult::RolledBack {
+                    return Ok(SwapReconcileResult::RollbackDeferred {
                         restored_version: record.from_version,
                         failed_version: record.to_version,
                     });

@@ -161,7 +161,8 @@ impl DesktopSwapApplier {
             }
             SwapReconcileResult::Clean
             | SwapReconcileResult::NotReplacementProcess
-            | SwapReconcileResult::AwaitingHealth { .. } => {}
+            | SwapReconcileResult::AwaitingHealth { .. }
+            | SwapReconcileResult::RollbackDeferred { .. } => {}
         }
         Ok(res)
     }
@@ -545,6 +546,10 @@ impl UpdateApplier for DesktopSwapApplier {
                         )),
                     })
                 }
+                SwapReconcileResult::RollbackDeferred { restored_version, failed_version } => Ok(ApplyOutcome {
+                    phase: UpdatePhase::RolledBack, active_slot: None,
+                    message: Some(format!("native update `{failed_version}` failed health verification; deferred rollback to `{restored_version}` scheduled on exit")),
+                }),
                 SwapReconcileResult::Clean
                 | SwapReconcileResult::NotReplacementProcess
                 | SwapReconcileResult::AwaitingHealth { .. } => Ok(ApplyOutcome {
@@ -604,7 +609,8 @@ impl UpdateApplier for DesktopSwapApplier {
         match self.reconcile_startup()? {
             SwapReconcileResult::Clean
             | SwapReconcileResult::NotReplacementProcess
-            | SwapReconcileResult::AwaitingHealth { .. } => Ok(None),
+            | SwapReconcileResult::AwaitingHealth { .. }
+            | SwapReconcileResult::RollbackDeferred { .. } => Ok(None),
             SwapReconcileResult::ConfirmedHealthy { version }
             | SwapReconcileResult::RolledBack {
                 restored_version: version,

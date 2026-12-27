@@ -418,6 +418,9 @@ pub(crate) fn build_windows_detached_swap_script_impl(
              Move-Item -LiteralPath {backup} -Destination {target} -Force; \
              if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ Remove-NvPendingLocked }}; \
              if (-not $NoRelaunch) {{ Start-Process -FilePath {old_exe} }} \
+           }} elseif (Test-Path -LiteralPath {target}) {{ \
+             Remove-NvPendingLocked; \
+             if (-not $NoRelaunch) {{ Start-Process -FilePath {old_exe} }} \
            }}; \
            exit 1 \
          }}; \
@@ -508,9 +511,8 @@ pub(crate) fn build_windows_rollback_script_impl(
          Set-Location -LiteralPath {state_dir}; \
          {lock_helper} \
          Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
-         $restored = $false; \
-         Invoke-NvLocked {{ \
-           if (-not (Test-Path -LiteralPath {backup})) {{ return }}; \
+         $restored = [bool](Invoke-NvLocked {{ \
+           if (-not (Test-Path -LiteralPath {backup})) {{ return $false }}; \
            if (Test-Path -LiteralPath {crashed}) {{ Remove-Item -LiteralPath {crashed} -Recurse -Force -ErrorAction SilentlyContinue }}; \
            if (Test-Path -LiteralPath {target}) {{ Move-Item -LiteralPath {target} -Destination {crashed} -Force }}; \
            Move-Item -LiteralPath {backup} -Destination {target} -Force; \
@@ -520,8 +522,8 @@ pub(crate) fn build_windows_rollback_script_impl(
              $j = $raw | ConvertFrom-Json; \
              if ({expected_generation} -eq 0 -or [uint64]$j.swap_generation -eq [uint64]{expected_generation}) {{ Remove-Item -LiteralPath {pending} -Force }} \
            }}; \
-           $restored = $true \
-         }}; \
+           return $true \
+         }}); \
          if ($restored -and (-not $NoRelaunch) -and ({old_exe} -ne '') -and (Test-Path -LiteralPath {old_exe})) {{ \
            Start-Process -FilePath {old_exe} \
          }} }}{switch_arg}"

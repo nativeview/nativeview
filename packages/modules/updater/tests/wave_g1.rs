@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{NvHostStatus, NvModStatus};
 use nativeview_assets::{ASSET_FLAG_BUNDLED, AssetManifest, AssetManifestEntry};
 use nativeview_updater::config::{
     UPDATER_CONFIG_FILENAME, native_build_fingerprint_for, set_embedded_config_json,
@@ -41,7 +41,7 @@ use nativeview_updater::ota::boot_tx::{
     NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
     clear_prepared_ota_boots, nv_updater_abort_ota_boot, nv_updater_commit_ota_boot,
     nv_updater_free_buffer, nv_updater_prepare_ota_boot, nv_updater_read_verified_ota_asset,
-    nv_updater_reconcile_native_boot_ex,
+    nv_updater_reconcile_native_boot_ex, nv_updater_relaunch_executable,
 };
 use nativeview_updater::ota::slots::{OtaSlotManager, SlotId};
 use nativeview_updater::ota::{active_process_boot_token, clear_process_boot_tokens};
@@ -359,6 +359,10 @@ fn g1_4_windows_powershell_swap_and_rollback_scripts_verified_with_real_pwsh() {
     assert!(sample.contains("$fs.Unlock(0, 1)"));
     assert!(sample.contains("System.Text.UTF8Encoding($false)"));
     assert!(sample.contains("confirming"));
+    assert!(
+        sample.contains("elseif (Test-Path -LiteralPath"),
+        "swap catch block must recover cleanly when first Move-Item fails before backup exists"
+    );
 
     if !pwsh_available {
         return;
@@ -522,6 +526,74 @@ fn g1_4_windows_powershell_swap_and_rollback_scripts_verified_with_real_pwsh() {
         assert_eq!(fs::read(tgt_c.join("ver.txt")).expect("wave_g1"), b"v1-restored");
         assert!(!bak_c.exists());
         assert!(!sw_c.pending_path().exists());
+
+        // Scenario D (N2): Dedicated Windows detached rollback script with `no_relaunch: false`
+        // restores `target` AND launches `old_exe` cleanly ONCE (zero double-launch!).
+        let tmp_d = tempfile::tempdir().expect("wave_g1");
+        let st_d = tmp_d.path().join("state");
+        let tgt_d = tmp_d.path().join("App");
+        let bak_d = tmp_d.path().join("App.nv_backup");
+        let launch_log = tmp_d.path().join("old_exe_launched.log");
+        fs::create_dir_all(&st_d).expect("wave_g1");
+        fs::create_dir_all(&tgt_d).expect("wave_g1");
+        fs::create_dir_all(&bak_d).expect("wave_g1");
+        fs::write(tgt_d.join("ver.txt"), b"v3-broken").expect("wave_g1");
+        fs::write(bak_d.join("ver.txt"), b"v2-restored").expect("wave_g1");
+        let old_exe_in_backup = bak_d.join("old_app.sh");
+        fs::write(
+            &old_exe_in_backup,
+            format!("#!/bin/sh\necho launched >> '{}'\n", launch_log.display()),
+        )
+        .expect("wave_g1");
+        fs::set_permissions(&old_exe_in_backup, fs::Permissions::from_mode(0o755)).expect("wave_g1");
+        let sw_d = DesktopSwapper::new(&st_d, Box::new(NoopSwapVerifier));
+        let plan_d = SwapPlan {
+            target_path: tgt_d.clone(),
+            staged_path: tmp_d.path().join("unused"),
+            backup_path: bak_d.clone(),
+            from_version: "2.0.0".into(),
+            to_version: "3.0.0".into(),
+            kind: SwapTargetKind::WindowsStagedDir,
+            created_unix_s: 1_760_000_103,
+        };
+        write_handed_off(&sw_d, &plan_d, 45);
+        let restored_old_exe = tgt_d.join("old_app.sh");
+        let rb_relaunch_script = sw_d
+            .build_windows_detached_rollback_script(
+                &tgt_d,
+                &bak_d,
+                999_999,
+                Some(&restored_old_exe),
+                45,
+                false,
+            )
+            .expect("wave_g1");
+        let out_d = Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &rb_relaunch_script])
+            .output()
+            .expect("run pwsh detached rollback with relaunch");
+        assert!(
+            out_d.status.success(),
+            "pwsh detached rollback+relaunch failed: stderr={}",
+            String::from_utf8_lossy(&out_d.stderr)
+        );
+        assert_eq!(fs::read(tgt_d.join("ver.txt")).expect("wave_g1"), b"v2-restored");
+        assert!(!bak_d.exists());
+        assert!(!sw_d.pending_path().exists());
+        // Wait briefly for the detached `Start-Process` child to finish writing its marker.
+        let wait_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !launch_log.is_file() && std::time::Instant::now() < wait_deadline {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Give a small extra grace window to catch any accidental second launch.
+        thread::sleep(std::time::Duration::from_millis(100));
+        let log_content = fs::read_to_string(&launch_log).expect("old_exe launch marker written");
+        let launch_lines: Vec<&str> = log_content.lines().collect();
+        assert_eq!(
+            launch_lines,
+            vec!["launched"],
+            "detached rollback script must launch old_exe exactly once"
+        );
     }
 }
 
@@ -870,4 +942,111 @@ fn g1_7_read_verified_ota_asset_c_abi_overrides_and_fails_closed() {
     clear_prepared_ota_boots();
     clear_process_boot_tokens();
     set_embedded_config_json(None).expect("wave_g1");
+}
+
+#[test]
+fn wave_h_rolling_back_missing_backup_intact_target_recovers_clean_and_deletes_journal() {
+    let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_all_active_native_swap_generations();
+
+    let tmp = tempfile::tempdir().expect("wave_h");
+    let state_dir = tmp.path().join("swap");
+    let target_dir = tmp.path().join("InstallDir");
+    let missing_backup = tmp.path().join("InstallDir.nv_backup");
+    fs::create_dir_all(&state_dir).expect("wave_h");
+    fs::create_dir_all(&target_dir).expect("wave_h");
+    fs::write(target_dir.join("ver.txt"), b"v1-intact").expect("wave_h");
+
+    let swapper = DesktopSwapper::new(&state_dir, Box::new(NoopSwapVerifier));
+    fs::write(swapper.healthy_marker_path(), b"stale\n").expect("wave_h");
+    swapper
+        .write_pending(&PendingSwapRecord {
+            target_path: target_dir.clone(),
+            backup_path: missing_backup,
+            from_version: "1.0.0".into(),
+            to_version: "2.0.0".into(),
+            target_version: "2.0.0".into(),
+            to_sequence: 2,
+            to_sha256: None,
+            expected_exe_sha256: None,
+            expected_appimage_sha256: None,
+            expected_config_sha256: None,
+            launcher_pid: Some(0),
+            helper_pid: None,
+            old_entrypoint: None,
+            new_entrypoint: None,
+            archive_path: None,
+            kind: SwapTargetKind::WindowsStagedDir,
+            phase: SwapPhase::RollingBack,
+            healthy_marker_path: swapper.healthy_marker_path(),
+            swap_generation: 7,
+            boot_attempts: 0,
+            max_boot_attempts: DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS,
+            created_unix_s: 1_760_000_500,
+        })
+        .expect("wave_h");
+
+    let outcome = swapper.reconcile_on_boot().expect("reconcile clean");
+    assert_eq!(outcome, SwapReconcileResult::Clean);
+    assert!(!swapper.pending_path().exists(), "pending.json must be deleted");
+    assert!(!swapper.healthy_marker_path().exists(), "healthy.marker must be deleted");
+    assert_eq!(fs::read(target_dir.join("ver.txt")).expect("wave_h"), b"v1-intact");
+}
+
+#[test]
+fn wave_h_prepare_ota_boot_preflights_sha_buffers_and_relaunch_validates_args() {
+    let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_prepared_ota_boots();
+    clear_process_boot_tokens();
+
+    // Null / empty path returns InvalidArg from `nv_updater_relaunch_executable`.
+    // SAFETY: Null pointer rejection test.
+    assert_eq!(unsafe { nv_updater_relaunch_executable(core::ptr::null(), 0) }, NvModStatus::InvalidArg as i32);
+
+    let tmp = tempfile::tempdir().expect("wave_h");
+    let data_dir = tmp.path().join("sha_preflight_data");
+    let cfg_json = format!(
+        r#"{{"enabled":true,"app_id":"com.acme.shapreflight","native_version":"1.0.0","native_build_fingerprint":"fp-sha","data_dir":"{}","app_store_id":"123"}}"#,
+        data_dir.to_string_lossy().replace('\\', "\\\\")
+    );
+    set_embedded_config_json(Some(cfg_json.as_bytes())).expect("wave_h");
+
+    let mut mgr = OtaSlotManager::open_scoped(
+        &data_dir, "com.acme.shapreflight", "stable", "1.0.0", 0, None, "fp-sha",
+    ).expect("wave_h");
+    let wasm = valid_wasm(91);
+    let wsha = sha256_hex_bytes(&wasm);
+    let (m_bytes, m_sha) = build_manifest(&[("a.txt", b"hello")]);
+    mgr.stage_and_activate_with_assets_manifest(
+        "ota-sha-1", "1.1.0", 1, &wasm, &wsha, Some(&m_bytes), Some(&m_sha), &[("a.txt", b"hello")],
+    ).expect("wave_h");
+
+    // Too-small SHA buffers MUST fail with BufferTooSmall BEFORE incrementing `boot_attempts`!
+    let (mut tok, mut flags) = (0u64, 0u32);
+    let (mut wb, mut ab, mut tb, mut ws_small, mut as_small) = ([0u8; 512], [0u8; 512], [0u8; 128], [0u8; 8], [0u8; 8]);
+    let (mut wl, mut al, mut tl, mut wsl, mut asl) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    // SAFETY: Valid stack buffers.
+    let rc_small = unsafe {
+        nv_updater_prepare_ota_boot(
+            &mut tok, wb.as_mut_ptr(), wb.len(), &mut wl, ab.as_mut_ptr(), ab.len(), &mut al,
+            tb.as_mut_ptr(), tb.len(), &mut tl, ws_small.as_mut_ptr(), ws_small.len(), &mut wsl,
+            as_small.as_mut_ptr(), as_small.len(), &mut asl, &mut flags,
+        )
+    };
+    assert_eq!(rc_small, NvHostStatus::BufferTooSmall as i32);
+    assert_eq!(tok, 0);
+    assert_eq!(wsl, 64);
+    assert_eq!(asl, 64);
+    let check_mgr = OtaSlotManager::open_scoped(
+        &data_dir, "com.acme.shapreflight", "stable", "1.0.0", 0, None, "fp-sha",
+    ).expect("wave_h");
+    assert_eq!(
+        check_mgr.state().boot_attempts,
+        0,
+        "preflight failure on SHA buffer MUST NOT mutate boot_attempts"
+    );
+
+    clear_prepared_ota_boots();
+    clear_process_boot_tokens();
+    set_embedded_config_json(None).expect("wave_h");
 }

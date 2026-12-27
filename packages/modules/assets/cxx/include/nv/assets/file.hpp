@@ -17,23 +17,20 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
-
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#include <cerrno>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
 #endif
-
 #include "path.h"
 
 namespace nv::assets {
@@ -44,7 +41,6 @@ struct AssetBytes {
   NvAssetStatus status = NV_ASSET_IO;
   std::vector<uint8_t> bytes;
   uint64_t size = 0u;
-
   [[nodiscard]] bool ok() const noexcept { return status == NV_ASSET_OK; }
 };
 
@@ -56,10 +52,7 @@ struct AssetBytes {
   for (;;) {
     const DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
     if (n == 0u) return {};
-    if (n < buf.size()) {
-      buf.resize(n);
-      break;
-    }
+    if (n < buf.size()) { buf.resize(n); break; }
     if (buf.size() >= 32768u) return {};
     buf.resize(buf.size() * 2u);
   }
@@ -88,8 +81,7 @@ struct AssetBytes {
 namespace detail {
 
 [[nodiscard]] inline NvAssetStatus fs_status(const std::error_code& ec) noexcept {
-  return ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory ? NV_ASSET_NOT_FOUND
-                                                                                         : NV_ASSET_IO;
+  return ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory ? NV_ASSET_NOT_FOUND : NV_ASSET_IO;
 }
 
 /// `true` when every component of `root` prefixes `target` (component-wise, so `/a/root-evil` is
@@ -97,7 +89,7 @@ namespace detail {
 [[nodiscard]] inline bool contains(const std::filesystem::path& root, const std::filesystem::path& target) {
   auto t = target.begin();
   for (auto r = root.begin(); r != root.end(); ++r, ++t) {
-    if (r->empty()) continue;  // trailing separator of a filesystem root
+    if (r->empty()) continue;
     if (t == target.end() || *r != *t) return false;
   }
   return true;
@@ -113,23 +105,14 @@ inline void read_capped(AssetBytes& out, uint64_t hint, uint64_t max_bytes, Read
     if (filled == out.bytes.size()) {
       if (filled >= max_bytes) {
         uint8_t probe = 0u;
-        if (read_some(&probe, 1u) > 0) {
-          out.bytes.clear();
-          out.size = static_cast<uint64_t>(filled) + 1u;
-          out.status = NV_ASSET_TOO_LARGE;
-          return;
-        }
+        if (read_some(&probe, 1u) > 0) { out.bytes.clear(); out.size = static_cast<uint64_t>(filled) + 1u; out.status = NV_ASSET_TOO_LARGE; return; }
         break;
       }
       const uint64_t grown = static_cast<uint64_t>(out.bytes.size()) * 2u + 4096u;
       out.bytes.resize(static_cast<size_t>(grown > max_bytes ? max_bytes : grown));
     }
     const long long n = read_some(out.bytes.data() + filled, out.bytes.size() - filled);
-    if (n < 0) {
-      out.bytes.clear();
-      out.status = NV_ASSET_IO;
-      return;
-    }
+    if (n < 0) { out.bytes.clear(); out.status = NV_ASSET_IO; return; }
     if (n == 0) break;
     filled += static_cast<size_t>(n);
   }
@@ -139,26 +122,16 @@ inline void read_capped(AssetBytes& out, uint64_t hint, uint64_t max_bytes, Read
 
 inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uint64_t max_bytes) {
 #if defined(_WIN32)
-  HANDLE h = ::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
+  HANDLE h = ::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) {
     const DWORD err = ::GetLastError();
     out.status = err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? NV_ASSET_NOT_FOUND : NV_ASSET_IO;
     return;
   }
   LARGE_INTEGER len{};
-  if (::GetFileType(h) != FILE_TYPE_DISK || !::GetFileSizeEx(h, &len) || len.QuadPart < 0) {
-    ::CloseHandle(h);
-    out.status = NV_ASSET_NOT_REGULAR_FILE;
-    return;
-  }
+  if (::GetFileType(h) != FILE_TYPE_DISK || !::GetFileSizeEx(h, &len) || len.QuadPart < 0) { ::CloseHandle(h); out.status = NV_ASSET_NOT_REGULAR_FILE; return; }
   const uint64_t size = static_cast<uint64_t>(len.QuadPart);
-  if (size > max_bytes) {
-    ::CloseHandle(h);
-    out.size = size;
-    out.status = NV_ASSET_TOO_LARGE;
-    return;
-  }
+  if (size > max_bytes) { ::CloseHandle(h); out.size = size; out.status = NV_ASSET_TOO_LARGE; return; }
   read_capped(out, size, max_bytes, [h](uint8_t* dst, size_t cap) -> long long {
     DWORD got = 0u;
     const DWORD want = cap > 0x40000000u ? 0x40000000u : static_cast<DWORD>(cap);
@@ -168,28 +141,13 @@ inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uin
 #else
   // O_NONBLOCK: a FIFO swapped in after the status check cannot block the open.
   const int fd = ::open(file.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) {
-    out.status = errno == ENOENT || errno == ENOTDIR ? NV_ASSET_NOT_FOUND : NV_ASSET_IO;
-    return;
-  }
+  if (fd < 0) { out.status = errno == ENOENT || errno == ENOTDIR ? NV_ASSET_NOT_FOUND : NV_ASSET_IO; return; }
   struct stat st {};
-  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-    ::close(fd);
-    out.status = NV_ASSET_NOT_REGULAR_FILE;
-    return;
-  }
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { ::close(fd); out.status = NV_ASSET_NOT_REGULAR_FILE; return; }
   const uint64_t size = static_cast<uint64_t>(st.st_size);
-  if (size > max_bytes) {
-    ::close(fd);
-    out.size = size;
-    out.status = NV_ASSET_TOO_LARGE;
-    return;
-  }
+  if (size > max_bytes) { ::close(fd); out.size = size; out.status = NV_ASSET_TOO_LARGE; return; }
   read_capped(out, size, max_bytes, [fd](uint8_t* dst, size_t cap) -> long long {
-    for (;;) {
-      const ssize_t n = ::read(fd, dst, cap);
-      if (n >= 0 || errno != EINTR) return static_cast<long long>(n);
-    }
+    for (;;) { const ssize_t n = ::read(fd, dst, cap); if (n >= 0 || errno != EINTR) return static_cast<long long>(n); }
   });
   ::close(fd);
 #endif
@@ -203,55 +161,31 @@ inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uin
   AssetBytes out;
   size_t rel_len = 0u;
   const char* rel = nv_asset_strip_scheme(uri.data(), uri.size(), &rel_len);
-  if (rel == nullptr) {
-    out.status = NV_ASSET_NOT_HANDLED;
-    return out;
-  }
+  if (rel == nullptr) { out.status = NV_ASSET_NOT_HANDLED; return out; }
   std::string decoded(rel_len + 1u, '\0');
   out.status = nv_asset_decode_relative(rel, rel_len, decoded.data(), decoded.size());
   if (out.status != NV_ASSET_OK) return out;
   decoded.resize(std::strlen(decoded.c_str()));
-  if (root.empty()) {
-    out.status = NV_ASSET_NOT_FOUND;
-    return out;
-  }
+  if (root.empty()) { out.status = NV_ASSET_NOT_FOUND; return out; }
   std::error_code ec;
   const std::filesystem::path root_real = std::filesystem::canonical(root, ec);
-  if (ec) {
-    out.status = detail::fs_status(ec);
-    return out;
-  }
+  if (ec) { out.status = detail::fs_status(ec); return out; }
   const std::filesystem::path target_real =
       std::filesystem::canonical(root_real / std::filesystem::path(std::u8string(decoded.begin(), decoded.end())), ec);
-  if (ec) {
-    out.status = detail::fs_status(ec);
-    return out;
-  }
-  if (!detail::contains(root_real, target_real)) {
-    out.status = NV_ASSET_PATH_TRAVERSAL;
-    return out;
-  }
+  if (ec) { out.status = detail::fs_status(ec); return out; }
+  if (!detail::contains(root_real, target_real)) { out.status = NV_ASSET_PATH_TRAVERSAL; return out; }
   // `status` never opens the file, so a FIFO is refused before anything could block on it.
   const std::filesystem::file_status st = std::filesystem::status(target_real, ec);
-  if (ec) {
-    out.status = detail::fs_status(ec);
-    return out;
-  }
-  if (!std::filesystem::is_regular_file(st)) {
-    out.status = NV_ASSET_NOT_REGULAR_FILE;
-    return out;
-  }
+  if (ec) { out.status = detail::fs_status(ec); return out; }
+  if (!std::filesystem::is_regular_file(st)) { out.status = NV_ASSET_NOT_REGULAR_FILE; return out; }
   detail::read_regular(out, target_real, max_bytes);
   return out;
 }
 
 /// Optional remote fallback callback (e.g. wired to `nv::hybrid::AssetsClient` or
 /// `nv_assets_hybrid_resolve_default` by desktop shells linking `nativeview-assets`).
-using RemoteFallbackFn = NvAssetStatus (*)(std::string_view uri, uint64_t max_bytes,
-                                           std::vector<uint8_t>& out_bytes, uint64_t& out_size);
-
-/// Optional verified override resolver (e.g. wired to an active signed OTA slot) checked BEFORE
-/// local bundled `asset://` files so OTA releases can add or replace bundled assets.
+using RemoteFallbackFn = NvAssetStatus (*)(std::string_view, uint64_t, std::vector<uint8_t>&, uint64_t&);
+/// Optional verified override resolver (e.g. active signed OTA slot) checked BEFORE bundled assets.
 using OverrideResolverFn = RemoteFallbackFn;
 
 namespace detail {
@@ -265,14 +199,10 @@ inline std::atomic<RemoteFallbackFn>& remote_fallback_slot() noexcept {
 }
 }  // namespace detail
 
-/// Installs (or clears when `nullptr`) the process-wide override resolver checked BEFORE local
-/// bundled `asset://` files.
 inline void set_override_resolver(OverrideResolverFn fn) noexcept {
   detail::override_resolver_slot().store(fn, std::memory_order_release);
 }
 
-/// Installs (or clears when `nullptr`) the process-wide remote fallback invoked when a local
-/// `asset://` lookup misses (`NV_ASSET_NOT_FOUND`).
 inline void set_remote_fallback(RemoteFallbackFn fn) noexcept {
   detail::remote_fallback_slot().store(fn, std::memory_order_release);
 }
@@ -285,17 +215,11 @@ inline void set_remote_fallback(RemoteFallbackFn fn) noexcept {
     uint64_t ov_size = 0u;
     const NvAssetStatus ov_st = ov(uri, max_bytes, ov_bytes, ov_size);
     if (ov_st == NV_ASSET_OK) {
-      AssetBytes out;
-      out.status = NV_ASSET_OK;
-      out.bytes = std::move(ov_bytes);
-      out.size = out.bytes.size();
-      return out;
+      const uint64_t sz = ov_bytes.size();
+      return AssetBytes{NV_ASSET_OK, std::move(ov_bytes), sz};
     }
     if (ov_st != NV_ASSET_NOT_FOUND && ov_st != NV_ASSET_NOT_HANDLED) {
-      AssetBytes out;
-      out.status = ov_st;
-      out.size = ov_size;
-      return out;
+      return AssetBytes{ov_st, {}, ov_size};
     }
   }
   static const std::filesystem::path root = default_root();
@@ -307,8 +231,8 @@ inline void set_remote_fallback(RemoteFallbackFn fn) noexcept {
       const NvAssetStatus st = fn(uri, max_bytes, remote_bytes, remote_size);
       if (st == NV_ASSET_OK) {
         out.status = NV_ASSET_OK;
+        out.size = remote_bytes.size();
         out.bytes = std::move(remote_bytes);
-        out.size = out.bytes.size();
       } else if (st == NV_ASSET_TOO_LARGE) {
         out.status = NV_ASSET_TOO_LARGE;
         out.size = remote_size;

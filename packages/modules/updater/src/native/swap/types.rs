@@ -217,4 +217,13 @@ pub enum SwapReconcileResult {
         /// Failed pending version that was rolled back.
         failed_version: String,
     },
+    /// On Windows, the broken replacement executable is locked on disk by this process; a
+    /// detached PID-wait rollback script has been spawned to restore `backup_path` to
+    /// `target_path` and relaunch the previous executable once this process exits.
+    RollbackDeferred {
+        /// Version that will be restored from backup once this process exits.
+        restored_version: String,
+        /// Failed pending version being rolled back.
+        failed_version: String,
+    },
 }

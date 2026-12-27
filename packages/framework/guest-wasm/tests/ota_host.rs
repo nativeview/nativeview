@@ -18,7 +18,7 @@ use nativeview_abi::{
     ColorScheme, FrameId, GuestTickDemand, GuestTickResult, HostServiceId, Key64,
     NV_GUEST_ABI_VERSION, NV_IFACE_COMPONENT, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
     NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS, NV_TICK_DEMAND_AFTER_MS, NvBufferSlice,
-    NvComponentApi, NvDirectHostApi, NvFrameApi, NvHostApi, NvLayoutApi, NvMapEntry,
+    NvComponentApi, NvDirectHostApi, NvFrameApi, NvHostApi, NvLayoutApi, NvMapEntry, NvPropsRef,
     NvSizeConstraints, NvStrSlice, NvSurfaceApi, NvTickHookRegistrar, NvTickHookVtable,
     NvTickHooksApi, NvValue, SurfaceId,
 };
@@ -1076,6 +1076,19 @@ fn build_forwarding_probe_guest_wasm(nv02_frame: &[u8]) -> Vec<u8> {
     leb_i64(packed_tick, &mut b_tick);
     b_tick.push(0x0B);
 
+    // 10: nv_guest_set_props(handle, ptr, len, flags) -> record (call_count, len) at mem[32..40], return 1.
+    let b_set_props = vec![
+        0x00,
+        0x41, 0x20, 0x41, 0x20, 0x28, 0x02, 0x00, 0x41, 0x01, 0x6A, 0x36, 0x02, 0x00,
+        0x41, 0x24, 0x20, 0x02, 0x36, 0x02, 0x00,
+        0x41, 0x01, 0x0B,
+    ];
+    // 11: nv_guest_snapshot(handle) -> return packed (len=8, ptr=32) so tests can inspect set_props state.
+    let packed_snap: i64 = (((8u64) << 32) | 32u64) as i64;
+    let mut b_snapshot = vec![0x00, 0x42];
+    leb_i64(packed_snap, &mut b_snapshot);
+    b_snapshot.push(0x0B);
+
     let bodies = vec![
         b_abi,
         b_alloc,
@@ -1087,8 +1100,8 @@ fn build_forwarding_probe_guest_wasm(nv02_frame: &[u8]) -> Vec<u8> {
         vec![0x00, 0x42, 0x00, 0x0B],  // 7: drain_captures
         b_tick,                        // 8: tick -> dirty + AfterMs(42)
         vec![0x00, 0x42, 0x00, 0x0B],  // 9: collect_overrides
-        vec![0x00, 0x41, 0x01, 0x0B],  // 10: set_props -> dirty (1)
-        vec![0x00, 0x42, 0x00, 0x0B],  // 11: snapshot
+        b_set_props,                   // 10: set_props -> records (count, len) + dirty (1)
+        b_snapshot,                    // 11: snapshot -> mem[32..40]
         vec![0x00, 0x41, 0x00, 0x0B],  // 12: restore
         vec![0x00, 0x41, 0x01, 0x0B],  // 13: direct_msg -> dirty (1)
     ];
@@ -1237,12 +1250,29 @@ fn wave_g1_ota_guest_nv_app_forwards_all_nv_app_and_c_abi_interfaces() {
 
     // 2. Directly verify `OtaGuestNvApp`'s `NvApp` trait methods (`set_color_scheme`,
     //    `set_scale_factor`, `tick_demand`, `dispatch_direct_completion`, `dispatch_direct_event`,
-    //    `take_default_prevented`) reach the live `WasmGuestApp`.
+    //    `take_default_prevented`) reach the live `WasmGuestApp`, and `set_scale_factor` NEVER
+    //    clobbers launch props set via `set_props` (N4).
     let mut app = OtaGuestNvApp::create(SurfaceId::new(2, 0));
     let _ = app.render(FrameId(1));
     assert!(app.set_color_scheme(ColorScheme::Dark));
-    assert!(app.set_scale_factor(2.0));
-    assert!(!app.set_scale_factor(2.0), "unchanged dpr should short-circuit");
+    let launch_entries = [NvMapEntry {
+        key: NvStrSlice::from_str("route"),
+        value: NvValue::from_str("/launch"),
+    }];
+    // SAFETY: Stack-owned `launch_entries` borrows static strings for this synchronous call.
+    let launch_props = unsafe { NvPropsRef::from_slice(&launch_entries) };
+    assert!(app.set_props(launch_props));
+    let props_snap_before = app.snapshot_state().to_vec();
+    assert_eq!(props_snap_before.len(), 8);
+    // 1 call from `set_color_scheme` + 1 call from `set_props(launch_props)`.
+    assert_eq!(u32::from_le_bytes(props_snap_before[0..4].try_into().expect("count")), 2);
+    assert!(!app.set_scale_factor(2.0), "set_scale_factor must record dpr without calling set_props");
+    assert!(!app.set_scale_factor(3.0), "subsequent set_scale_factor must also not call set_props");
+    assert_eq!(
+        app.snapshot_state(),
+        props_snap_before.as_slice(),
+        "set_scale_factor MUST NOT invoke nv_guest_set_props or clobber launch props"
+    );
     assert!(app.tick(200));
     assert_eq!(app.tick_demand(200), TickDemand::AfterMs(42));
     assert!(app.dispatch_direct_completion(9, 0, b"ok"));

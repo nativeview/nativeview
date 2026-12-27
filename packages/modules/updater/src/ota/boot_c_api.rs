@@ -30,15 +30,15 @@ use crate::ota::boot::{
 pub use crate::ota::boot_tx::{
     NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
     NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
-    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_native_boot_recovery_cache,
-    clear_prepared_ota_boots,
+    NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED, NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
+    clear_native_boot_recovery_cache, clear_prepared_ota_boots,
 };
 #[cfg(feature = "cabi")]
 pub use crate::ota::boot_tx::{
     nv_updater_abort_ota_boot, nv_updater_commit_ota_boot, nv_updater_free_buffer,
     nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
     nv_updater_read_verified_ota_asset, nv_updater_reconcile_native_boot,
-    nv_updater_reconcile_native_boot_ex,
+    nv_updater_reconcile_native_boot_ex, nv_updater_relaunch_executable,
 };
 #[cfg(feature = "cabi")]
 use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, VerifiedSlotAssetSource};
@@ -224,8 +224,10 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
         Ok(None) => return NvModStatus::NotFound as i32,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let allow_native_invalidation =
-        !matches!(recovery.outcome, SwapReconcileResult::AwaitingHealth { .. });
+    let allow_native_invalidation = !matches!(
+        recovery.outcome,
+        SwapReconcileResult::AwaitingHealth { .. } | SwapReconcileResult::RollbackDeferred { .. }
+    );
     let scope = match resolve_canonical_ota_scope(&recovery.effective_config) {
         Ok(s) => s,
         Err(ref err) => return updater_error_to_status(err) as i32,
