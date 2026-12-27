@@ -19,6 +19,7 @@ use nativeview_bench_schema::{
     render_console, render_markdown, upsert_history_entry, validate_history_jsonl,
     validate_snapshot,
 };
+use nativeview_xtask::bench_paired::{self, BenchPairedArgs};
 
 use capture::{CaptureOptions, capture_snapshot};
 
@@ -192,6 +193,8 @@ pub(crate) enum BenchAction {
         #[arg(long, default_value = HISTORY_JSONL_PATH)]
         history: PathBuf,
     },
+    /// Alternating A/B/B/A hardware-counter paired release benchmark runner with Bonferroni-corrected CIs.
+    Paired(BenchPairedArgs),
 }
 
 pub(crate) fn cmd_bench(
@@ -328,6 +331,7 @@ pub(crate) fn cmd_bench(
                 0
             })
         }
+        Some(BenchAction::Paired(args)) => bench_paired::cmd_bench_paired(args),
     };
 
     match result {

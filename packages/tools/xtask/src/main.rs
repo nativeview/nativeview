@@ -3,7 +3,8 @@
 //! Subcommands:
 //! - `cargo xtask codegen`   — host ABI / module table / policy / Direct-FFI codegen (`abi`, `hybrid`, `import-rn`, `export`).
 //! - `cargo xtask inspect`   — headless `nativeview-view` surface probe dumping layout rects.
-//! - `cargo xtask bench`     — 1,000-node multi-backend profiler & v2 benchmark regression suite.
+//! - `cargo xtask bench`        — 1,000-node multi-backend profiler & v2 benchmark regression suite.
+//! - `cargo xtask bench-paired` — alternating A/B/B/A hardware-counter paired release benchmark runner.
 //! - `cargo xtask progress`  — inspect, update, snapshot, and validate `docs/progress.json`.
 //! - `cargo xtask new`       — scaffold workspace modules (`module`) and scene facts (`scene-fact`).
 //! - `cargo xtask prerender` — pre-bake Frame-0 `frame0.nv02` keyframes for native `cdylib` apps.
@@ -32,6 +33,7 @@ use crate::module::ModuleAction;
 use crate::new::NewAction;
 use crate::prerender::PrerenderOptions;
 use crate::progress::ProgressAction;
+use nativeview_xtask::bench_paired::{self, BenchPairedArgs};
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "Native View Engine monorepo maintainer xtask")]
@@ -49,7 +51,7 @@ pub(crate) enum XtaskCommands {
     },
     /// Render a `nativeview-view` surface headlessly, simulate native taps, and print the layout tree.
     Inspect,
-    /// Benchmark profiler (`bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
+    /// Benchmark profiler (`bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`, `paired`).
     Bench {
         #[command(subcommand)]
         action: Option<BenchAction>,
@@ -63,6 +65,8 @@ pub(crate) enum XtaskCommands {
         #[arg(long)]
         trace: Option<PathBuf>,
     },
+    /// Alternating A/B/B/A hardware-counter paired release benchmark runner with Bonferroni-corrected CIs.
+    BenchPaired(BenchPairedArgs),
     /// Scaffold new workspace pieces (`module <cap>`, `scene-fact <name>`).
     New {
         #[command(subcommand)]
@@ -138,6 +142,14 @@ fn main() {
             frames,
             trace,
         } => bench::cmd_bench(action, rows, frames, trace),
+        XtaskCommands::BenchPaired(args) => match bench_paired::cmd_bench_paired(args) {
+            Ok(0) => {}
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("xtask bench-paired: {err}");
+                std::process::exit(1);
+            }
+        },
         XtaskCommands::New { action } => new::cmd_new(action),
         XtaskCommands::Progress { action } => progress::cmd_progress(action),
         XtaskCommands::Prerender {
