@@ -10,6 +10,8 @@ mod core_alloc;
 mod date_picker;
 mod icon;
 mod link_component;
+#[cfg(feature = "text-input")]
+mod pin_input;
 mod pressable_triggers;
 #[cfg(all(feature = "overlays", feature = "web-html"))]
 mod production;
@@ -18,6 +20,4 @@ mod smart_reply;
 mod text_input_component;
 mod toggle_progress;
 mod widget_primitives;
-mod widget_primitives_alloc;
-mod widget_primitives_lifecycle;
 mod scroll_away;

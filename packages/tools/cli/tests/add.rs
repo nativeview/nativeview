@@ -33,7 +33,7 @@ fn nv_add_list_shows_all_forty_four_builtin_items() {
     let listing = report.listing.expect("listing populated");
 
     for expected in [
-        "button", "badge", "card", "input", "dialog", "popover", "sheet", "tabs", "switch",
+        "button", "badge", "card", "input", "pin_input", "dialog", "popover", "sheet", "tabs", "switch",
         "checkbox", "select", "dropdown_menu", "tooltip", "hover_card", "slider", "radio_group",
         "accordion", "collapsible", "auth-card", "sidebar-shell", "settings-panel",
         "dashboard-shell", "data-table-view", "ai-chat-thread", "file-dropzone", "command-dialog",
@@ -47,7 +47,7 @@ fn nv_add_list_shows_all_forty_four_builtin_items() {
         );
         assert!(find_recipe(expected).is_some(), "missing recipe `{expected}`");
     }
-    assert_eq!(BUILTIN_RECIPES.len(), 44);
+    assert_eq!(BUILTIN_RECIPES.len(), 45);
 
     let output = nv_bin().args(["add", "--list"]).output().expect("spawn nv");
     assert!(output.status.success(), "nv add --list exited non-zero");

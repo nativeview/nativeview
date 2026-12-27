@@ -143,9 +143,10 @@ pub use crate::components::{
 pub use crate::components::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
     ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
-    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
-    TextInputTable, TextInputValue, TextSelection,
+    NativeTextInput, OtpInput, PinInput, PinInputStatus, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
+pub use crate::parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
 #[cfg(feature = "checkbox")]
 pub use crate::components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
@@ -275,7 +276,8 @@ pub use crate::recipes::{
     CheckboxRecipeProps, CheckboxSlots, CollapsibleRecipe, CollapsibleRecipeProps,
     CollapsibleSlots, DatePickerRecipe, DatePickerRecipeProps, DatePickerSlots, DialogRecipe,
     DialogRecipeProps, DialogSlots, GaugeRecipe, GaugeRecipeProps, GaugeSlots, InputRecipe,
-    InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, ProgressRecipe,
+    InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, PinInputRecipe,
+    PinInputRecipeProps, PinInputRecipeSlots, PinInputSlots, ProgressRecipe,
     ProgressRecipeProps, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupSlots, RecipeTheme, RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps,
     SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, SwitchRecipe,

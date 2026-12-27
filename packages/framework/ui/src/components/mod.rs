@@ -54,6 +54,8 @@ pub use inputs::native_stepper;
 #[cfg(feature = "toggle")]
 pub use inputs::native_switch;
 #[cfg(feature = "text-input")]
+pub use inputs::pin_input;
+#[cfg(feature = "text-input")]
 pub use inputs::text as text_input;
 pub use selection::listbox;
 pub use selection::segmented_control;
@@ -219,6 +221,9 @@ pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptio
 pub use native_switch::{NativeSwitch, ToggleValue};
 #[cfg(feature = "text-input")]
 pub use inputs::auto_resize::AutoResizeTextarea;
+pub use inputs::{PinInputGroupSpec, PinInputSize, PinInputVariant};
+#[cfg(feature = "text-input")]
+pub use inputs::{OtpInput, PinInput, PinInputStatus};
 #[cfg(feature = "text-input")]
 pub use text_input::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,

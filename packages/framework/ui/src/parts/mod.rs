@@ -8,11 +8,13 @@
 //! [`TabsContext`], and a copied `Card` shares [`CardVariant`] with `CardRecipeProps`).
 
 pub mod controls;
+pub mod pin_input;
 pub mod slider;
 #[cfg(feature = "button")]
 pub mod tabs;
 
 pub use self::controls::*;
+pub use self::pin_input::*;
 pub use self::slider::*;
 #[cfg(feature = "button")]
 pub use self::tabs::{TabListVariant, TabsContext};

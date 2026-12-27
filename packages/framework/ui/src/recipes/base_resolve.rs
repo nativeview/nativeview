@@ -34,7 +34,8 @@ use super::data::{
     TableRecipeProps,
 };
 use super::forms::{
-    GaugeRecipeProps, ProgressRecipeProps, RadioGroupRecipeProps, SliderRecipeProps,
+    GaugeRecipeProps, PinInputRecipeProps, ProgressRecipeProps, RadioGroupRecipeProps,
+    SliderRecipeProps,
 };
 use super::navigation::{AppShellRecipeProps, NavbarRecipeProps, ToolbarRecipeProps};
 #[cfg(feature = "overlays")]
@@ -113,6 +114,7 @@ impl_noop_skin_look!(
     RadioGroupRecipeProps,
     ProgressRecipeProps,
     GaugeRecipeProps,
+    PinInputRecipeProps,
     AccordionRecipeProps,
     CollapsibleRecipeProps,
     TableRecipeProps,

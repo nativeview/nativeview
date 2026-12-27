@@ -342,9 +342,10 @@ pub use nativeview_glass::{
 pub use components::{
     AutoResizeTextarea, AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
     ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
-    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
-    TextInputTable, TextInputValue, TextSelection,
+    NativeTextInput, OtpInput, PinInput, PinInputStatus, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
+pub use parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
 #[cfg(feature = "checkbox")]
 pub use components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
@@ -492,7 +493,8 @@ pub use recipes::{
     DialogRecipeSlots, DialogSlots, GaugeRecipe, GaugeRecipeProps, GaugeRecipeResolved,
     GaugeRecipeSlots, GaugeSlots, InputRecipe, InputRecipeProps, InputRecipeResolved,
     InputRecipeSlots, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarRecipeResolved,
-    NavbarRecipeSlots, NavbarSlots, ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved,
+    NavbarRecipeSlots, NavbarSlots, PinInputRecipe, PinInputRecipeProps, PinInputRecipeResolved,
+    PinInputRecipeSlots, PinInputSlots, ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved,
     ProgressRecipeSlots, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupRecipeResolved, RadioGroupRecipeSlots, RadioGroupSlots, RecipeResolver, RecipeTheme,
     RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeResolved,

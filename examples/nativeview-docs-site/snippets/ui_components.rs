@@ -210,6 +210,27 @@ pub fn CommentField() -> impl View {
 }
 // endregion: growing_field
 
+// region: pin_input
+#[component]
+pub fn VerifyEmailCode() -> impl View {
+    let code = LocalSignal::new(String::new());
+    let status = LocalSignal::new(PinInputStatus::Idle);
+
+    view! {
+        PinInput(
+            label: "Verification code",
+            length: 6,
+            groups: PinInputGroupSpec::Uniform(3),
+            variant: PinInputVariant::GroupedPills,
+            value: move || Some(code.get()),
+            status: status,
+            on_value_change: move |next: String| code.set(next),
+            on_complete: move |_submitted: String| status.set(PinInputStatus::Verifying),
+        )
+    }
+}
+// endregion: pin_input
+
 // region: passage_links
 /// One text, a paragraph per passage. The key says which paragraph of the other text belongs to it.
 fn text_pane(links: PassageLinks, side: LinkSide, paragraphs: [&'static str; 2]) -> impl View {
