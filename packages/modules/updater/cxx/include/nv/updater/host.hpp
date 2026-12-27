@@ -66,8 +66,9 @@ inline NvAssetStatus ota_asset_override_cxx(std::string_view uri, uint64_t max_b
 inline NSData* ota_asset_override_apple(const char* uri, size_t uri_len, uint64_t max_bytes, NvAssetStatus* st, uint64_t* sz_out) {
   uint8_t* ptr = nullptr; size_t len = 0u; uint64_t sz = 0u;
   const int32_t rc = nv_updater_read_verified_ota_asset(reinterpret_cast<const uint8_t*>(uri), uri_len, max_bytes, &ptr, &len, &sz);
-  if (st) *st = static_cast<NvAssetStatus>(rc); if (sz_out) *sz_out = sz;
-  if (rc != NV_ASSET_OK) { if (ptr) nv_updater_free_buffer(ptr, len); return nil; }
+  if (st) *st = static_cast<NvAssetStatus>(rc);
+  if (sz_out) *sz_out = sz;
+  if (rc != NV_ASSET_OK) { if (ptr) { nv_updater_free_buffer(ptr, len); } return nil; }
   if (!ptr || !len) return [NSData data];
   return [[NSData alloc] initWithBytesNoCopy:ptr length:len deallocator:^(void* p, NSUInteger l) { nv_updater_free_buffer(static_cast<uint8_t*>(p), static_cast<size_t>(l)); }];
 }
@@ -107,7 +108,7 @@ inline BootSlotResult resolve_boot_from_config() {
   BootSlotResult out{}; char rb[2048]{}; size_t rl = 0u;
   out.native_boot_status = nv_updater_reconcile_native_boot_ex(reinterpret_cast<uint8_t*>(rb), sizeof(rb), &rl);
   if (rl > 0u && rl <= sizeof(rb)) out.relaunch_executable.assign(rb, rl);
-  if (out.native_boot_status == NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED) { if (detail::get_env_var("NV_UPDATER_NO_RELAUNCH") != "1") ::_exit(0); return out; }
+  if (out.native_boot_status == NV_UPDATER_NATIVE_BOOT_ROLLBACK_DEFERRED) { if (detail::get_env_var("NV_UPDATER_NO_RELAUNCH") != "1") { ::_exit(0); } return out; }
   if (out.native_boot_status == NV_UPDATER_NATIVE_BOOT_ROLLED_BACK && !out.relaunch_executable.empty()) (void)nv_updater_relaunch_executable(detail::u8(out.relaunch_executable), out.relaunch_executable.size());
   out.prev_release_env = detail::get_env_var("NV_ACTIVE_OTA_RELEASE");
   char wb[2048]{}, ab[2048]{}, tb[512]{}, ws[96]{}, as[96]{};
@@ -115,8 +116,10 @@ inline BootSlotResult resolve_boot_from_config() {
   if (nv_updater_prepare_ota_boot(&tok, reinterpret_cast<uint8_t*>(wb), sizeof(wb), &wl, reinterpret_cast<uint8_t*>(ab), sizeof(ab), &al,
       reinterpret_cast<uint8_t*>(tb), sizeof(tb), &tl, reinterpret_cast<uint8_t*>(ws), sizeof(ws), &wsl, reinterpret_cast<uint8_t*>(as), sizeof(as), &asl, &flags) != 0) return out;
   out.ok = true; out.boot_token = tok; out.is_ota_slot = (flags & NV_UPDATER_BOOT_FLAG_OTA_SLOT) != 0u; out.rolled_back = (flags & NV_UPDATER_BOOT_FLAG_ROLLED_BACK) != 0u;
-  if (wl > 0u && wl <= sizeof(wb)) out.wasm_path.assign(wb, wl); if (al > 0u && al <= sizeof(ab)) out.assets_dir.assign(ab, al);
-  if (tl > 0u && tl <= sizeof(tb)) out.release_tag.assign(tb, tl); if (wsl > 0u && wsl <= sizeof(ws)) out.expected_wasm_sha256.assign(ws, wsl);
+  if (wl > 0u && wl <= sizeof(wb)) out.wasm_path.assign(wb, wl);
+  if (al > 0u && al <= sizeof(ab)) out.assets_dir.assign(ab, al);
+  if (tl > 0u && tl <= sizeof(tb)) out.release_tag.assign(tb, tl);
+  if (wsl > 0u && wsl <= sizeof(ws)) out.expected_wasm_sha256.assign(ws, wsl);
   if (asl > 0u && asl <= sizeof(as)) out.expected_assets_manifest_sha256.assign(as, asl);
   return out;
 }
