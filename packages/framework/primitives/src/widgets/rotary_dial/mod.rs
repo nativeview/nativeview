@@ -349,6 +349,7 @@ pub fn Root(
                     map.bounds_range().1
                 }
             };
+            cx.prevent_default();
             cx.stop_propagation();
             apply_programmatic(next, &handle_for_key);
         });
