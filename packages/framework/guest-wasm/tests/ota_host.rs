@@ -1249,9 +1249,9 @@ fn wave_g1_ota_guest_nv_app_forwards_all_nv_app_and_c_abi_interfaces() {
     }
 
     // 2. Directly verify `OtaGuestNvApp`'s `NvApp` trait methods (`set_color_scheme`,
-    //    `set_scale_factor`, `tick_demand`, `dispatch_direct_completion`, `dispatch_direct_event`,
-    //    `take_default_prevented`) reach the live `WasmGuestApp`, and `set_scale_factor` NEVER
-    //    clobbers launch props set via `set_props` (N4).
+    //    `set_scale_factor`, `tick_demand`, `dispatch_direct_completion`, `dispatch_direct_event`)
+    //    reach the live `WasmGuestApp`, and `set_scale_factor` NEVER clobbers launch props set
+    //    via `set_props` (N4).
     let mut app = OtaGuestNvApp::create(SurfaceId::new(2, 0));
     let _ = app.render(FrameId(1));
     assert!(app.set_color_scheme(ColorScheme::Dark));
@@ -1277,7 +1277,6 @@ fn wave_g1_ota_guest_nv_app_forwards_all_nv_app_and_c_abi_interfaces() {
     assert_eq!(app.tick_demand(200), TickDemand::AfterMs(42));
     assert!(app.dispatch_direct_completion(9, 0, b"ok"));
     let _ = app.dispatch_direct_event(HostServiceId(1), 0, 0, &[]);
-    assert!(!app.take_default_prevented());
 
     OtaAppInterfaceBridge::clear();
 }

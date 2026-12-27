@@ -18,9 +18,9 @@ use nativeview_abi::{
 };
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{
-    AppFrame, AppTickHook, CompositorAnimSink, HostTextMeasurer, HotPatchMsg, NodePublishOverride,
-    NvApp, PublishOverrideSink, RuntimeApp, TickDemand, TickHookRegistrar, TickHookWaker,
-    TickPriority, WakeBridge,
+    AppFrame, AppTickHook, CompositorAnimSink, HotPatchMsg, NodePublishOverride, NvApp,
+    PublishOverrideSink, RuntimeApp, TickDemand, TickHookRegistrar, TickHookWaker, TickPriority,
+    WakeBridge,
 };
 use nativeview_updater::crypto::verify_sha256_bytes;
 use nativeview_updater::error::UpdaterError;
@@ -256,10 +256,6 @@ impl NvApp for OtaGuestNvApp {
         self.live_mut().map_or(KeyOutcome::Consumed, |g| g.take_key_outcome())
     }
 
-    fn take_default_prevented(&mut self) -> bool {
-        self.live_mut().is_some_and(|g| g.take_default_prevented())
-    }
-
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
         if let Some(g) = self.live_mut() { g.drain_pointer_capture_requests(sink); }
     }
@@ -300,10 +296,6 @@ impl NvApp for OtaGuestNvApp {
 
     fn notify_memory_pressure(&mut self, level: MemoryPressureLevel) {
         if let Some(g) = self.live_mut() { g.notify_memory_pressure(level); }
-    }
-
-    fn set_host_text_measurer(&mut self, measurer: Option<HostTextMeasurer>) {
-        if let Some(g) = self.live_mut() { g.set_host_text_measurer(measurer); }
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
