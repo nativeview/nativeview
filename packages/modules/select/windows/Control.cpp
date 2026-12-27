@@ -179,7 +179,10 @@ bool WinSelectComponent::probe_native_trigger(const NvLeafMeasureInput& input, f
   }
   const UINT dpi = ::GetDpiForWindow(parent_);
   const float scale = dpi > 0u ? static_cast<float>(dpi) / 96.0f : 1.0f;
-  nv::win_child::apply_child_font(probe_, kDefaultFontDip, 400u, std::string{}, scale, probe_font_, probe_font_key_,
+  float size;
+  uint16_t weight;
+  host::leaf_authored_font_or(input, kDefaultFontDip, 400u, size, weight);
+  nv::win_child::apply_child_font(probe_, size, weight, std::string{}, scale, probe_font_, probe_font_key_,
                                   [&](const std::string& fam) { return host_->text_measurer().resolve_family(fam); });
   RECT frame{};
   COMBOBOXINFO info{};
@@ -187,7 +190,7 @@ bool WinSelectComponent::probe_native_trigger(const NvLeafMeasureInput& input, f
   if (!::GetWindowRect(probe_, &frame) || !::GetComboBoxInfo(probe_, &info)) return false;
   // Border, drop-down button and item insets: everything around the selection field's text.
   const LONG chrome_px = (frame.right - frame.left) - (info.rcItem.right - info.rcItem.left) +
-                         2 * ::GetSystemMetrics(SM_CXEDGE);
+                         2 * ::GetSystemMetricsForDpi(SM_CXEDGE, dpi == 0u ? 96u : dpi);
   LONG text_px = 0;
   if (HDC dc = ::GetDC(probe_)) {
     const HGDIOBJ prev = ::SelectObject(dc, probe_font_);

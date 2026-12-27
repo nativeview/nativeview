@@ -166,7 +166,7 @@ public final class SegmentedControlModel {
         LeafMeasure.measureLines(textMeasurer,
                 LeafMeasure.rowStr(in.rowWords, in.textSlab, NvSegmentedControlTables.SegmentedControl.SIZING_LABELS),
                 fontSize, fontWeight, labels);
-        return measureLeaf(in, (int) labels[3], labels[0], minHeight, outWh);
+        return measureLeaf(in, (int) labels[3], labels[0], Math.max(minHeight, labels[2] + innerInsetDp() * 2f), outWh);
     }
 
     /** Segment label font size of a measured leaf: the resolved size, else 13 dp. */

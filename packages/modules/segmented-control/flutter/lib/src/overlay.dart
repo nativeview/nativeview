@@ -171,7 +171,8 @@ final class NvSegmentedControlFlutterOverlay
     final labels = nvLeafMeasureLines(textMeasurer, input.rowStr(SegmentedControlTable.sizingLabels),
         fontSize: fontSize, fontWeight: fontWeight);
     final widths = _segmentWidths(labels.count, labels.maxWidth);
-    return input.measureClampedBox(widths.preferred, minHeight, minWidth: widths.min);
+    final height = math.max(minHeight, labels.maxHeight + nvSegmentedControlInnerInset * 2.0);
+    return input.measureClampedBox(widths.preferred, height, minWidth: widths.min);
   }
 
   /// The control [buildOverlay] mounts, shrink-wrapped to its labels, for [measureLeaf].

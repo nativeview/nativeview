@@ -4,6 +4,8 @@
 #pragma once
 
 #include <nv/gtk/host.hpp>
+#include <nv/host/leaf_measure.hpp>
+#include <optional>
 #include <nv/paint_helpers.hpp>
 
 #include <algorithm>
@@ -315,7 +317,27 @@ class ProbeWidget {
     return widget_;
   }
 
+  /// Apply only authored overrides. Clearing the rule restores the toolkit font
+  /// for the next measurement rather than retaining the preceding node's style.
+  void apply_font(const NvLeafMeasureInput& input) {
+    float size;
+    uint16_t weight;
+    host::leaf_authored_font_or(input, 0.0f, 0u, size, weight);
+    if (!font_css_ && size == 0.0f && weight == 0u) return;
+    if (!font_css_) {
+      font_css_.emplace();
+      name_ = "nv-measure-" + std::to_string(reinterpret_cast<uintptr_t>(widget_));
+      gtk_widget_set_name(widget_, name_.c_str());
+    }
+    const auto props = typography_css_props(std::nullopt, size > 0 ? std::optional{size} : std::nullopt,
+                                             weight > 0 ? std::optional{weight} : std::nullopt, {});
+    font_css_->set_rule(0, props.empty() ? std::string{} : "#" + name_ + " button, #" + name_ + " label {" + props + "}");
+    font_css_->flush();
+  }
+
  private:
+  std::optional<ScopedCssStore> font_css_;
+  std::string name_;
   GtkWidget* window_ = nullptr;
   GtkWidget* widget_ = nullptr;
 };

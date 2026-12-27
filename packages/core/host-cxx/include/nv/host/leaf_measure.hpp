@@ -202,7 +202,11 @@ template <typename Probe, typename Native, typename Fallback>
   float h = 0.0f;
   if (probe(w, h) && std::isfinite(w) && std::isfinite(h) && w > 0.0f && h > 0.0f) {
     h = std::ceil(h);
-    last.record(h);
+    // A node's authored typography is local. Only the toolkit's own height
+    // can serve as the next node's off-thread fallback.
+    if ((input.flags & (NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT | NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT)) == 0u) {
+      last.record(h);
+    }
     return native(std::ceil(w), h);
   }
   return fallback(last.or_default(default_h));

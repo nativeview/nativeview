@@ -164,7 +164,7 @@ public final class NvSegmentedControlOverlayComponent: NvSwiftUIOverlayComponent
             fallback: { height in
                 let segW = labels.count == 0 ? minSegW : max(minSegW, labels.maxWidth + padX * 2)
                 return input.measureClampedBox(
-                    defaultWidth: count * segW + inset * 2, defaultHeight: height, minWidth: minWidth)
+                    defaultWidth: count * segW + inset * 2, defaultHeight: max(height, labels.maxHeight + inset * 2), minWidth: minWidth)
             })
     }
 

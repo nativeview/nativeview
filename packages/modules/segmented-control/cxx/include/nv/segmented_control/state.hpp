@@ -103,7 +103,10 @@ struct SegmentWidths {
   const host::LeafLineWidths labels = host::leaf_measure_lines(
       input, host::leaf_row_str(input, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS), font_size, font_weight);
   const SegmentWidths widths = segment_widths(labels.count, labels.max_width);
-  return host::leaf_measure_clamped_box(input, widths.preferred, default_h, widths.min, out_w, out_h);
+  // Qt Quick, DirectWrite and the owner-drawn Win32 row measure their own
+  // glyphs through the host's text hook. Leave room for both pill insets.
+  const float height = std::max(default_h, labels.max_height + 2.0f * policy_inner_inset_px());
+  return host::leaf_measure_clamped_box(input, widths.preferred, height, widths.min, out_w, out_h);
 }
 
 /// Calls `f(label)` for every `sizing_labels` line (every segment label, read from the row).

@@ -45,7 +45,8 @@ impl LeafMeasureHook for SegmentedControlMeasureHook {
 
         let preferred_total_w = count * max_seg_w + inset * 2.0;
         let min_total_w = count * min_seg_w + inset * 2.0;
-        Some(ctx.clamped_box(preferred_total_w, segmented_control_default_height(), min_total_w))
+        let height = segmented_control_default_height().max(labels.max_height + inset * 2.0);
+        Some(ctx.clamped_box(preferred_total_w, height, min_total_w))
     }
 }
 

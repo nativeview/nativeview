@@ -6,6 +6,8 @@
 #include <nv/segmented_control/nv_segmented_control_tables.generated.h>
 #include <nv/segmented_control/state.hpp>
 
+#include <QApplication>
+#include <QThread>
 #include <QButtonGroup>
 #include <QFont>
 #include <QHBoxLayout>
@@ -34,12 +36,14 @@ using nv::qt::QtWidgetSyncContext;
 using nv::segmented_control::SegmentedControlResolvedState;
 using nv::segmented_control::SegmentNavKey;
 
+constexpr float kTrackBorder = 1.0f;
+
 QString segmented_style_sheet(const SegmentedControlResolvedState& s) {
   const bool dark = s.style.is_dark;
   const host::Rgba track = s.style.visual_background.value_or(nv::segmented_control::policy_track_color(dark));
   const host::Rgba border =
       s.style.has_visual_border() ? *s.style.visual_border_color : nv::segmented_control::policy_border_color(dark);
-  const float bw = s.style.has_visual_border() ? *s.style.visual_border_width : 1.0f;
+  const float bw = s.style.has_visual_border() ? *s.style.visual_border_width : kTrackBorder;
   const float outer_r = s.style.visual_border_radius.value_or(nv::segmented_control::policy_outer_radius_px());
   const float pill_r =
       (s.style.visual_border_radius.has_value() && *s.style.visual_border_radius <= 0.0f)
@@ -322,7 +326,8 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SEGMENTED_CONTROL_KEY; }
   [[nodiscard]] bool has_leaf_measurer() const noexcept override { return true; }
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
-    return nv::segmented_control::measure_segmented_control_leaf(input, out_w, out_h);
+    return nv::segmented_control::measure_native_segmented_control_leaf(
+        input, native_h_, [&](float& w, float& h) { return probe_native_segments(input, w, h); }, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, QWidget* const&) const noexcept override {
     return nv::qt_util::pointer_owner(entries_, node_id) != nullptr;
@@ -450,6 +455,44 @@ class QtWidgetSegmentedControlComponent final : public QtWidgetNativeViewCompone
   }
 
  private:
+  // Ask the same styled, checked button used by the live row for the largest
+  // size hint. Equal-width segments have to fit every potential selection.
+  bool probe_native_segments(const NvLeafMeasureInput& input, float& w, float& h) const {
+    const auto* app = QCoreApplication::instance();
+    if (!qobject_cast<const QApplication*>(app) || app->thread() != QThread::currentThread()) return false;
+    if (!probe_) {
+      probe_ = std::make_unique<QWidget>();
+      probe_->setObjectName(QStringLiteral("nvSegRoot"));
+      button_ = new NvSegmentButton(nullptr, nullptr, 0u, probe_.get());
+      probe_->setStyleSheet(segmented_style_sheet(SegmentedControlResolvedState{}));
+      button_->setChecked(true);
+    }
+    float size;
+    uint16_t weight;
+    host::leaf_authored_font_or(input, 0.0f, 0u, size, weight);
+    nv::qt_util::apply_control_font(*button_, QApplication::font(probe_.get()), {},
+                                    size > 0 ? std::optional{size} : std::nullopt,
+                                    weight > 0 ? std::optional{weight} : std::nullopt);
+    QSize widest;
+    uint32_t count = 0;
+    const auto measure = [&](std::string_view text) {
+      button_->setText(nv::qt::scene_string(text));
+      widest = widest.expandedTo(button_->sizeHint());
+      ++count;
+    };
+    nv::segmented_control::for_each_segment_label(input, measure);
+    if (count == 0u) measure({});
+    const float inset = 2.0f * (nv::segmented_control::policy_inner_inset_px() + kTrackBorder);
+    w = inset + static_cast<float>(count) *
+                    std::max(static_cast<float>(widest.width()), nv::segmented_control::policy_min_segment_width_px());
+    h = inset + static_cast<float>(widest.height());
+    return widest.isValid();
+  }
+
+  mutable std::unique_ptr<QWidget> probe_;
+  mutable NvSegmentButton* button_ = nullptr;
+  mutable host::LeafNativeHeight native_h_;
+
   void teardown_entry(uint32_t id) {
     nv::qt_util::teardown_widget_entry(entries_, id, &nv::qt_util::detach_control_entry<SegmentedWidgetEntry>);
   }
