@@ -153,6 +153,17 @@ impl MutationQueue {
         Self::with_client_id(generate_client_id())
     }
 
+    /// Drops every queued mutation, temporary ID rewrite, and undo/redo history entry, removing
+    /// all corresponding optimistic overlays from `cache` (for account sign-out / user switch).
+    pub fn clear(&mut self, cache: &mut EntityCache) {
+        for m in self.queue.drain(..) {
+            cache.remove_overlay(m.id);
+        }
+        self.id_rewrites.clear();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
     /// Creates an empty persistent mutation queue with an explicit durable `client_id`
     /// (`0` marks an ephemeral queue that cannot be durably persisted without a unique ID).
     pub fn with_client_id(client_id: u64) -> Self {

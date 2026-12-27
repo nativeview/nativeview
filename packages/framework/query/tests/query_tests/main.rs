@@ -4,6 +4,7 @@
 
 mod adversarial;
 mod cache;
+mod clear_and_enabled;
 mod infinite_entity_outbox;
 mod persist_sync;
 #[cfg(nv_workspace_snippets)]

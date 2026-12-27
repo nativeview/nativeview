@@ -25,9 +25,11 @@ use crate::sleep::{default_sleep_callback, SleepHandle};
 
 struct BridgeSlots {
     alive: bool,
+    last_clear_epoch: u64,
     suspense_ids: SuspenseIdAllocator,
     triggers: SlotTriggerTable,
-    slot_tasks: SlotTaskTable<Task>,
+    slot_tasks: SlotTaskTable<Task, u64>,
+    enabled_counts: Vec<u32>,
     dirty_buf: Vec<(QuerySlotId, u32)>,
     to_notify_buf: Vec<Trigger>,
 }
@@ -60,6 +62,7 @@ pub struct QueryBridge {
     client: ErasedQueryClient,
     provider_scope: ScopeId,
     dead_trigger: Trigger,
+    clear_trigger: Trigger,
     sleep: SleepHandle,
     slots: Rc<RefCell<BridgeSlots>>,
 }
@@ -77,16 +80,20 @@ impl QueryBridge {
         provider_scope: ScopeId,
         sleep: SleepHandle,
     ) -> Self {
+        let initial_clear_epoch = client.clear_epoch();
         Self {
             client,
             provider_scope,
             dead_trigger: Trigger::new_in_scope(provider_scope),
+            clear_trigger: Trigger::new_in_scope(provider_scope),
             sleep,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
+                last_clear_epoch: initial_clear_epoch,
                 suspense_ids: SuspenseIdAllocator::default(),
                 triggers: SlotTriggerTable::with_capacity(16),
                 slot_tasks: SlotTaskTable::with_capacity(16),
+                enabled_counts: Vec::with_capacity(16),
                 dirty_buf: Vec::with_capacity(16),
                 to_notify_buf: Vec::with_capacity(16),
             })),
@@ -101,6 +108,7 @@ impl QueryBridge {
         let (to_dispose, tasks_to_cancel) = {
             let mut slots = self.slots.borrow_mut();
             slots.alive = false;
+            slots.enabled_counts.clear();
             (slots.triggers.drain_all(), slots.slot_tasks.drain_all())
         };
         for entry in tasks_to_cancel {
@@ -109,7 +117,50 @@ impl QueryBridge {
         for trig in to_dispose {
             trig.dispose();
         }
+        self.clear_trigger.dispose();
         self.dead_trigger.dispose();
+    }
+
+    /// Returns the provider-wide trigger notified whenever [`nativeview_query::QueryClient::clear`]
+    /// advances `clear_epoch`.
+    #[inline]
+    pub(crate) fn clear_trigger(&self) -> Trigger {
+        self.clear_trigger
+    }
+
+    /// Increments the active enabled-subscriber count for `slot`.
+    pub(crate) fn inc_slot_enabled(&self, slot: QuerySlotId) {
+        let mut slots = self.slots.borrow_mut();
+        if !slots.alive {
+            return;
+        }
+        let idx = slot.index();
+        if idx >= slots.enabled_counts.len() {
+            slots.enabled_counts.resize(idx + 1, 0);
+        }
+        slots.enabled_counts[idx] = slots.enabled_counts[idx].saturating_add(1);
+    }
+
+    /// Decrements the active enabled-subscriber count for `slot`, cancelling any in-flight slot
+    /// task when no enabled UI subscribers remain for that slot.
+    pub(crate) fn dec_slot_enabled(&self, slot: QuerySlotId) {
+        let dropped_task = {
+            let mut slots = self.slots.borrow_mut();
+            let idx = slot.index();
+            if let Some(cnt) = slots.enabled_counts.get_mut(idx) {
+                *cnt = cnt.saturating_sub(1);
+                if *cnt == 0 {
+                    slots.slot_tasks.take(slot).map(|e| e.task)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(task) = dropped_task {
+            task.cancel();
+        }
     }
 
     /// Returns a reference to the wrapped transport-erased [`ErasedQueryClient`].
@@ -190,12 +241,13 @@ impl QueryBridge {
     }
 
     /// Returns `true` when an active provider-owned fetch or retry-backoff task is currently
-    /// running for `(handle.slot, handle.generation, inv_ver)`.
+    /// running for `(handle.slot, handle.generation, inv_ver)` in the current `clear_epoch`.
     pub(crate) fn has_active_slot_task_for(&self, handle: QueryHandle, inv_ver: u64) -> bool {
+        let cur_clear = self.client.clear_epoch();
         self.slots
             .borrow()
             .slot_tasks
-            .has_active_for(handle, inv_ver)
+            .has_active_matching(handle, inv_ver, |&epoch| epoch == cur_clear)
     }
 
     /// Spawns (or replaces) the provider-owned fetch task for `(handle, inv_ver)`, cancelling any
@@ -206,6 +258,7 @@ impl QueryBridge {
         inv_ver: u64,
         fut: impl Future<Output = ()> + 'static,
     ) {
+        let clear_epoch = self.client.clear_epoch();
         let seq = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive {
@@ -228,7 +281,7 @@ impl QueryBridge {
             .slots
             .borrow_mut()
             .slot_tasks
-            .replace(handle, inv_ver, seq, task, ());
+            .replace(handle, inv_ver, seq, task, clear_epoch);
         if let Some(prev) = prev {
             prev.task.cancel();
         }
@@ -269,11 +322,21 @@ impl QueryBridge {
     /// Drains dirty `(QuerySlotId, data_version)` pairs from [`nativeview_query::QueryClient`] and notifies ONLY
     /// affected detached [`Trigger`]s (**0 heap allocations** in steady state).
     pub fn flush_dirty_slots(&self) -> usize {
-        let mut to_notify = {
+        let (mut to_notify, cleared_tasks, did_clear) = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive {
                 return 0;
             }
+            let cur_clear = self.client.clear_epoch();
+            let (cleared_tasks, did_clear) = if cur_clear != slots.last_clear_epoch {
+                slots.last_clear_epoch = cur_clear;
+                (
+                    slots.slot_tasks.drain_matching(|e| e.extra < cur_clear),
+                    true,
+                )
+            } else {
+                (Vec::new(), false)
+            };
             let BridgeSlots {
                 triggers,
                 dirty_buf,
@@ -285,8 +348,14 @@ impl QueryBridge {
             for &(slot, ver) in dirty_buf.iter() {
                 triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
-            core::mem::take(to_notify_buf)
+            (core::mem::take(to_notify_buf), cleared_tasks, did_clear)
         };
+        for entry in cleared_tasks {
+            entry.task.cancel();
+        }
+        if did_clear {
+            self.clear_trigger.notify();
+        }
         let updated = to_notify.len();
         notify_triggers(&to_notify);
         to_notify.clear();
@@ -294,7 +363,7 @@ impl QueryBridge {
         if slots.to_notify_buf.capacity() < to_notify.capacity() {
             slots.to_notify_buf = to_notify;
         }
-        updated
+        updated + usize::from(did_clear)
     }
 
     /// Returns the number of live slot triggers currently held by mounted UI hooks.

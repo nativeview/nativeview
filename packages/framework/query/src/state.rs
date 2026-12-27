@@ -577,12 +577,13 @@ impl CacheState {
         meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
         meta.flags |= FLAG_IS_INVALIDATED;
         let generation = meta.slot_gen;
-        let is_active = meta.subscriber_count > 0;
+        let sub_count = meta.subscriber_count;
         let payload = &mut self.payloads[idx];
+        let is_refetch_active = sub_count > 0 && payload.enabled_subscribers > 0;
         payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
         waiters_out.append(&mut payload.in_flight_waiters);
         let _ = self.mark_dirty(slot);
-        if is_active && let Some(out) = active_out {
+        if is_refetch_active && let Some(out) = active_out {
             let handle = QueryHandle { slot, generation };
             if !out.contains(&handle) {
                 out.push(handle);

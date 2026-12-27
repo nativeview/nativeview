@@ -100,6 +100,8 @@ pub struct QueryOptions {
     pub refetch_on_reconnect: bool,
     /// When `true`, UI hooks keep showing the previous key's data while a new key loads.
     pub keep_previous_data: bool,
+    /// When `false`, the query stays idle and does not automatically fetch until enabled (default: `true`).
+    pub enabled: bool,
 }
 
 impl Default for QueryOptions {
@@ -113,6 +115,7 @@ impl Default for QueryOptions {
             refetch_on_focus: true,
             refetch_on_reconnect: true,
             keep_previous_data: false,
+            enabled: true,
         }
     }
 }
@@ -164,6 +167,16 @@ impl QueryOptions {
     #[inline]
     pub const fn keep_previous_data(mut self, enabled: bool) -> Self {
         self.keep_previous_data = enabled;
+        self
+    }
+
+    /// Enables or disables automatic fetching for this query (defaults to `true`).
+    ///
+    /// When `false`, dependent queries remain idle on mount and across key rebinds without
+    /// issuing network fetches until transitioned to `true`.
+    #[inline]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 

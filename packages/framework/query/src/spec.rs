@@ -72,6 +72,9 @@ pub mod ffi {
         pub refetch_on_focus: bool,
         /// Whether stale or errored entries are returned by `on_reconnect`.
         pub refetch_on_reconnect: bool,
+        /// Whether this query is enabled for automatic fetching and focus/reconnect refetches
+        /// (`None` defaults to `true`).
+        pub enabled: Option<bool>,
     }
 
     /// Point-in-time snapshot of a subscribed query cache slot.
@@ -123,8 +126,29 @@ pub mod ffi {
             opts: QueryOptions,
         ) -> Result<u64, NvModStatus>;
 
-        /// Unsubscribes one observer from `slot_handle` so inactive slots can be garbage-collected.
+        /// Unsubscribes one enabled observer (`was_enabled = true`) from `slot_handle` so inactive
+        /// slots can be garbage-collected. For observers that may have subscribed or transitioned
+        /// with `enabled = false`, call `unsubscribe_with_enabled` with the observer's exact state.
         fn unsubscribe(&self, client: QueryClientHandle, slot_handle: u64) -> Result<(), NvModStatus>;
+
+        /// Unsubscribes one observer from `slot_handle`, updating the slot's exact enabled
+        /// subscriber refcount according to `was_enabled` regardless of unmount order.
+        fn unsubscribe_with_enabled(
+            &self,
+            client: QueryClientHandle,
+            slot_handle: u64,
+            was_enabled: bool,
+        ) -> Result<(), NvModStatus>;
+
+        /// Adjusts `slot_handle`'s enabled subscriber refcount for an observer transitioning from
+        /// `was_enabled` to `now_enabled` (idempotent no-op when `was_enabled == now_enabled`).
+        fn adjust_slot_enabled(
+            &self,
+            client: QueryClientHandle,
+            slot_handle: u64,
+            was_enabled: bool,
+            now_enabled: bool,
+        ) -> Result<(), NvModStatus>;
 
         /// Reads the current snapshot of `slot_handle` from cache memory.
         fn read(&self, client: QueryClientHandle, slot_handle: u64) -> Result<QuerySnapshot, NvModStatus>;
@@ -167,6 +191,10 @@ pub mod ffi {
 
         /// Invalidates every query entry in `client`, returning the number of active handles invalidated.
         fn invalidate_all(&self, client: QueryClientHandle) -> Result<u32, NvModStatus>;
+
+        /// Drops every cached entry in `client`, evicting inactive slots, clearing active slots,
+        /// and cancelling all in-flight fetches.
+        fn clear(&self, client: QueryClientHandle) -> Result<(), NvModStatus>;
 
         /// Serializes settled cache entries into a compact binary `NV0Q` v2 snapshot.
         fn dehydrate(&self, client: QueryClientHandle) -> Result<Vec<u8>, NvModStatus>;

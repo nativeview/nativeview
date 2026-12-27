@@ -1,22 +1,25 @@
 //! Ergonomic `Copy` `nativeview-reactive` query hooks (`use_query`, `use_query_with`,
-//! `use_query_client`, `UseQuery::suspend`, `UseQuery::suspend_result`) with RAII
-//! [`SuspendGuard`] (zero `SuspendWaiter` tasks, zero deadlocks across sibling `QuerySuspense`
-//! and `ErrorBoundary` scopes).
+//! `use_query_option`, `use_dependent_query`, `use_query_enabled`, `use_query_client`,
+//! `UseQuery::suspend`, `UseQuery::suspend_result`) with dependent queries (`enabled` /
+//! `Option<Args>`), `QueryClient::clear` synchronization, and RAII [`SuspendGuard`]s.
+
+mod state;
 
 use core::marker::PhantomData;
 
-use bytes::Bytes;
-use nativeview_query::{
-    BoundaryHookRecord, QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared,
-};
+use nativeview_query::{QueryMode, QueryOptions, QuerySnapshot, Shared};
 use nativeview_reactive::{
-    create_effect, current_scope_id, on_cleanup, on_cleanup_in_scope, throw_error, try_use_context,
-    untrack, ScopeId, StoredValue, SuspendGuard, SuspenseContext, Trigger, UiError,
+    create_effect, current_scope_id, on_cleanup_in_scope, throw_error, try_use_context, untrack,
+    ScopeId, StoredValue, SuspenseContext, UiError,
 };
-use nativeview_rpc::{encode_args, CborCodec, Procedure, Query, RpcCodec, RpcError};
-use nativeview_view::{BranchUpdate, MatchSwitch, View};
+use nativeview_rpc::{CborCodec, Procedure, Query, RpcCodec, RpcError};
+use nativeview_view::{BranchUpdate, IntoOptProp, IntoProp, MatchSwitch, View};
 
-use crate::bridge::{consume_bridge, ErasedQueryClient, QueryBridge};
+use self::state::{
+    create_query_hook_state, empty_snapshot, rebind_option_ref_inner, set_enabled_inner,
+    spawn_ssr_fetch, QueryHookState,
+};
+use crate::bridge::{ErasedQueryClient, QueryBridge};
 use crate::suspense::BoundaryQuerySet;
 
 /// Settled typed outcome returned inside `Some(...)` by [`UseQuery::suspend_result`].
@@ -28,79 +31,10 @@ pub fn use_query_client() -> ErasedQueryClient {
     QueryBridge::current().client().clone()
 }
 
-/// Per-reader-scope suspense & boundary tracking entry so a hoisted `UseQuery` handle can be read
-/// across sibling `QuerySuspense` boundaries or inside shorter-lived `ErrorBoundary` / `Show`
-/// scopes without colliding or deadlocking when a reader scope unmounts.
-struct ReaderSuspenseEntry {
-    scope: ScopeId,
-    suspend_guard: Option<SuspendGuard>,
-    boundary_record: BoundaryHookRecord,
-}
-
-impl ReaderSuspenseEntry {
-    fn release(&mut self) -> Option<SuspendGuard> {
-        self.boundary_record.release();
-        self.suspend_guard.take()
-    }
-}
-
-struct QueryHookState<T> {
-    bridge: QueryBridge,
-    handle: QueryHandle,
-    slot_trigger: Trigger,
-    rebind_trigger: Trigger,
-    encoded_args: Bytes,
-    options: QueryOptions,
-    last_invalidation_ver: u64,
-    fetched_for_key: bool,
-    external_wait_seq: Option<u32>,
-    previous_data: Option<Shared<T>>,
-    readers: Vec<ReaderSuspenseEntry>,
-}
-
-impl<T> QueryHookState<T> {
-    fn ensure_reader(&mut self, scope: ScopeId) -> (&mut ReaderSuspenseEntry, bool) {
-        if let Some(pos) = self.readers.iter().position(|r| r.scope == scope) {
-            (&mut self.readers[pos], false)
-        } else {
-            self.readers.push(ReaderSuspenseEntry {
-                scope,
-                suspend_guard: None,
-                boundary_record: BoundaryHookRecord::new(),
-            });
-            (self.readers.last_mut().expect("just pushed"), true)
-        }
-    }
-
-    fn record_in_boundary(
-        &mut self,
-        scope: ScopeId,
-        set: BoundaryQuerySet,
-        handle: QueryHandle,
-    ) -> bool {
-        let (entry, is_new) = self.ensure_reader(scope);
-        entry.boundary_record.record(set, handle);
-        is_new
-    }
-
-    fn clear_readers_for_rebind(&mut self) -> Vec<SuspendGuard> {
-        self.readers
-            .iter_mut()
-            .filter_map(ReaderSuspenseEntry::release)
-            .collect()
-    }
-
-    fn drain_all_readers(&mut self) -> Vec<SuspendGuard> {
-        self.readers
-            .drain(..)
-            .filter_map(|mut e| e.release())
-            .collect()
-    }
-}
-
-/// `Copy` reactive handle returned by [`use_query`] / [`use_query_with`].
+/// `Copy` reactive handle returned by [`use_query`], [`use_query_with`], [`use_query_option`],
+/// [`use_dependent_query`], and [`use_query_enabled`].
 pub struct UseQuery<P: Procedure<Effect = Query> + 'static> {
-    state: StoredValue<QueryHookState<P::Output>>,
+    state: StoredValue<QueryHookState<P::Output, P::Error>>,
     _marker: PhantomData<fn() -> P>,
 }
 
@@ -118,6 +52,54 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    /// Subscribes the current scope to a dependent query driven by any reactive `Option<P::Args>`
+    /// prop (`Option<Args>`, `Signal<Option<Args>>`, `Memo<Option<Args>>`, or closure
+    /// `move || parent.data().map(|p| p.id)`).
+    ///
+    /// Keeps the hook completely idle (0 slots, 0 fetches) while `args` resolves to `None`,
+    /// rebinds without fetching while `options.enabled == false`, and fetches immediately once
+    /// arguments arrive and the query is enabled.
+    pub fn dependent<M>(args: impl IntoOptProp<P::Args, M>, options: QueryOptions) -> Self {
+        Self::dependent_with_enabled(args, options.enabled, options)
+    }
+
+    /// Subscribes the current scope to query `(P, args)` controlled by a reactive `enabled` flag
+    /// (`bool`, `Signal<bool>`, `Memo<bool>`, or closure `move || ...`).
+    pub fn with_enabled<M>(
+        args: P::Args,
+        enabled: impl IntoProp<bool, M>,
+        options: QueryOptions,
+    ) -> Self {
+        Self::dependent_with_enabled(Some(args), enabled, options)
+    }
+
+    /// Subscribes the current scope to a dependent query combining reactive `Option<P::Args>` and
+    /// reactive `enabled: impl IntoProp<bool, M2>` without requiring `P::Args: Clone`.
+    pub fn dependent_with_enabled<M1, M2>(
+        args: impl IntoOptProp<P::Args, M1>,
+        enabled: impl IntoProp<bool, M2>,
+        options: QueryOptions,
+    ) -> Self {
+        let args_prop = args.into_opt_prop();
+        let enabled_prop = enabled.into_prop();
+        let base_enabled = options.enabled;
+
+        let initial_enabled = base_enabled && untrack(|| enabled_prop.get());
+        let initial_opts = options.enabled(initial_enabled);
+        let query = untrack(|| args_prop.with(|opt| use_query_option_ref::<P>(opt, initial_opts)));
+
+        if args_prop.is_reactive() || enabled_prop.is_reactive() {
+            create_effect(move || {
+                let eff_enabled = base_enabled && enabled_prop.get();
+                let next_opts = options.enabled(eff_enabled);
+                args_prop.with(|opt| {
+                    untrack(|| query.rebind_option_ref(opt, next_opts));
+                });
+            });
+        }
+        query
+    }
+
     fn register_reader_cleanup(&self, reader_scope: ScopeId) {
         let state = self.state;
         on_cleanup_in_scope(reader_scope, move || {
@@ -142,19 +124,40 @@ where
         drop(guard);
     }
 
+    fn sync_clear_if_needed(&self) -> bool {
+        let cur_clear = self.state.with(|st| st.bridge.client().clear_epoch());
+        let stale = self.state.with(|st| st.last_clear_epoch != cur_clear);
+        if stale {
+            self.state.with_mut(|st| {
+                st.last_clear_epoch = cur_clear;
+                st.previous_data = None;
+                st.external_wait_seq = None;
+                st.fetched_for_key = false;
+            });
+        }
+        stale
+    }
+
     /// Reads a typed [`QuerySnapshot`] and tracks this query slot's detached [`Trigger`].
     pub fn snapshot(&self) -> QuerySnapshot<P::Output, P::Error> {
-        let (bridge, handle, slot_trig, rebind_trig) = self.state.with(|st| {
+        let (bridge, bound, bind_err, rebind_trig) = self.state.with(|st| {
             (
                 st.bridge.clone(),
-                st.handle,
-                st.slot_trigger,
+                st.bound.as_ref().map(|b| (b.handle, b.slot_trigger)),
+                st.bind_error.as_ref().map(Shared::clone),
                 st.rebind_trigger,
             )
         });
         rebind_trig.track();
-        slot_trig.track();
-        bridge.client().read::<P>(handle)
+        bridge.clear_trigger().track();
+        if let Some((handle, slot_trig)) = bound {
+            slot_trig.track();
+            bridge.client().read::<P>(handle)
+        } else {
+            let mut snap = empty_snapshot();
+            snap.error = bind_err;
+            snap
+        }
     }
 
     /// Returns cached (or optimistic) data, falling back to the previous key's data when
@@ -163,6 +166,9 @@ where
         let snap = self.snapshot();
         if snap.data.is_some() {
             return snap.data;
+        }
+        if self.sync_clear_if_needed() {
+            return None;
         }
         self.state.with(|st| {
             if st.options.keep_previous_data {
@@ -198,20 +204,47 @@ where
         self.snapshot().is_stale
     }
 
+    /// Returns `true` when this hook is currently enabled AND bound to query arguments.
+    pub fn is_enabled(&self) -> bool {
+        let (rebind_trig, active) = self
+            .state
+            .with(|st| (st.rebind_trigger, st.enabled && st.bound.is_some()));
+        rebind_trig.track();
+        active
+    }
+
     /// Returns `true` when [`Self::data`] is currently displaying `keep_previous_data` placeholder
     /// content from the preceding key while the new key fetches.
     pub fn is_placeholder_data(&self) -> bool {
         let snap = self.snapshot();
-        if snap.data.is_some() {
+        if snap.data.is_some() || self.sync_clear_if_needed() {
             return false;
         }
         self.state
             .with(|st| st.options.keep_previous_data && st.previous_data.is_some())
     }
 
-    /// Forces a fresh background fetch for the current key regardless of `stale_time_ms`.
+    /// Enables or disables automatic fetching for this hook.
+    ///
+    /// - Transitioning `false -> true` triggers an immediate fetch when bound to stale/unfetched
+    ///   arguments.
+    /// - Transitioning `true -> false` pauses automatic invalidation refetches, releases any
+    ///   active [`SuspendGuard`]s so `<QuerySuspense>` never stalls, and cancels any in-flight
+    ///   fetch task if no other enabled UI subscriber shares the slot.
+    pub fn set_enabled(&self, enabled: bool) {
+        set_enabled_inner(self.state, enabled);
+    }
+
+    /// Forces a fresh background fetch for the current key regardless of `stale_time_ms` or
+    /// `enabled` (matching TanStack Query's imperative "fetch on click" pattern; no-op in SSR mode
+    /// or when unbound with `None` arguments). Does not flip `is_enabled()` to `true`.
     pub fn refetch(&self) {
-        let (bridge, handle) = self.state.with(|st| (st.bridge.clone(), st.handle));
+        let (bridge, handle) = self
+            .state
+            .with(|st| (st.bridge.clone(), st.bound.as_ref().map(|b| b.handle)));
+        let Some(handle) = handle else {
+            return;
+        };
         if bridge.client().mode() == QueryMode::Ssr {
             return;
         }
@@ -221,63 +254,25 @@ where
 
     /// Rebinds this hook in-place to new `(args, options)`, cleanly releasing the prior query
     /// handle, detached [`Trigger`], boundary attribution, and any active [`SuspendGuard`].
+    ///
+    /// While `options.enabled` is `false`, rebinding switches slots cleanly with zero fetches.
     pub fn rebind(&self, args: P::Args, options: QueryOptions) {
-        let (bridge, old_encoded) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.encoded_args.clone()));
-        let encoded_args = encode_args::<P, CborCodec>(bridge.client().codec(), &args)
-            .expect("query arguments must encode cleanly with CborCodec");
+        self.rebind_option_ref(Some(&args), options);
+    }
 
-        if old_encoded == encoded_args {
-            self.state.with_mut(|st| {
-                st.options = options;
-            });
-            return;
-        }
+    /// Rebinds this hook in-place to `Option<P::Args>` and `options`. Passing `None` unsubscribes
+    /// any active slot (cancelling sole-subscriber in-flight fetches) and keeps the hook idle.
+    pub fn rebind_option(&self, args: Option<P::Args>, options: QueryOptions) {
+        self.rebind_option_ref(args.as_ref(), options);
+    }
 
-        let (old_handle, old_data, old_guards, rebind_trig) = self.state.with_mut(|st| {
-            let prev = if options.keep_previous_data {
-                st.bridge
-                    .client()
-                    .read::<P>(st.handle)
-                    .data
-                    .or_else(|| st.previous_data.as_ref().map(Shared::clone))
-            } else {
-                None
-            };
-            let guards = st.clear_readers_for_rebind();
-            (st.handle, prev, guards, st.rebind_trigger)
-        });
-        drop(old_guards);
-
-        let new_handle = bridge
-            .client()
-            .subscribe::<P>(&args, options)
-            .expect("subscribe failed on key rebind");
-        let new_snap = bridge.client().read::<P>(new_handle);
-        let new_trig = bridge.acquire_slot_trigger(new_handle.slot, new_snap.data_version);
-        bridge.client().unsubscribe(old_handle);
-        bridge.release_slot_trigger(old_handle.slot);
-
-        self.state.with_mut(|st| {
-            st.handle = new_handle;
-            st.slot_trigger = new_trig;
-            st.encoded_args = encoded_args;
-            st.options = options;
-            st.last_invalidation_ver = new_snap.invalidation_version;
-            st.fetched_for_key = false;
-            st.external_wait_seq = None;
-            st.previous_data = old_data;
-        });
-        rebind_trig.notify();
+    pub(crate) fn rebind_option_ref(&self, args: Option<&P::Args>, options: QueryOptions) {
+        rebind_option_ref_inner::<P>(self.state, args, options);
     }
 
     /// Suspends the nearest [`crate::QuerySuspense`] (or `SuspenseBoundary`) using an RAII
     /// [`SuspendGuard`] until data resolves, throwing settled errors into the nearest
     /// `ErrorBoundary` via [`nativeview_reactive::throw_error`].
-    ///
-    /// Returns `Some(data)` when ready, or `None` while suspended or after throwing into the
-    /// enclosing `ErrorBoundary`.
     pub fn suspend(&self) -> Option<Shared<P::Output>>
     where
         P::Error: core::fmt::Debug,
@@ -307,23 +302,29 @@ where
     /// Like [`Self::suspend`], but returns settled errors as `Some(Err(err))` instead of throwing
     /// into an enclosing `ErrorBoundary` so components can render inline error UI.
     ///
-    /// Uses descendant-owned RAII [`SuspendGuard`] on [`SuspenseContext`] — zero `SuspendWaiter`
-    /// tasks, zero deadlocks on sibling `ErrorBoundary` unmount, and many boundaries can wait on
-    /// one shared provider fetch.
+    /// When disabled or unbound (`None` arguments), releases any active [`SuspendGuard`] and
+    /// returns `None` without spawning a fetch or stalling `<QuerySuspense>`.
     pub fn suspend_result(&self) -> Option<QueryOutcome<P::Output, P::Error>> {
-        let (bridge, handle, slot_trig, rebind_trig, opts) = self.state.with(|st| {
+        let (bridge, bound, bind_err, rebind_trig, opts, enabled) = self.state.with(|st| {
             (
                 st.bridge.clone(),
-                st.handle,
-                st.slot_trigger,
+                st.bound.as_ref().map(|b| (b.handle, b.slot_trigger)),
+                st.bind_error.as_ref().map(Shared::clone),
                 st.rebind_trigger,
                 st.options,
+                st.enabled,
             )
         });
 
         let reader_scope = current_scope_id();
+        rebind_trig.track();
+        bridge.clear_trigger().track();
 
-        // Attribute `handle` to the nearest `QuerySuspense` boundary for this reader scope.
+        let Some((handle, slot_trig)) = bound else {
+            self.release_suspend_guard(reader_scope);
+            return bind_err.map(Err);
+        };
+
         if let Some(boundary_set) = try_use_context::<BoundaryQuerySet>() {
             let is_new = self
                 .state
@@ -333,13 +334,16 @@ where
             }
         }
 
-        rebind_trig.track();
         slot_trig.track();
         let snap = bridge.client().read::<P>(handle);
 
         if let Some(data) = snap.data {
             self.release_suspend_guard(reader_scope);
             return Some(Ok(data));
+        }
+        if !enabled {
+            self.release_suspend_guard(reader_scope);
+            return None;
         }
 
         let mode = bridge.client().mode();
@@ -354,6 +358,7 @@ where
         if mode == QueryMode::Client
             && opts.keep_previous_data
             && (!has_current_error || snap.is_fetching)
+            && !self.sync_clear_if_needed()
         {
             let prev = self
                 .state
@@ -363,13 +368,11 @@ where
                 return Some(Ok(prev));
             }
         }
-
         if has_current_error && let Some(err) = snap.error {
             self.release_suspend_guard(reader_scope);
             return Some(Err(err));
         }
 
-        // Pending / fetching / `is_stream_pending` / retrying after invalidation.
         match mode {
             QueryMode::Client => {
                 if !snap.is_fetching
@@ -386,7 +389,6 @@ where
             }
         }
 
-        // Acquire RAII `SuspendGuard` on this reader scope's enclosing `SuspenseContext` (idempotent).
         let needs_guard = self.state.with(|st| {
             st.readers
                 .iter()
@@ -471,17 +473,6 @@ where
     }
 }
 
-fn spawn_ssr_fetch<P>(bridge: QueryBridge, handle: QueryHandle, inv_ver: u64)
-where
-    P: Procedure<Effect = Query> + 'static,
-    CborCodec: RpcCodec<P::Output> + RpcCodec<P::Error>,
-{
-    let client = bridge.client().clone();
-    bridge.spawn_slot_fetch(handle, inv_ver, async move {
-        let _ = client.fetch_handle::<P>(handle).await;
-    });
-}
-
 /// Subscribes the current scope to query `(P, args)` using the client's default options.
 pub fn use_query<P>(args: P::Args) -> UseQuery<P>
 where
@@ -498,115 +489,51 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    let bridge = consume_bridge();
-    let encoded_args = encode_args::<P, CborCodec>(bridge.client().codec(), &args)
-        .expect("query arguments must encode cleanly with CborCodec");
+    use_query_option_ref::<P>(Some(&args), options)
+}
 
-    let handle = bridge
-        .client()
-        .subscribe::<P>(&args, options)
-        .expect("subscribe failed after encode_args succeeded");
-    let snap = bridge.client().read::<P>(handle);
-    let slot_trigger = bridge.acquire_slot_trigger(handle.slot, snap.data_version);
-    let rebind_trigger = Trigger::new();
+/// Subscribes the current scope to an optional dependent query `(P, Option<P::Args>)`.
+pub fn use_query_option<P>(args: Option<P::Args>, options: QueryOptions) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    use_query_option_ref::<P>(args.as_ref(), options)
+}
 
-    let state = StoredValue::new(QueryHookState {
-        bridge: bridge.clone(),
-        handle,
-        slot_trigger,
-        rebind_trigger,
-        encoded_args,
-        options,
-        last_invalidation_ver: snap.invalidation_version,
-        fetched_for_key: false,
-        external_wait_seq: None,
-        previous_data: None,
-        readers: Vec::new(),
-    });
+/// Subscribes the current scope to a reactive dependent query driven by any
+/// [`IntoOptProp<P::Args, M>`].
+pub fn use_dependent_query<P, M>(
+    args: impl IntoOptProp<P::Args, M>,
+    options: QueryOptions,
+) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    UseQuery::<P>::dependent(args, options)
+}
 
-    on_cleanup(move || {
-        if let Ok((bridge, handle, guards)) = state.try_write(|st| {
-            let guards = st.drain_all_readers();
-            (st.bridge.clone(), st.handle, guards)
-        }) {
-            drop(guards);
-            bridge.client().unsubscribe(handle);
-            bridge.release_slot_trigger(handle.slot);
-        }
-    });
+/// Subscribes the current scope to query `(P, args)` gated by a reactive `enabled` prop.
+pub fn use_query_enabled<P, M>(
+    args: P::Args,
+    enabled: impl IntoProp<bool, M>,
+    options: QueryOptions,
+) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    UseQuery::<P>::with_enabled(args, enabled, options)
+}
 
-    // Client-mode reactive driver effect handling initial stale fetch, external in-flight
-    // settlement latching, and automatic refetch on tag/key invalidations.
-    if bridge.client().mode() == QueryMode::Client {
-        create_effect(move || {
-            let Ok((bridge, handle, slot_trig, rebind_trig, mut fetched_for_key, last_inv_ver, external_wait_seq)) =
-                state.try_with(|st| {
-                    (
-                        st.bridge.clone(),
-                        st.handle,
-                        st.slot_trigger,
-                        st.rebind_trigger,
-                        st.fetched_for_key,
-                        st.last_invalidation_ver,
-                        st.external_wait_seq,
-                    )
-                })
-            else {
-                return;
-            };
-            rebind_trig.track();
-            slot_trig.track();
-
-            untrack(|| {
-                let snap = bridge.client().read::<P>(handle);
-                let active_for_ver =
-                    bridge.has_active_slot_task_for(handle, snap.invalidation_version);
-                if let Some(wait_seq) = external_wait_seq
-                    && !snap.is_fetching
-                {
-                    let _ = state.try_write(|st| {
-                        st.external_wait_seq = None;
-                        if snap.completed_seq != wait_seq {
-                            st.fetched_for_key = true;
-                            fetched_for_key = true;
-                        }
-                    });
-                }
-                let should_initial = !fetched_for_key && !snap.is_fetching && snap.is_stale;
-                let should_refetch_invalidated = snap.is_invalidated
-                    && !snap.is_fetching
-                    && last_inv_ver != snap.invalidation_version
-                    && snap.completed_invalidation_version != snap.invalidation_version;
-                if should_initial || should_refetch_invalidated {
-                    let _ = state.try_write(|st| {
-                        st.fetched_for_key = true;
-                        st.last_invalidation_ver = snap.invalidation_version;
-                        st.external_wait_seq = None;
-                    });
-                    if !active_for_ver {
-                        bridge.spawn_query_fetch::<P>(handle, snap.invalidation_version);
-                    }
-                } else if !fetched_for_key {
-                    let _ = state.try_write(|st| {
-                        if !snap.is_fetching || active_for_ver {
-                            st.fetched_for_key = true;
-                            st.last_invalidation_ver = snap.invalidation_version;
-                            st.external_wait_seq = None;
-                        } else if st.external_wait_seq.is_none() {
-                            st.external_wait_seq = Some(snap.completed_seq);
-                        }
-                    });
-                } else if active_for_ver && last_inv_ver != snap.invalidation_version {
-                    let _ = state.try_write(|st| {
-                        st.last_invalidation_ver = snap.invalidation_version;
-                    });
-                }
-            });
-        });
-    }
-
+fn use_query_option_ref<P>(args: Option<&P::Args>, options: QueryOptions) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
     UseQuery {
-        state,
+        state: create_query_hook_state::<P>(args, options),
         _marker: PhantomData,
     }
 }

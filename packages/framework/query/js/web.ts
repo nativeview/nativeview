@@ -145,178 +145,9 @@ export async function loadQueryWasm(
   };
 
   if (router) {
-    unregister = router.register(QueryClient.SERVICE_ID, {
-      invokeSync(methodId: number, request: Uint8Array): Uint8Array {
-        switch (methodId) {
-          case QueryMethods.createClient: {
-            const r = new _nv.WireReader(request);
-            const cfg = decodeQueryClientConfigWire(r);
-            r.requireEnd();
-            const h = client.createClient(cfg);
-            const w = new _nv.WireWriter();
-            w.putU64(h.requireRawValue());
-            return w.toBytes();
-          }
-          case QueryMethods.destroyClient: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            client.destroyClient(new QueryClientHandle(raw));
-            return new Uint8Array(0);
-          }
-          case QueryMethods.liveClientCount: {
-            const w = new _nv.WireWriter();
-            w.putU32(client.liveClientCount());
-            return w.toBytes();
-          }
-          case QueryMethods.subscribe: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const procName = r.readStr();
-            const argBytes = r.readBytes();
-            const tagCount = r.readU32();
-            const tags: string[] = [];
-            for (let i = 0; i < tagCount; i++) tags.push(r.readStr());
-            const opts = decodeQueryOptionsWire(r);
-            r.requireEnd();
-            const slot = client.subscribe(new QueryClientHandle(raw), procName, argBytes, tags, opts);
-            const w = new _nv.WireWriter();
-            w.putU64(slot);
-            return w.toBytes();
-          }
-          case QueryMethods.unsubscribe: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const handle = r.readU64();
-            r.requireEnd();
-            client.unsubscribe(new QueryClientHandle(raw), handle);
-            return new Uint8Array(0);
-          }
-          case QueryMethods.read: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const handle = r.readU64();
-            r.requireEnd();
-            const snap = client.read(new QueryClientHandle(raw), handle);
-            const w = new _nv.WireWriter();
-            encodeQuerySnapshotWire(w, snap);
-            return w.toBytes();
-          }
-          case QueryMethods.isStale: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const handle = r.readU64();
-            r.requireEnd();
-            const w = new _nv.WireWriter();
-            w.putU8(client.isStale(new QueryClientHandle(raw), handle) ? 1 : 0);
-            return w.toBytes();
-          }
-          case QueryMethods.liveSlotCount: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            const w = new _nv.WireWriter();
-            w.putU32(client.liveSlotCount(new QueryClientHandle(raw)));
-            return w.toBytes();
-          }
-          case QueryMethods.setQueryData: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const procName = r.readStr();
-            const argBytes = r.readBytes();
-            const dataBytes = r.readBytes();
-            r.requireEnd();
-            client.setQueryData(new QueryClientHandle(raw), procName, argBytes, dataBytes);
-            return new Uint8Array(0);
-          }
-          case QueryMethods.invalidateTag: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const tag = r.readStr();
-            r.requireEnd();
-            const w = new _nv.WireWriter();
-            w.putU32(client.invalidateTag(new QueryClientHandle(raw), tag));
-            return w.toBytes();
-          }
-          case QueryMethods.invalidateAll: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            const w = new _nv.WireWriter();
-            w.putU32(client.invalidateAll(new QueryClientHandle(raw)));
-            return w.toBytes();
-          }
-          case QueryMethods.dehydrate: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            return client.dehydrate(new QueryClientHandle(raw));
-          }
-          case QueryMethods.hydrate: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const nv0qBytes = r.readBytes();
-            r.requireEnd();
-            const w = new _nv.WireWriter();
-            w.putU32(client.hydrate(new QueryClientHandle(raw), nv0qBytes));
-            return w.toBytes();
-          }
-          case QueryMethods.onFocus: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            const handles = client.onFocus(new QueryClientHandle(raw));
-            const w = new _nv.WireWriter();
-            w.putU32(handles.length);
-            for (const h of handles) w.putU64(h);
-            return w.toBytes();
-          }
-          case QueryMethods.onReconnect: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            r.requireEnd();
-            const handles = client.onReconnect(new QueryClientHandle(raw));
-            const w = new _nv.WireWriter();
-            w.putU32(handles.length);
-            for (const h of handles) w.putU64(h);
-            return w.toBytes();
-          }
-          default:
-            throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown query sync method ${methodId}`);
-        }
-      },
-      async invokeAsync(
-        methodId: number,
-        request: Uint8Array,
-        options?: _nv.DirectCallOptions,
-      ): Promise<Uint8Array> {
-        switch (methodId) {
-          case QueryMethods.fetch: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const handle = r.readU64();
-            r.requireEnd();
-            const snap = await client.fetch(new QueryClientHandle(raw), handle, options);
-            const w = new _nv.WireWriter();
-            encodeQuerySnapshotWire(w, snap);
-            return w.toBytes();
-          }
-          case QueryMethods.runAction: {
-            const r = new _nv.WireReader(request);
-            const raw = r.readU64();
-            const procName = r.readStr();
-            const argBytes = r.readBytes();
-            r.requireEnd();
-            return client.runAction(new QueryClientHandle(raw), procName, argBytes, options);
-          }
-          default:
-            throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown query async method ${methodId}`);
-        }
-      },
-      events(signal?: AbortSignal) {
-        return host.events(QueryClient.SERVICE_ID, signal);
-      },
-      dispose() {
+    unregister = registerQueryRouter(client, router, {
+      events: (signal) => host.events(QueryClient.SERVICE_ID, signal),
+      onDispose: () => {
         disposed = true;
         cancelAllInFlight();
         client.dispose();
@@ -325,6 +156,249 @@ export async function loadQueryWasm(
   }
 
   return { client, host, dispose };
+}
+
+/**
+ * Registers a `QueryClient` instance on a `WasmServiceRouter` for wire-level `fromTransport`
+ * dispatch across all sync methods, async `fetch`/`runAction`, and push events.
+ */
+export function registerQueryRouter(
+  client: Pick<
+    QueryClient,
+    | 'createClient'
+    | 'destroyClient'
+    | 'liveClientCount'
+    | 'subscribe'
+    | 'unsubscribe'
+    | 'unsubscribeWithEnabled'
+    | 'adjustSlotEnabled'
+    | 'read'
+    | 'isStale'
+    | 'liveSlotCount'
+    | 'fetch'
+    | 'runAction'
+    | 'setQueryData'
+    | 'invalidateTag'
+    | 'invalidateAll'
+    | 'clear'
+    | 'dehydrate'
+    | 'hydrate'
+    | 'onFocus'
+    | 'onReconnect'
+    | 'dispose'
+  >,
+  router: _nv.WasmServiceRouter,
+  hooks?: {
+    events?: (signal?: AbortSignal) => AsyncIterable<_nv.DirectEventEnvelope>;
+    onDispose?: () => void;
+  },
+): () => void {
+  return router.register(QueryClient.SERVICE_ID, {
+    invokeSync(methodId: number, request: Uint8Array): Uint8Array {
+      switch (methodId) {
+        case QueryMethods.createClient: {
+          const r = new _nv.WireReader(request);
+          const cfg = decodeQueryClientConfigWire(r);
+          r.requireEnd();
+          const h = client.createClient(cfg);
+          const w = new _nv.WireWriter();
+          w.putU64(h.requireRawValue());
+          return w.toBytes();
+        }
+        case QueryMethods.destroyClient: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          client.destroyClient(new QueryClientHandle(raw));
+          return new Uint8Array(0);
+        }
+        case QueryMethods.liveClientCount: {
+          const w = new _nv.WireWriter();
+          w.putU32(client.liveClientCount());
+          return w.toBytes();
+        }
+        case QueryMethods.subscribe: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const procName = r.readStr();
+          const argBytes = r.readBytes();
+          const tagCount = r.readU32();
+          const tags: string[] = [];
+          for (let i = 0; i < tagCount; i++) tags.push(r.readStr());
+          const opts = decodeQueryOptionsWire(r);
+          r.requireEnd();
+          const slot = client.subscribe(new QueryClientHandle(raw), procName, argBytes, tags, opts);
+          const w = new _nv.WireWriter();
+          w.putU64(slot);
+          return w.toBytes();
+        }
+        case QueryMethods.unsubscribe: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          r.requireEnd();
+          client.unsubscribe(new QueryClientHandle(raw), handle);
+          return new Uint8Array(0);
+        }
+        case QueryMethods.unsubscribeWithEnabled: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          const wasEnabled = r.readBool();
+          r.requireEnd();
+          client.unsubscribeWithEnabled(new QueryClientHandle(raw), handle, wasEnabled);
+          return new Uint8Array(0);
+        }
+        case QueryMethods.adjustSlotEnabled: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          const wasEnabled = r.readBool();
+          const nowEnabled = r.readBool();
+          r.requireEnd();
+          client.adjustSlotEnabled(new QueryClientHandle(raw), handle, wasEnabled, nowEnabled);
+          return new Uint8Array(0);
+        }
+        case QueryMethods.read: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          r.requireEnd();
+          const snap = client.read(new QueryClientHandle(raw), handle);
+          const w = new _nv.WireWriter();
+          encodeQuerySnapshotWire(w, snap);
+          return w.toBytes();
+        }
+        case QueryMethods.isStale: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          r.requireEnd();
+          const w = new _nv.WireWriter();
+          w.putU8(client.isStale(new QueryClientHandle(raw), handle) ? 1 : 0);
+          return w.toBytes();
+        }
+        case QueryMethods.liveSlotCount: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          const w = new _nv.WireWriter();
+          w.putU32(client.liveSlotCount(new QueryClientHandle(raw)));
+          return w.toBytes();
+        }
+        case QueryMethods.setQueryData: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const procName = r.readStr();
+          const argBytes = r.readBytes();
+          const dataBytes = r.readBytes();
+          r.requireEnd();
+          client.setQueryData(new QueryClientHandle(raw), procName, argBytes, dataBytes);
+          return new Uint8Array(0);
+        }
+        case QueryMethods.invalidateTag: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const tag = r.readStr();
+          r.requireEnd();
+          const w = new _nv.WireWriter();
+          w.putU32(client.invalidateTag(new QueryClientHandle(raw), tag));
+          return w.toBytes();
+        }
+        case QueryMethods.invalidateAll: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          const w = new _nv.WireWriter();
+          w.putU32(client.invalidateAll(new QueryClientHandle(raw)));
+          return w.toBytes();
+        }
+        case QueryMethods.clear: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          client.clear(new QueryClientHandle(raw));
+          return new Uint8Array(0);
+        }
+        case QueryMethods.dehydrate: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          return client.dehydrate(new QueryClientHandle(raw));
+        }
+        case QueryMethods.hydrate: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const nv0qBytes = r.readBytes();
+          r.requireEnd();
+          const w = new _nv.WireWriter();
+          w.putU32(client.hydrate(new QueryClientHandle(raw), nv0qBytes));
+          return w.toBytes();
+        }
+        case QueryMethods.onFocus: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          const handles = client.onFocus(new QueryClientHandle(raw));
+          const w = new _nv.WireWriter();
+          w.putU32(handles.length);
+          for (const h of handles) w.putU64(h);
+          return w.toBytes();
+        }
+        case QueryMethods.onReconnect: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          r.requireEnd();
+          const handles = client.onReconnect(new QueryClientHandle(raw));
+          const w = new _nv.WireWriter();
+          w.putU32(handles.length);
+          for (const h of handles) w.putU64(h);
+          return w.toBytes();
+        }
+        default:
+          throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown query sync method ${methodId}`);
+      }
+    },
+    async invokeAsync(
+      methodId: number,
+      request: Uint8Array,
+      options?: _nv.DirectCallOptions,
+    ): Promise<Uint8Array> {
+      switch (methodId) {
+        case QueryMethods.fetch: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const handle = r.readU64();
+          r.requireEnd();
+          const snap = await client.fetch(new QueryClientHandle(raw), handle, options);
+          const w = new _nv.WireWriter();
+          encodeQuerySnapshotWire(w, snap);
+          return w.toBytes();
+        }
+        case QueryMethods.runAction: {
+          const r = new _nv.WireReader(request);
+          const raw = r.readU64();
+          const procName = r.readStr();
+          const argBytes = r.readBytes();
+          r.requireEnd();
+          return client.runAction(new QueryClientHandle(raw), procName, argBytes, options);
+        }
+        default:
+          throw new _nv.DirectError(_nv.ModStatus.Unsupported, `unknown query async method ${methodId}`);
+      }
+    },
+    events(signal?: AbortSignal) {
+      if (hooks?.events) return hooks.events(signal);
+      return (async function* empty() {})();
+    },
+    dispose() {
+      if (hooks?.onDispose) {
+        hooks.onDispose();
+      } else {
+        client.dispose();
+      }
+    },
+  });
 }
 
 interface NodeFsLike {

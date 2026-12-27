@@ -102,8 +102,13 @@ pub use bridge::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use bridge::{erased_query_client, erased_ssr_query_client};
-pub use hooks::{use_query, use_query_client, use_query_with, QueryOutcome, UseQuery};
-pub use infinite::{use_infinite_query, use_infinite_query_with, UseInfiniteQuery};
+pub use hooks::{
+    use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_option,
+    use_query_with, QueryOutcome, UseQuery,
+};
+pub use infinite::{
+    use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,
+};
 pub use nativeview_query::{
     DehydrateCursor, DehydrateError, InfinitePage, InfiniteQueryOptions, InfiniteQuerySnapshot,
     PageDirection,
@@ -126,8 +131,13 @@ pub mod prelude {
     };
     #[cfg(not(target_arch = "wasm32"))]
     pub use crate::bridge::{erased_query_client, erased_ssr_query_client};
-    pub use crate::hooks::{use_query, use_query_client, use_query_with, QueryOutcome, UseQuery};
-    pub use crate::infinite::{use_infinite_query, use_infinite_query_with, UseInfiniteQuery};
+    pub use crate::hooks::{
+        use_dependent_query, use_query, use_query_client, use_query_enabled, use_query_option,
+        use_query_with, QueryOutcome, UseQuery,
+    };
+    pub use crate::infinite::{
+        use_infinite_query, use_infinite_query_enabled, use_infinite_query_with, UseInfiniteQuery,
+    };
     pub use crate::sleep::{default_sleep_callback, SleepCallback, SleepHandle};
     pub use crate::ssr_hydrate::{attach_ssr_query_hydration, SsrHydrationGuard};
     pub use crate::suspense::{

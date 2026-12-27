@@ -257,6 +257,8 @@ pub(crate) struct QueryPayload {
     pub invalidated_at_ms: i64,
     pub in_flight_waiters: Vec<core::task::Waker>,
     pub options: QueryOptions,
+    /// Exact count of active subscribers that currently have `enabled == true`.
+    pub enabled_subscribers: u32,
     #[cfg(feature = "devtools")]
     pub fetch_count: u32,
 }
@@ -280,8 +282,19 @@ impl QueryPayload {
             invalidated_at_ms: i64::MIN,
             in_flight_waiters: Vec::new(),
             options: QueryOptions::default(),
+            enabled_subscribers: 0,
             #[cfg(feature = "devtools")]
             fetch_count: 0,
+        }
+    }
+
+    /// Returns `true` when this slot is enabled for automatic fetch/invalidation/focus/reconnect.
+    #[inline]
+    pub(crate) const fn is_enabled(&self, subscriber_count: u32) -> bool {
+        if subscriber_count > 0 {
+            self.enabled_subscribers > 0
+        } else {
+            self.options.enabled
         }
     }
 
@@ -309,6 +322,7 @@ impl QueryPayload {
         self.completed_invalidation_version = 0;
         self.invalidated_at_ms = i64::MIN;
         self.options = QueryOptions::default();
+        self.enabled_subscribers = 0;
         #[cfg(feature = "devtools")]
         {
             self.fetch_count = 0;

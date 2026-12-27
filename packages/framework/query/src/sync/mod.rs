@@ -380,6 +380,10 @@ impl<T, C> QueryClient<T, C> {
                 proc_id,
                 encoded_args,
             } => Ok(self.apply_remote_remove_slot(proc_id, encoded_args)),
+            SyncMessageView::ClearAll => {
+                self.clear_inner(false);
+                Ok(true)
+            }
         }
     }
 

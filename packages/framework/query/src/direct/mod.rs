@@ -19,7 +19,10 @@ use nativeview_abi::NvModStatus;
 use nativeview_rpc::{CborCodec, ProcId, Tag64};
 
 #[cfg(not(target_arch = "wasm32"))]
-use nativeview_http::{direct::DirectHttpEngine, rpc_transport::HttpRpcConfig};
+use nativeview_http::{
+    direct::{DirectHttpEngine, HttpAsyncBackend},
+    rpc_transport::HttpRpcConfig,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use self::http_bridge::build_http_engine_and_rpc_cfg;
@@ -221,9 +224,35 @@ impl QueryHybrid for DirectQueryEngine {
     }
 
     fn unsubscribe(&mut self, client: QueryClientHandle, handle: u64) -> Result<(), NvModStatus> {
+        self.unsubscribe_with_enabled(client, handle, true)
+    }
+
+    fn unsubscribe_with_enabled(
+        &mut self,
+        client: QueryClientHandle,
+        handle: u64,
+        was_enabled: bool,
+    ) -> Result<(), NvModStatus> {
         let inner = self.lock_inner();
         let entry = inner.clients.get(&client.raw()).ok_or(NvModStatus::NullHandle)?;
-        entry.cache.unsubscribe(unpack_handle(handle));
+        entry
+            .cache
+            .unsubscribe_with_enabled(unpack_handle(handle), was_enabled);
+        Ok(())
+    }
+
+    fn adjust_slot_enabled(
+        &mut self,
+        client: QueryClientHandle,
+        handle: u64,
+        was_enabled: bool,
+        now_enabled: bool,
+    ) -> Result<(), NvModStatus> {
+        let inner = self.lock_inner();
+        let entry = inner.clients.get(&client.raw()).ok_or(NvModStatus::NullHandle)?;
+        entry
+            .cache
+            .adjust_slot_enabled(unpack_handle(handle), was_enabled, now_enabled);
         Ok(())
     }
 
@@ -335,6 +364,44 @@ impl QueryHybrid for DirectQueryEngine {
         };
         self.emit_dirty_if_any(client_id);
         Ok(count)
+    }
+
+    fn clear(&mut self, client: QueryClientHandle) -> Result<(), NvModStatus> {
+        let client_id = client.raw();
+        #[cfg(not(target_arch = "wasm32"))]
+        let to_cancel: Vec<(Arc<DirectHttpEngine>, u64)> = {
+            let mut inner = self.lock_inner();
+            let entry = inner.clients.get(&client_id).ok_or(NvModStatus::NullHandle)?;
+            entry.cache.clear();
+            let mut cancels = Vec::new();
+            let mut remove_ids = Vec::new();
+            for (&req_id, inflight) in &mut inner.in_flight {
+                if inflight.client_id == client_id {
+                    inflight.cancelled = true;
+                    if let Some(hid) = inflight.http_req_id.take() {
+                        cancels.push((Arc::clone(&inflight.http), hid));
+                        remove_ids.push(req_id);
+                    }
+                }
+            }
+            for req_id in remove_ids {
+                inner.in_flight.remove(&req_id);
+            }
+            cancels
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        for (http, hid) in to_cancel {
+            http.cancel(hid);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut inner = self.lock_inner();
+            let entry = inner.clients.get(&client_id).ok_or(NvModStatus::NullHandle)?;
+            entry.cache.clear();
+            inner.in_flight.retain(|_, v| v.client_id != client_id);
+        }
+        self.emit_dirty_if_any(client_id);
+        Ok(())
     }
 
     fn dehydrate(&mut self, client: QueryClientHandle) -> Result<Vec<u8>, NvModStatus> {

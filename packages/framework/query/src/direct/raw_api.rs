@@ -6,10 +6,10 @@ use bytes::Bytes;
 use nativeview_rpc::{ProcId, RawReply, ReplyKind, RpcStatus, Tag64, TransportError};
 
 use crate::engine::{query_key_hash, run_side_effects, QueryClient, BODY_HASH_SEED};
+use crate::invalidation::apply_subscribe_options;
 use crate::slab::{
     pack_invalidation_version, QuerySlotId, RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR,
-    FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS,
-    FLAG_REFETCH_ON_RECONNECT,
+    FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 use crate::types::{FetchTicket, QueryHandle, QueryOptions};
 use nativeview_hash::xxh64;
@@ -58,31 +58,7 @@ impl<T, C> QueryClient<T, C> {
             let mut interest_changed = false;
             let handle = if let Some(slot) = s.lookup_slot(proc_id, key_hash, &encoded_args) {
                 let idx = slot.index();
-                let meta = &mut s.metas[idx];
-                if meta.subscriber_count == 0 {
-                    meta.stale_time_ms = options.stale_time_ms;
-                    meta.gc_time_ms = options.gc_time_ms;
-                    if options.refetch_on_focus {
-                        meta.flags |= FLAG_REFETCH_ON_FOCUS;
-                    } else {
-                        meta.flags &= !FLAG_REFETCH_ON_FOCUS;
-                    }
-                    if options.refetch_on_reconnect {
-                        meta.flags |= FLAG_REFETCH_ON_RECONNECT;
-                    } else {
-                        meta.flags &= !FLAG_REFETCH_ON_RECONNECT;
-                    }
-                    s.payloads[idx].options = options;
-                } else {
-                    meta.stale_time_ms = meta.stale_time_ms.min(options.stale_time_ms);
-                    meta.gc_time_ms = meta.gc_time_ms.max(options.gc_time_ms);
-                    if options.refetch_on_focus {
-                        meta.flags |= FLAG_REFETCH_ON_FOCUS;
-                    }
-                    if options.refetch_on_reconnect {
-                        meta.flags |= FLAG_REFETCH_ON_RECONNECT;
-                    }
-                }
+                apply_subscribe_options(s, slot, options);
                 if s.attach_slot_tags(slot, tags, false) {
                     interest_changed = true;
                 }
@@ -93,7 +69,7 @@ impl<T, C> QueryClient<T, C> {
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
                 s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
-                s.insert_slot(
+                let h = s.insert_slot(
                     proc_id,
                     "",
                     key_hash,
@@ -102,7 +78,11 @@ impl<T, C> QueryClient<T, C> {
                     tags,
                     false,
                     now_ms,
-                )
+                );
+                if options.enabled {
+                    s.payloads[h.slot.index()].enabled_subscribers = 1;
+                }
+                h
             };
             if s.activate_slot(handle.slot) {
                 interest_changed = true;
@@ -260,12 +240,15 @@ impl<T, C> QueryClient<T, C> {
                 return (None, Vec::new());
             }
             let idx = ticket.handle.slot.index();
-            let meta = &mut s.metas[idx];
-            if meta.fetch_gen != ticket.fetch_gen || s.wildcard_epoch != ticket.wildcard_epoch {
-                meta.flags &= !FLAG_IS_FETCHING;
-                let waiters = core::mem::take(&mut s.payloads[idx].in_flight_waiters);
-                let wake = s.mark_dirty(ticket.handle.slot);
-                return (wake, waiters);
+            let same_fetch = s.metas[idx].fetch_gen == ticket.fetch_gen;
+            if !same_fetch || s.wildcard_epoch != ticket.wildcard_epoch {
+                if same_fetch {
+                    s.clear_stream_pending(idx, FLAG_IS_FETCHING);
+                    let waiters = core::mem::take(&mut s.payloads[idx].in_flight_waiters);
+                    let wake = s.mark_dirty(ticket.handle.slot);
+                    return (wake, waiters);
+                }
+                return (None, Vec::new());
             }
             s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_IS_INVALIDATED | FLAG_HYDRATED);
             let meta = &mut s.metas[idx];
@@ -336,5 +319,73 @@ impl<T, C> QueryClient<T, C> {
             }
         });
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use nativeview_rpc::{CborCodec, ProcId, RawReply, ReplyKind};
+
+    use crate::direct::http_bridge::DummyTransport;
+    use crate::types::{ManualClock, QueryClientConfig, QueryOptions, Shared};
+    use crate::QueryClient;
+
+    #[test]
+    fn stale_complete_fetch_raw_does_not_clobber_post_clear_in_flight_fetch() {
+        let client = QueryClient::with_clock(
+            DummyTransport,
+            CborCodec::default(),
+            Shared::new(ManualClock::new(1_000)),
+            QueryClientConfig::default(),
+        );
+        let h = client.subscribe_raw(
+            ProcId::of("raw.v1.Test/Get"),
+            Bytes::from_static(b"k1"),
+            &[],
+            QueryOptions::default().stale_time_ms(60_000),
+        );
+        let (stale_ticket, _, _) = client.begin_fetch_raw(h).expect("pre-clear fetch");
+        client.clear();
+
+        // Start a fresh post-clear fetch on the same active slot.
+        let (fresh_ticket, _, _) = client.begin_fetch_raw(h).expect("post-clear fetch");
+        assert!(client.read_raw(h).expect("live").is_fetching);
+
+        // Late pre-clear raw reply must be discarded WITHOUT clearing FLAG_IS_FETCHING!
+        client.complete_fetch_raw(
+            stale_ticket,
+            Ok(RawReply {
+                http_status: 200,
+                kind: ReplyKind::Ok,
+                invalidated_tags: Vec::new(),
+                invalidate_all: false,
+                body: Bytes::from_static(b"STALE_ALICE"),
+            }),
+        );
+        let mid = client.read_raw(h).expect("still live");
+        assert!(
+            mid.is_fetching,
+            "stale pre-clear raw reply must not clear post-clear FLAG_IS_FETCHING"
+        );
+        assert!(mid.data_bytes.is_none());
+
+        // Post-clear reply commits cleanly.
+        client.complete_fetch_raw(
+            fresh_ticket,
+            Ok(RawReply {
+                http_status: 200,
+                kind: ReplyKind::Ok,
+                invalidated_tags: Vec::new(),
+                invalidate_all: false,
+                body: Bytes::from_static(b"FRESH_BOB"),
+            }),
+        );
+        let final_snap = client.read_raw(h).expect("live");
+        assert!(!final_snap.is_fetching);
+        assert_eq!(
+            final_snap.data_bytes.as_deref(),
+            Some(b"FRESH_BOB".as_slice())
+        );
     }
 }
