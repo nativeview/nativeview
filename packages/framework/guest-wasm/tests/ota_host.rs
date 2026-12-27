@@ -15,10 +15,16 @@ use std::fs;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, Key64, NV_GUEST_ABI_VERSION, NV_IFACE_SURFACE, NvSurfaceApi, SurfaceId,
+    ColorScheme, FrameId, GuestTickDemand, GuestTickResult, HostServiceId, Key64,
+    NV_GUEST_ABI_VERSION, NV_IFACE_COMPONENT, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS, NV_TICK_DEMAND_AFTER_MS, NvBufferSlice,
+    NvComponentApi, NvDirectHostApi, NvFrameApi, NvHostApi, NvLayoutApi, NvMapEntry,
+    NvSizeConstraints, NvStrSlice, NvSurfaceApi, NvTickHookRegistrar, NvTickHookVtable,
+    NvTickHooksApi, NvValue, SurfaceId,
 };
 use nativeview_assets::{ASSET_FLAG_BUNDLED, AssetManifest, AssetManifestEntry};
-use nativeview_engine::AppFrame;
+use nativeview_engine::{AppFrame, NvApp, TickDemand};
+use nativeview_guest_wasm::ota_bridge::OtaGuestNvApp;
 use nativeview_guest_wasm::{
     GuestEngineKind, NvOtaGetInterfaceFn, OTA_VERIFIED_ASSET_BASE, OtaAppInterfaceBridge,
     OtaBootSession, PermissionStore, VerifiedSlotAssetSource, WasmGuestConfig,
@@ -35,7 +41,7 @@ use nativeview_updater::policy::MAX_BOOT_ATTEMPTS;
 fn sha256_array(bytes: &[u8]) -> [u8; 32] {
     let hex = sha256_hex_bytes(bytes);
     let mut out = [0u8; 32];
-    for (slot, chunk) in out.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+    for (slot, chunk) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
         let s = core::str::from_utf8(chunk).expect("hex utf8");
         *slot = u8::from_str_radix(s, 16).expect("hex byte");
     }
@@ -260,7 +266,10 @@ fn guest_config() -> WasmGuestConfig {
 fn expect_wire(frame: AppFrame<'_>, ctx: &str) -> Vec<u8> {
     match frame {
         AppFrame::Wire(b) => b.to_vec(),
-        _ => panic!("expected NV02 wire frame ({ctx})"),
+        other => {
+            assert!(matches!(other, AppFrame::Wire(_)), "expected NV02 wire frame ({ctx})");
+            Vec::new()
+        }
     }
 }
 
@@ -913,8 +922,8 @@ fn p0_6_p0_7_and_p2_1_primed_one_shot_keyframe_verified_asset_uri_and_c11_header
     }
     .expect("open asset-rendering OTA guest");
     // SAFETY: Valid `NvSurfaceApi` returned by `export_nv_app!`.
-    let img_surface = unsafe { &*(img_iface(NV_IFACE_SURFACE.0) as *const NvSurfaceApi) };
     let rendered_wire = unsafe {
+        let img_surface = &*(img_iface(NV_IFACE_SURFACE.0) as *const NvSurfaceApi);
         let h = (img_surface.create)(SurfaceId::new(1, 0));
         let s = (img_surface.render)(h, FrameId(1));
         let bytes = core::slice::from_raw_parts(s.ptr, s.len).to_vec();
@@ -972,4 +981,273 @@ int nv_ota_bridge_anchor(void) {
         "C11 ota_bridge.h conformance failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Builds a compiled WASM guest that returns dirty (`1`) from `nv_guest_set_props` and
+/// `nv_guest_direct_msg`, and reports `NV_TICK_DEMAND_AFTER_MS(42)` from `nv_guest_tick` so
+/// `OtaGuestNvApp` forwarding across every `NvApp` / C-ABI interface can be asserted end-to-end.
+fn build_forwarding_probe_guest_wasm(nv02_frame: &[u8]) -> Vec<u8> {
+    let mut wasm = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00];
+    let frame_ptr: u32 = 512;
+    let packed_frame: i64 = (((nv02_frame.len() as u64) << 32) | (frame_ptr as u64)) as i64;
+    let packed_tick: i64 = GuestTickResult {
+        demand: GuestTickDemand::AfterMs(42),
+        dirty: true,
+        has_overrides: false,
+    }
+    .pack() as i64;
+
+    let types: &[(&[u8], &[u8])] = &[
+        (&[0x7F], &[0x7F]),
+        (&[0x7F, 0x7F], &[]),
+        (&[0x7F, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F], &[]),
+        (&[0x7F, 0x7E], &[0x7E]),
+        (&[0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F], &[0x7E]),
+        (&[0x7F, 0x7E, 0x7F], &[0x7E]),
+        (&[0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+        (&[0x7F, 0x7F, 0x7E, 0x7F, 0x7F, 0x7F, 0x7F], &[0x7F]),
+    ];
+    let mut ts = Vec::new();
+    leb_u32(types.len() as u32, &mut ts);
+    for (p, r) in types {
+        ts.push(0x60);
+        leb_u32(p.len() as u32, &mut ts);
+        ts.extend_from_slice(p);
+        leb_u32(r.len() as u32, &mut ts);
+        ts.extend_from_slice(r);
+    }
+    wasm_section(1, &ts, &mut wasm);
+
+    let fn_types: &[u32] = &[0, 0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 6, 5, 9];
+    let mut fs_sec = Vec::new();
+    leb_u32(fn_types.len() as u32, &mut fs_sec);
+    for &t in fn_types {
+        leb_u32(t, &mut fs_sec);
+    }
+    wasm_section(3, &fs_sec, &mut wasm);
+    wasm_section(5, &[0x01, 0x00, 0x02], &mut wasm);
+
+    let exports: &[(&str, u8, u32)] = &[
+        ("memory", 2, 0),
+        ("nv_guest_abi_info", 0, 0),
+        ("nv_hybrid_alloc", 0, 1),
+        ("nv_hybrid_free", 0, 2),
+        ("nv_guest_create", 0, 3),
+        ("nv_guest_destroy", 0, 4),
+        ("nv_guest_render", 0, 5),
+        ("nv_guest_dispatch", 0, 6),
+        ("nv_guest_drain_captures", 0, 7),
+        ("nv_guest_tick", 0, 8),
+        ("nv_guest_collect_overrides", 0, 9),
+        ("nv_guest_set_props", 0, 10),
+        ("nv_guest_snapshot", 0, 11),
+        ("nv_guest_restore", 0, 12),
+        ("nv_guest_direct_msg", 0, 13),
+    ];
+    let mut es = Vec::new();
+    leb_u32(exports.len() as u32, &mut es);
+    for &(name, kind, idx) in exports {
+        leb_u32(name.len() as u32, &mut es);
+        es.extend_from_slice(name.as_bytes());
+        es.push(kind);
+        leb_u32(idx, &mut es);
+    }
+    wasm_section(7, &es, &mut wasm);
+
+    let mut b_abi = vec![0x00, 0x20, 0x00, 0x41];
+    leb_i64(NV_GUEST_ABI_VERSION as i64, &mut b_abi);
+    b_abi.extend_from_slice(&[
+        0x36, 0x00, 0x00, 0x20, 0x00, 0x41, 0x00, 0x36, 0x00, 0x04, 0x20, 0x00, 0x42,
+    ]);
+    leb_i64(core_tables_schema_hash() as i64, &mut b_abi);
+    b_abi.extend_from_slice(&[0x37, 0x00, 0x08, 0x41, 0x10, 0x0B]);
+
+    let mut b_alloc = vec![0x00, 0x41];
+    leb_i64(4096, &mut b_alloc);
+    b_alloc.push(0x0B);
+
+    let mut b_render = vec![0x00, 0x42];
+    leb_i64(packed_frame, &mut b_render);
+    b_render.push(0x0B);
+
+    let mut b_tick = vec![0x00, 0x42];
+    leb_i64(packed_tick, &mut b_tick);
+    b_tick.push(0x0B);
+
+    let bodies = vec![
+        b_abi,
+        b_alloc,
+        vec![0x00, 0x0B],              // 2: free
+        vec![0x00, 0x41, 0x01, 0x0B],  // 3: create -> 1
+        vec![0x00, 0x0B],              // 4: destroy
+        b_render,                      // 5: render
+        vec![0x00, 0x41, 0x01, 0x0B],  // 6: dispatch -> dirty
+        vec![0x00, 0x42, 0x00, 0x0B],  // 7: drain_captures
+        b_tick,                        // 8: tick -> dirty + AfterMs(42)
+        vec![0x00, 0x42, 0x00, 0x0B],  // 9: collect_overrides
+        vec![0x00, 0x41, 0x01, 0x0B],  // 10: set_props -> dirty (1)
+        vec![0x00, 0x42, 0x00, 0x0B],  // 11: snapshot
+        vec![0x00, 0x41, 0x00, 0x0B],  // 12: restore
+        vec![0x00, 0x41, 0x01, 0x0B],  // 13: direct_msg -> dirty (1)
+    ];
+    let mut cs = Vec::new();
+    leb_u32(bodies.len() as u32, &mut cs);
+    for b in bodies {
+        leb_u32(b.len() as u32, &mut cs);
+        cs.extend_from_slice(&b);
+    }
+    wasm_section(10, &cs, &mut wasm);
+
+    let mut ds = Vec::new();
+    leb_u32(1, &mut ds);
+    ds.push(0x00);
+    ds.push(0x41);
+    leb_i64(frame_ptr as i64, &mut ds);
+    ds.push(0x0B);
+    leb_u32(nv02_frame.len() as u32, &mut ds);
+    ds.extend_from_slice(nv02_frame);
+    wasm_section(11, &ds, &mut wasm);
+
+    wasm
+}
+
+#[test]
+fn wave_g1_ota_guest_nv_app_forwards_all_nv_app_and_c_abi_interfaces() {
+    use core::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let frame = make_nv02_text_frame("FORWARD_PROBE");
+    let wasm = build_forwarding_probe_guest_wasm(&frame);
+    let wasm_path = tmp.path().join("forward_probe.wasm");
+    fs::write(&wasm_path, &wasm).expect("write forward probe wasm");
+    let wasm_sha = sha256_hex_bytes(&wasm);
+    let wasm_s = wasm_path.to_string_lossy().into_owned();
+    let tag_s = "a:fwd-probe:1";
+
+    // SAFETY: Valid UTF-8 slices for synchronous FFI call.
+    let get_iface = unsafe {
+        nv_ota_guest_open_interface(
+            wasm_s.as_ptr(), wasm_s.len(),
+            core::ptr::null(), 0,
+            tag_s.as_ptr(), tag_s.len(),
+            wasm_sha.as_ptr(), wasm_sha.len(),
+            core::ptr::null(), 0,
+        )
+    }
+    .expect("open forwarding probe OTA guest");
+
+    // 1. Exercise exported C-ABI vtables (`FRAME`, `COMPONENT`, `HOST`, `DIRECT_HOST`, `TICK_HOOKS`, `LAYOUT`).
+    // SAFETY: Valid static vtables returned by `export_nv_app!`.
+    let (surface, frame_api, comp_api, host_api, direct_api, hooks_api, layout_api) = unsafe {
+        (
+            &*(get_iface(NV_IFACE_SURFACE.0) as *const NvSurfaceApi),
+            &*(get_iface(NV_IFACE_FRAME.0) as *const NvFrameApi),
+            &*(get_iface(NV_IFACE_COMPONENT.0) as *const NvComponentApi),
+            &*(get_iface(NV_IFACE_HOST.0) as *const NvHostApi),
+            &*(get_iface(NV_IFACE_DIRECT_HOST.0) as *const NvDirectHostApi),
+            &*(get_iface(NV_IFACE_TICK_HOOKS.0) as *const NvTickHooksApi),
+            &*(get_iface(NV_IFACE_LAYOUT.0) as *const NvLayoutApi),
+        )
+    };
+
+    static HOOK_ADD_COUNT: AtomicUsize = AtomicUsize::new(0);
+    HOOK_ADD_COUNT.store(0, Ordering::SeqCst);
+    unsafe extern "C" fn count_and_destroy_hook(
+        _reg_ctx: *mut c_void,
+        vtable: *const NvTickHookVtable,
+        ctx: *mut c_void,
+    ) -> i32 {
+        HOOK_ADD_COUNT.fetch_add(1, Ordering::SeqCst);
+        if !vtable.is_null() {
+            // SAFETY: Non-null vtable registered by `WasmGuestApp::install_tick_hooks`.
+            unsafe {
+                if let Some(destroy) = (*vtable).destroy {
+                    destroy(ctx);
+                }
+            }
+        }
+        0
+    }
+
+    // SAFETY: Calling exported vtable functions on a live `OtaGuestNvApp` handle.
+    unsafe {
+        let h = (surface.create)(SurfaceId::new(1, 0));
+        assert!(!h.is_null());
+        // Drain primed initial frame before probing frame-clock `tick` + `tick_demand`.
+        let initial = (surface.render)(h, FrameId(1));
+        assert!(!initial.ptr.is_null() && initial.len > 0);
+
+        // `tick` & `tick_demand` forward to guest (`AfterMs(42)`).
+        assert_eq!((frame_api.tick)(h, 100), 1);
+        let mut next_ms = 0u32;
+        let demand_raw = (frame_api.demand)(h, 100, &mut next_ms);
+        assert_eq!(demand_raw, NV_TICK_DEMAND_AFTER_MS);
+        assert_eq!(next_ms, 42);
+
+        // `set_props` & `drain_emitted_events` forward cleanly.
+        let prop = NvMapEntry {
+            key: NvStrSlice::from_str("route"),
+            value: NvValue::from_str("/home"),
+        };
+        assert_eq!((comp_api.set_props)(h, &prop, 1), 1);
+        let emitted = (comp_api.drain_emitted_events)(h);
+        assert_eq!(emitted.event_count, 0);
+
+        // `bind_host` & `dispatch_host_events` forward to `nv_guest_direct_msg`.
+        (host_api.bind_host)(h, core::ptr::null());
+        let fake_batch = b"NVHB";
+        assert_eq!(
+            (host_api.dispatch_host_events)(
+                h,
+                NvBufferSlice { ptr: fake_batch.as_ptr(), len: fake_batch.len() }
+            ),
+            1
+        );
+
+        // `bind_direct_host`, `dispatch_direct_completion`, `dispatch_direct_event` forward cleanly.
+        (direct_api.bind_direct_host)(h, core::ptr::null());
+        assert_eq!(
+            (direct_api.dispatch_direct_completion)(h, 7, 0, fake_batch.as_ptr(), fake_batch.len()),
+            1
+        );
+        // `install_tick_hooks` registers both `DeclarativeMotionTickHook` and `GuestOverridesTickHook`.
+        let reg = NvTickHookRegistrar {
+            ctx: core::ptr::null_mut(),
+            add: count_and_destroy_hook,
+        };
+        (hooks_api.install)(h, &reg);
+        assert_eq!(HOOK_ADD_COUNT.load(Ordering::SeqCst), 2);
+
+        // `measure` & `hit_test` & `poll_work` run cleanly without trapping.
+        let sz = (layout_api.measure)(
+            h,
+            NvSizeConstraints { min_w: 10.0, min_h: 20.0, max_w: 100.0, max_h: 200.0 },
+        );
+        assert!(sz.width >= 10.0 && sz.height >= 20.0);
+        let _ = (layout_api.hit_test)(h, 5.0, 5.0, 0);
+        if let Some(poll) = surface.poll_work {
+            let _ = poll(h);
+        }
+
+        (surface.destroy)(h);
+    }
+
+    // 2. Directly verify `OtaGuestNvApp`'s `NvApp` trait methods (`set_color_scheme`,
+    //    `set_scale_factor`, `tick_demand`, `dispatch_direct_completion`, `dispatch_direct_event`,
+    //    `take_default_prevented`) reach the live `WasmGuestApp`.
+    let mut app = OtaGuestNvApp::create(SurfaceId::new(2, 0));
+    let _ = app.render(FrameId(1));
+    assert!(app.set_color_scheme(ColorScheme::Dark));
+    assert!(app.set_scale_factor(2.0));
+    assert!(!app.set_scale_factor(2.0), "unchanged dpr should short-circuit");
+    assert!(app.tick(200));
+    assert_eq!(app.tick_demand(200), TickDemand::AfterMs(42));
+    assert!(app.dispatch_direct_completion(9, 0, b"ok"));
+    let _ = app.dispatch_direct_event(HostServiceId(1), 0, 0, &[]);
+    assert!(!app.take_default_prevented());
+
+    OtaAppInterfaceBridge::clear();
 }

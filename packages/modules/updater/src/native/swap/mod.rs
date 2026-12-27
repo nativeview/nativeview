@@ -5,6 +5,7 @@ mod types;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::error::UpdaterError;
 use crate::native::identity::{
@@ -12,9 +13,11 @@ use crate::native::identity::{
     matches_replacement_identity, process_boot_identity, record_reconcile_outcome,
 };
 use crate::native::launch::{
-    build_windows_detached_swap_script_impl, compute_expected_identities,
-    resolve_relaunch_entrypoint_after_swap, resolve_target_executable,
+    build_windows_detached_swap_script_impl, build_windows_rollback_script_impl,
+    compute_expected_identities, resolve_relaunch_entrypoint_after_swap, resolve_target_executable,
 };
+#[cfg(target_os = "windows")]
+use crate::native::launch::spawn_windows_detached_rollback;
 use crate::native::state::{
     DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, SWAP_LOCK_FILENAME, SwapFileLock,
     active_native_swap_generation, bind_active_native_swap_generation,
@@ -381,13 +384,44 @@ impl DesktopSwapper {
 
         let crashed_path = PathBuf::from(format!("{}.nv_crashed", record.target_path.display()));
         remove_path_if_exists(&crashed_path)?;
-        if record.target_path.exists() {
-            fs::rename(&record.target_path, &crashed_path).map_err(|err| {
-                UpdaterError::Io(format!(
-                    "rollback failed moving broken target `{}` aside (pending.json preserved): {err}",
-                    record.target_path.display()
-                ))
-            })?;
+        if record.target_path.exists()
+            && let Err(err) = fs::rename(&record.target_path, &crashed_path)
+        {
+            #[cfg(windows)]
+            {
+                let is_locked = err.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(err.raw_os_error(), Some(5) | Some(32));
+                if is_locked && record.backup_path.exists() {
+                    let old_exe = record.old_entrypoint.clone().or_else(|| {
+                        resolve_relaunch_entrypoint_after_swap(
+                            &record.backup_path,
+                            &record.target_path,
+                            record.kind,
+                        )
+                    });
+                    let no_relaunch =
+                        std::env::var("NV_UPDATER_NO_RELAUNCH").is_ok_and(|v| v == "1");
+                    let _ = spawn_windows_detached_rollback(
+                        &self.state_dir,
+                        &record.target_path,
+                        &record.backup_path,
+                        std::process::id(),
+                        old_exe.as_deref(),
+                        record.swap_generation,
+                        pending_file,
+                        &self.lock_path(),
+                        no_relaunch,
+                    )?;
+                    return Ok(SwapReconcileResult::RolledBack {
+                        restored_version: record.from_version,
+                        failed_version: record.to_version,
+                    });
+                }
+            }
+            return Err(UpdaterError::Io(format!(
+                "rollback failed moving broken target `{}` aside (pending.json preserved): {err}",
+                record.target_path.display()
+            )));
         }
         if let Err(err) = fs::rename(&record.backup_path, &record.target_path) {
             return Err(UpdaterError::Io(format!(
@@ -436,15 +470,59 @@ impl DesktopSwapper {
         launch_and_wait: impl FnOnce(&Path) -> Result<i32, UpdaterError>,
         on_commit: impl FnOnce(&PendingSwapRecord) -> Result<(), UpdaterError>,
     ) -> Result<SwapReconcileResult, UpdaterError> {
+        self.swap_and_verify_with_generation_and_commit(
+            plan,
+            to_sequence,
+            to_sha256,
+            archive_path,
+            |target, _gen| launch_and_wait(target),
+            on_commit,
+        )
+    }
+
+    /// Immediate swap + generation-propagating launch + race-free confirmation: waits briefly for
+    /// the replacement child (primary committer) to retire `pending.json` before falling back to
+    /// parent-side `Confirming` under `SwapFileLock`.
+    pub fn swap_and_verify_with_generation_and_commit(
+        &self,
+        plan: &SwapPlan,
+        to_sequence: u64,
+        to_sha256: Option<String>,
+        archive_path: Option<PathBuf>,
+        launch_and_wait: impl FnOnce(&Path, u64) -> Result<i32, UpdaterError>,
+        on_commit: impl FnOnce(&PendingSwapRecord) -> Result<(), UpdaterError>,
+    ) -> Result<SwapReconcileResult, UpdaterError> {
         let mut record =
             self.perform_swap_with_archive(plan, to_sequence, to_sha256, archive_path)?;
-        record.phase = SwapPhase::Verifying;
-        write_pending_record(&self.pending_path(), &record)?;
-
-        let launch_ok = matches!(launch_and_wait(&plan.target_path), Ok(0));
         let pending_file = self.pending_path();
+        {
+            let _lock = SwapFileLock::acquire(&self.state_dir)?;
+            record.phase = SwapPhase::Verifying;
+            write_pending_record(&pending_file, &record)?;
+        }
+
+        let launch_ok = matches!(
+            launch_and_wait(&plan.target_path, record.swap_generation),
+            Ok(0)
+        );
         if launch_ok && record.healthy_marker_path.is_file() {
-            let mut latest = read_pending_record(&pending_file).unwrap_or(record);
+            let grace = Instant::now() + Duration::from_millis(500);
+            while pending_file.is_file() && Instant::now() < grace {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _lock = SwapFileLock::acquire(&self.state_dir)?;
+            if !pending_file.is_file() {
+                clear_active_native_swap_generation(&self.state_dir);
+                return Ok(SwapReconcileResult::ConfirmedHealthy {
+                    version: record.to_version,
+                });
+            }
+            let mut latest = read_pending_record(&pending_file)?;
+            if latest.swap_generation != record.swap_generation {
+                return Ok(SwapReconcileResult::ConfirmedHealthy {
+                    version: record.to_version,
+                });
+            }
             latest.phase = SwapPhase::Confirming;
             write_pending_record(&pending_file, &latest)?;
             on_commit(&latest)?;
@@ -456,9 +534,32 @@ impl DesktopSwapper {
             });
         }
 
+        let _lock = SwapFileLock::acquire(&self.state_dir)?;
         let _ = remove_path_if_exists(&self.healthy_marker_path());
         let latest = read_pending_record(&pending_file).unwrap_or(record);
         self.restore_backup_from_record(&pending_file, latest)
+    }
+
+    /// Builds a detached Windows PowerShell PID-wait rollback script for `OnNextRestart` recovery.
+    pub fn build_windows_detached_rollback_script(
+        &self,
+        target_path: &Path,
+        backup_path: &Path,
+        wait_pid: u32,
+        old_entrypoint: Option<&Path>,
+        expected_generation: u64,
+        no_relaunch: bool,
+    ) -> Result<String, UpdaterError> {
+        build_windows_rollback_script_impl(
+            target_path,
+            backup_path,
+            wait_pid,
+            old_entrypoint,
+            expected_generation,
+            &self.pending_path(),
+            &self.lock_path(),
+            no_relaunch,
+        )
     }
 
     /// Builds a detached Windows PowerShell PID-wait swapper script with BOM-less UTF-8 journal

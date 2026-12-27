@@ -53,8 +53,12 @@ pub(super) struct EngineInner {
     pub has_active_downloads: AtomicBool,
     pub next_op_gen: AtomicU64,
     pub latest_phase_gen: AtomicU64,
+    pub store_apply_active: AtomicBool,
     pub throttle: Mutex<ProgressThrottle>,
     pub config_error: Option<UpdaterError>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub platform_completion_guard:
+        Mutex<Option<crate::native::bridge::PlatformCompletionListenerGuard>>,
     #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
     pub slot_manager: Option<Arc<Mutex<OtaSlotManager>>>,
     pub state: Mutex<EngineState>,
@@ -105,33 +109,36 @@ impl DirectUpdaterEngine {
             native_sequence: 0,
             native_artifact_sha256: None,
         };
-        Self {
-            inner: Arc::new(EngineInner {
-                router,
-                staging_dir: staging_dir.into(),
-                data_dir: None,
-                epoch: Instant::now(),
-                phase: AtomicU8::new(UpdatePhase::Idle as u8),
-                last_check_ms: AtomicU64::new(0),
-                has_checked: AtomicBool::new(false),
-                has_active_downloads: AtomicBool::new(false),
-                next_op_gen: AtomicU64::new(1),
-                latest_phase_gen: AtomicU64::new(0),
-                throttle: Mutex::new(ProgressThrottle::new(0)),
-                config_error: None,
-                #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
-                slot_manager: None,
-                state: Mutex::new(EngineState {
-                    available: None,
-                    staged: HashMap::new(),
-                    active_downloads: HashMap::new(),
-                    active_slot,
-                    ota_version: None,
-                    native_identity,
-                    error_message: None,
-                }),
+        let inner = Arc::new(EngineInner {
+            router,
+            staging_dir: staging_dir.into(),
+            data_dir: None,
+            epoch: Instant::now(),
+            phase: AtomicU8::new(UpdatePhase::Idle as u8),
+            last_check_ms: AtomicU64::new(0),
+            has_checked: AtomicBool::new(false),
+            has_active_downloads: AtomicBool::new(false),
+            next_op_gen: AtomicU64::new(1),
+            latest_phase_gen: AtomicU64::new(0),
+            store_apply_active: AtomicBool::new(false),
+            throttle: Mutex::new(ProgressThrottle::new(0)),
+            config_error: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            platform_completion_guard: Mutex::new(None),
+            #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+            slot_manager: None,
+            state: Mutex::new(EngineState {
+                available: None,
+                staged: HashMap::new(),
+                active_downloads: HashMap::new(),
+                active_slot,
+                ota_version: None,
+                native_identity,
+                error_message: None,
             }),
-        }
+        });
+        Self::attach_completion_hook(&inner);
+        Self { inner }
     }
 
     /// Creates a [`DirectUpdaterEngine`] that surfaces `err` explicitly on `check` / `current_state`
@@ -169,8 +176,11 @@ impl DirectUpdaterEngine {
                 has_active_downloads: AtomicBool::new(false),
                 next_op_gen: AtomicU64::new(1),
                 latest_phase_gen: AtomicU64::new(0),
+                store_apply_active: AtomicBool::new(false),
                 throttle: Mutex::new(ProgressThrottle::new(0)),
                 config_error: Some(err),
+                #[cfg(not(target_arch = "wasm32"))]
+                platform_completion_guard: Mutex::new(None),
                 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
                 slot_manager: None,
                 state: Mutex::new(EngineState {
@@ -206,8 +216,11 @@ impl DirectUpdaterEngine {
                 ),
                 next_op_gen: AtomicU64::new(arc.next_op_gen.load(Ordering::Acquire)),
                 latest_phase_gen: AtomicU64::new(arc.latest_phase_gen.load(Ordering::Acquire)),
+                store_apply_active: AtomicBool::new(arc.store_apply_active.load(Ordering::Acquire)),
                 throttle: Mutex::new(ProgressThrottle::new(0)),
                 config_error: arc.config_error.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
+                platform_completion_guard: Mutex::new(None),
                 #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
                 slot_manager: arc.slot_manager.clone(),
                 state: Mutex::new(EngineState {
@@ -222,9 +235,9 @@ impl DirectUpdaterEngine {
             }
         });
         inner.data_dir = Some(dir);
-        Self {
-            inner: Arc::new(inner),
-        }
+        let inner = Arc::new(inner);
+        Self::attach_completion_hook(&inner);
+        Self { inner }
     }
 
     /// Sets the independent [`NativeReleaseIdentity`] used when evaluating native updates and
@@ -320,8 +333,11 @@ impl DirectUpdaterEngine {
                 ),
                 next_op_gen: AtomicU64::new(arc.next_op_gen.load(Ordering::Acquire)),
                 latest_phase_gen: AtomicU64::new(arc.latest_phase_gen.load(Ordering::Acquire)),
+                store_apply_active: AtomicBool::new(arc.store_apply_active.load(Ordering::Acquire)),
                 throttle: Mutex::new(ProgressThrottle::new(0)),
                 config_error: arc.config_error.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
+                platform_completion_guard: Mutex::new(None),
                 slot_manager: None,
                 state: Mutex::new(EngineState {
                     available: st.available.clone(),
@@ -341,9 +357,9 @@ impl DirectUpdaterEngine {
             st.native_identity = native_id;
         }
         inner.slot_manager = Some(manager);
-        Self {
-            inner: Arc::new(inner),
-        }
+        let inner = Arc::new(inner);
+        Self::attach_completion_hook(&inner);
+        Self { inner }
     }
 
     /// Returns the current [`UpdatePhase`] lock-free with zero allocations.
@@ -483,6 +499,50 @@ impl DirectUpdaterEngine {
             }
         };
         let _ = push_updater_update_state_changed(event);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn attach_completion_hook(_inner: &Arc<EngineInner>) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attach_completion_hook(inner: &Arc<EngineInner>) {
+        let weak = Arc::downgrade(inner);
+        let guard = crate::native::bridge::register_platform_completion_listener(Arc::new(
+            move |rec| {
+                let Some(strong) = weak.upgrade() else {
+                    return false;
+                };
+                DirectUpdaterEngine { inner: strong }.handle_platform_completion(rec)
+            },
+        ));
+        *inner
+            .platform_completion_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn handle_platform_completion(
+        &self,
+        rec: &crate::native::bridge::PlatformCompletionRecord,
+    ) -> bool {
+        let was_active = self.inner.store_apply_active.swap(false, Ordering::AcqRel);
+        if !was_active && self.current_phase() != UpdatePhase::Applying {
+            return false;
+        }
+        let (next_phase, next_msg) = match rec.status {
+            crate::native::bridge::NV_UPDATER_PLATFORM_COMPLETION_OK => {
+                let mut st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.available = None;
+                (UpdatePhase::UpToDate, None)
+            }
+            crate::native::bridge::NV_UPDATER_PLATFORM_COMPLETION_CANCELLED => {
+                (UpdatePhase::Idle, rec.error_message.clone())
+            }
+            _ => (UpdatePhase::Failed, rec.error_message.clone()),
+        };
+        self.set_phase(next_phase, next_msg);
+        true
     }
 
     pub(super) fn map_result<T>(res: Result<T, UpdaterError>) -> Result<T, NvModStatus> {

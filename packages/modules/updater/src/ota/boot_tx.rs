@@ -1,49 +1,74 @@
 //! Prepared OTA boot transaction handle (`nv_updater_prepare_ota_boot` / `commit` / `abort` /
-//! `mark_healthy`) and pre-OTA native startup recovery C ABI (`nv_updater_reconcile_native_boot`).
+//! `mark_healthy`), cached pre-OTA native startup recovery (`nv_updater_reconcile_native_boot_ex`),
+//! and C-ABI verified OTA asset reading (`nv_updater_read_verified_ota_asset`).
 //!
 //! Guarantees:
-//! - Native rollback completes BEFORE `OtaSlotManager` opens (so a failed v3 never wipes v2's OTA slots).
-//! - `VerifiedSlotAssetSource` and `NV_ACTIVE_OTA_RELEASE` are NOT activated until the host commits
-//!   the exact `boot_token` handle AFTER `AppModule::from_interface` succeeds.
-//! - Aborting or confirming health targets the exact `boot_token` handle rather than picking the
-//!   latest process-global boot record.
+//! - Native reconciliation executes ONCE per process (cached across `reconcile_native_boot_ex`
+//!   and `prepare_ota_boot`) so rollback preserves `effective_config` and `relaunch_executable`.
+//! - While native swap is `AwaitingHealth`, previous-release OTA slots are preserved on disk.
+//! - `VerifiedSlotAssetSource`, `ACTIVE_BOOT_TOKEN`, and `NV_ACTIVE_OTA_RELEASE` are NOT
+//!   activated until `nv_updater_commit_ota_boot(boot_token)` succeeds.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(feature = "cabi")]
+use std::path::PathBuf;
+#[cfg(feature = "cabi")]
+use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(feature = "cabi")]
 use nativeview_abi::{NvHostStatus, NvModStatus};
+#[cfg(feature = "cabi")]
 use nativeview_resources::AssetSourceChain;
 
+#[cfg(feature = "cabi")]
 use crate::config::{UpdaterRuntimeConfig, resolve_canonical_ota_scope};
-use crate::error::updater_error_to_status;
+#[cfg(feature = "cabi")]
+use crate::error::{UpdaterError, updater_error_to_status};
+use crate::factory::NativeBootRecovery;
+#[cfg(feature = "cabi")]
 use crate::factory::reconcile_native_boot_before_ota;
+#[cfg(feature = "cabi")]
 use crate::native::swap::SwapReconcileResult;
+use crate::ota::boot::ProcessBootBinding;
+#[cfg(feature = "cabi")]
 use crate::ota::boot::{
-    PreviewBootSlot, ProcessBootBinding, bind_process_boot_token,
+    PreviewBootSlot, bind_process_boot_token, clear_process_boot_token_if_matching,
 };
+use crate::ota::boot_assets_c_api::clear_active_committed_assets;
+#[cfg(feature = "cabi")]
+use crate::ota::boot_assets_c_api::set_active_committed_assets;
+#[cfg(feature = "cabi")]
+pub use crate::ota::boot_assets_c_api::{
+    nv_updater_free_buffer, nv_updater_read_verified_ota_asset,
+};
+#[cfg(feature = "cabi")]
 use crate::ota::boot_c_api::{NV_UPDATER_BOOT_FLAG_OTA_SLOT, NV_UPDATER_BOOT_FLAG_ROLLED_BACK};
-use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, VerifiedSlotAssetSource};
+#[cfg(feature = "cabi")]
+use crate::ota::hot_swap::OTA_ASSET_SOURCE_NAME;
+use crate::ota::hot_swap::VerifiedSlotAssetSource;
+#[cfg(feature = "cabi")]
 use crate::ota::slots::OtaSlotManager;
 
-/// Return code of [`nv_updater_reconcile_native_boot`]: no pending native swap active.
+/// Return code of native boot reconciliation: no pending native swap active.
 pub const NV_UPDATER_NATIVE_BOOT_CLEAN: i32 = 0;
-/// Return code of [`nv_updater_reconcile_native_boot`]: replacement booted, awaiting health confirmation.
+/// Return code of native boot reconciliation: replacement booted, awaiting health confirmation.
 pub const NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH: i32 = 1;
-/// Return code of [`nv_updater_reconcile_native_boot`]: pending swap confirmed healthy.
+/// Return code of native boot reconciliation: pending swap confirmed healthy.
 pub const NV_UPDATER_NATIVE_BOOT_CONFIRMED: i32 = 2;
-/// Return code of [`nv_updater_reconcile_native_boot`]: failed native update rolled back to backup.
+/// Return code of native boot reconciliation: failed native update rolled back to backup.
 pub const NV_UPDATER_NATIVE_BOOT_ROLLED_BACK: i32 = 3;
-/// Return code of [`nv_updater_reconcile_native_boot`]: caller is not the replacement process.
+/// Return code of native boot reconciliation: caller is not the replacement process.
 pub const NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT: i32 = 4;
 
+#[allow(dead_code)]
 struct PreparedOtaBoot {
     binding: ProcessBootBinding,
     prepared_assets: Option<Arc<VerifiedSlotAssetSource>>,
     committed: bool,
 }
 
+#[cfg(feature = "cabi")]
 static NEXT_TX_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 fn prepared_boot_table() -> &'static Mutex<HashMap<u64, PreparedOtaBoot>> {
@@ -51,46 +76,132 @@ fn prepared_boot_table() -> &'static Mutex<HashMap<u64, PreparedOtaBoot>> {
     TABLE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Clears all prepared OTA boot transaction handles (intended for isolated test harnesses).
+fn cached_native_recovery() -> &'static Mutex<Option<NativeBootRecovery>> {
+    static CACHE: OnceLock<Mutex<Option<NativeBootRecovery>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Clears the process-local cached [`NativeBootRecovery`] (used by tests when changing config).
+pub fn clear_native_boot_recovery_cache() {
+    *cached_native_recovery()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Clears all prepared OTA boot transaction handles, active committed OTA asset override state,
+/// and cached native boot recovery (intended for isolated test harnesses).
 pub fn clear_prepared_ota_boots() {
     prepared_boot_table()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
+    clear_active_committed_assets(None);
+    clear_native_boot_recovery_cache();
 }
 
-/// C ABI startup native recovery entry point invoked by native host shells BEFORE OTA slot
-/// resolution (`P0.3`).
-///
-/// Returns `NV_UPDATER_NATIVE_BOOT_*` (`>= 0`) on success or `< 0` (`NvModStatus`) on error.
-#[unsafe(no_mangle)]
-pub extern "C" fn nv_updater_reconcile_native_boot() -> i32 {
-    let cfg = match UpdaterRuntimeConfig::discover() {
-        Ok(Some(c)) => c,
-        Ok(None) => return NV_UPDATER_NATIVE_BOOT_CLEAN,
-        Err(ref err) => return updater_error_to_status(err) as i32,
+/// Runs [`reconcile_native_boot_before_ota`] at most once per process, caching the first
+/// [`NativeBootRecovery`] so subsequent calls (e.g. `nv_updater_prepare_ota_boot`) reuse the
+/// exact `effective_config`, `outcome`, and `relaunch_executable` without double-reconciling.
+#[cfg(feature = "cabi")]
+pub(crate) fn reconcile_native_boot_cached() -> Result<Option<NativeBootRecovery>, UpdaterError> {
+    {
+        let guard = cached_native_recovery()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(ref cached) = *guard {
+            return Ok(Some(cached.clone()));
+        }
+    }
+    let Some(cfg) = UpdaterRuntimeConfig::discover()? else {
+        return Ok(None);
     };
-    match reconcile_native_boot_before_ota(cfg) {
-        Ok(rec) => match rec.outcome {
-            SwapReconcileResult::Clean => NV_UPDATER_NATIVE_BOOT_CLEAN,
-            SwapReconcileResult::AwaitingHealth { .. } => NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH,
-            SwapReconcileResult::ConfirmedHealthy { .. } => NV_UPDATER_NATIVE_BOOT_CONFIRMED,
-            SwapReconcileResult::RolledBack { .. } => NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
-            SwapReconcileResult::NotReplacementProcess => NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
-        },
-        Err(ref err) => updater_error_to_status(err) as i32,
+    let rec = reconcile_native_boot_before_ota(cfg)?;
+    let mut guard = cached_native_recovery()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(ref existing) = *guard {
+        return Ok(Some(existing.clone()));
+    }
+    *guard = Some(rec.clone());
+    Ok(Some(rec))
+}
+
+#[cfg(feature = "cabi")]
+fn native_boot_status_code(outcome: &SwapReconcileResult) -> i32 {
+    match outcome {
+        SwapReconcileResult::Clean => NV_UPDATER_NATIVE_BOOT_CLEAN,
+        SwapReconcileResult::AwaitingHealth { .. } => NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH,
+        SwapReconcileResult::ConfirmedHealthy { .. } => NV_UPDATER_NATIVE_BOOT_CONFIRMED,
+        SwapReconcileResult::RolledBack { .. } => NV_UPDATER_NATIVE_BOOT_ROLLED_BACK,
+        SwapReconcileResult::NotReplacementProcess => NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
     }
 }
 
-/// Prepares a generation-bound OTA boot transaction WITHOUT activating `VerifiedSlotAssetSource`
-/// or committing `NV_ACTIVE_OTA_RELEASE` (`P0.8`).
+/// C ABI startup native recovery entry point invoked by native host shells BEFORE OTA slot
+/// resolution, writing any restored `relaunch_executable` path on rollback into `out_relaunch_buf`.
 ///
-/// Runs [`reconcile_native_boot_before_ota`] FIRST (`P0.3`), opens `OtaSlotManager` with the
-/// restored/effective config scope, verifies slot assets into a prepared source, and returns an
-/// opaque `out_boot_token` handle (`>= 1` when an OTA slot is prepared, `0` for embedded).
+/// Caches the first [`NativeBootRecovery`] result so a following [`nv_updater_prepare_ota_boot`]
+/// reuses `effective_config` without double-reconciling.
+///
+/// # Safety
+/// Non-null output buffers and length pointers must be valid for writes up to `out_relaunch_cap`.
+#[cfg(feature = "cabi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_updater_reconcile_native_boot_ex(
+    out_relaunch_buf: *mut u8,
+    out_relaunch_cap: usize,
+    out_relaunch_len: *mut usize,
+) -> i32 {
+    let rec_opt = match reconcile_native_boot_cached() {
+        Ok(r) => r,
+        Err(ref err) => return updater_error_to_status(err) as i32,
+    };
+    let Some(rec) = rec_opt else {
+        if !out_relaunch_len.is_null() {
+            // SAFETY: Non-null caller output length pointer.
+            unsafe { *out_relaunch_len = 0; }
+        }
+        return NV_UPDATER_NATIVE_BOOT_CLEAN;
+    };
+    let relaunch_str = rec
+        .relaunch_executable
+        .as_ref()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // SAFETY: Caller output buffer contract validated inside `write_buf`.
+    if unsafe {
+        write_buf(
+            relaunch_str.as_bytes(),
+            out_relaunch_buf,
+            out_relaunch_cap,
+            out_relaunch_len,
+        )
+    }
+    .is_err()
+    {
+        return NvHostStatus::BufferTooSmall as i32;
+    }
+    native_boot_status_code(&rec.outcome)
+}
+
+/// C ABI startup native recovery entry point delegating to [`nv_updater_reconcile_native_boot_ex`].
+#[cfg(feature = "cabi")]
+#[unsafe(no_mangle)]
+pub extern "C" fn nv_updater_reconcile_native_boot() -> i32 {
+    // SAFETY: Null output pointers request no relaunch path copy.
+    unsafe { nv_updater_reconcile_native_boot_ex(core::ptr::null_mut(), 0, core::ptr::null_mut()) }
+}
+
+/// Prepares a generation-bound OTA boot transaction WITHOUT activating `VerifiedSlotAssetSource`,
+/// binding `ACTIVE_BOOT_TOKEN`, or committing `NV_ACTIVE_OTA_RELEASE` (`P0.8`).
+///
+/// Reuses the cached [`NativeBootRecovery`] result (`P0.3`), preserves prior-release OTA slots on
+/// disk while `AwaitingHealth`, verifies slot assets into a prepared source, and returns an opaque
+/// `out_boot_token` handle (`>= 1` when an OTA slot is prepared, `0` for embedded).
 ///
 /// # Safety
 /// All non-null output buffers and length pointers must be valid for writes up to their capacities.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
@@ -116,20 +227,18 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
         // SAFETY: Non-null caller output pointer for a single `u64`.
         unsafe { *out_boot_token = 0; }
     }
-    let raw_cfg = match UpdaterRuntimeConfig::discover() {
-        Ok(Some(c)) => c,
+    let recovery = match reconcile_native_boot_cached() {
+        Ok(Some(r)) => r,
         Ok(None) => return NvModStatus::NotFound as i32,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let recovery = match reconcile_native_boot_before_ota(raw_cfg) {
-        Ok(r) => r,
-        Err(ref err) => return updater_error_to_status(err) as i32,
-    };
+    let allow_native_invalidation =
+        !matches!(recovery.outcome, SwapReconcileResult::AwaitingHealth { .. });
     let scope = match resolve_canonical_ota_scope(&recovery.effective_config) {
         Ok(s) => s,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let mut mgr = match OtaSlotManager::open_scoped(
+    let mut mgr = match OtaSlotManager::open_scoped_with_policy(
         &scope.data_dir,
         &scope.app_id,
         &scope.ota_channel,
@@ -137,32 +246,47 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
         scope.native_sequence,
         scope.native_artifact_sha256.clone(),
         &scope.native_fingerprint,
+        allow_native_invalidation,
     ) {
         Ok(m) => m,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
 
-    let resolved_opt = match mgr.resolve_boot_slot_with_preflight(|preview: &PreviewBootSlot| {
-        let p_wasm = preview
-            .wasm_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let p_assets = preview
-            .assets_dir
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        // SAFETY: Each preflight checks null pointers before writing required lengths.
-        unsafe {
-            preflight_buf(p_wasm.as_bytes(), out_wasm_path_buf, out_wasm_path_cap, out_wasm_path_len)
-                & preflight_buf(p_assets.as_bytes(), out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len)
-                & preflight_buf(preview.release_tag.as_bytes(), out_release_tag_buf, out_release_tag_cap, out_release_tag_len)
-        }
-    }) {
-        Ok(opt) => opt,
-        Err(ref err) => return updater_error_to_status(err) as i32,
-    };
+    let resolved_opt =
+        match mgr.resolve_boot_slot_with_preflight_unbound(|preview: &PreviewBootSlot| {
+            let p_wasm = preview
+                .wasm_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let p_assets = preview
+                .assets_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // SAFETY: Each preflight checks null pointers before writing required lengths.
+            unsafe {
+                preflight_buf(
+                    p_wasm.as_bytes(),
+                    out_wasm_path_buf,
+                    out_wasm_path_cap,
+                    out_wasm_path_len,
+                ) & preflight_buf(
+                    p_assets.as_bytes(),
+                    out_assets_dir_buf,
+                    out_assets_dir_cap,
+                    out_assets_dir_len,
+                ) & preflight_buf(
+                    preview.release_tag.as_bytes(),
+                    out_release_tag_buf,
+                    out_release_tag_cap,
+                    out_release_tag_len,
+                )
+            }
+        }) {
+            Ok(opt) => opt,
+            Err(ref err) => return updater_error_to_status(err) as i32,
+        };
     let Some(resolved) = resolved_opt else {
         return NvHostStatus::BufferTooSmall as i32;
     };
@@ -239,10 +363,18 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
     // SAFETY: Caller output buffers validated via `write_buf`.
     let write_ok = unsafe {
         write_buf(wasm_str.as_bytes(), out_wasm_path_buf, out_wasm_path_cap, out_wasm_path_len)
-            .and_then(|()| write_buf(assets_str.as_bytes(), out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len))
-            .and_then(|()| write_buf(release_tag.as_bytes(), out_release_tag_buf, out_release_tag_cap, out_release_tag_len))
-            .and_then(|()| write_buf(wasm_sha.as_bytes(), out_wasm_sha_buf, out_wasm_sha_cap, out_wasm_sha_len))
-            .and_then(|()| write_buf(assets_sha.as_bytes(), out_assets_sha_buf, out_assets_sha_cap, out_assets_sha_len))
+            .and_then(|()| {
+                write_buf(assets_str.as_bytes(), out_assets_dir_buf, out_assets_dir_cap, out_assets_dir_len)
+            })
+            .and_then(|()| {
+                write_buf(release_tag.as_bytes(), out_release_tag_buf, out_release_tag_cap, out_release_tag_len)
+            })
+            .and_then(|()| {
+                write_buf(wasm_sha.as_bytes(), out_wasm_sha_buf, out_wasm_sha_cap, out_wasm_sha_len)
+            })
+            .and_then(|()| {
+                write_buf(assets_sha.as_bytes(), out_assets_sha_buf, out_assets_sha_cap, out_assets_sha_len)
+            })
     };
     if write_ok.is_err() {
         return NvHostStatus::BufferTooSmall as i32;
@@ -280,7 +412,9 @@ pub unsafe extern "C" fn nv_updater_prepare_ota_boot(
 }
 
 /// Commits a prepared OTA boot transaction identified by `boot_token`, activating its prepared
-/// [`VerifiedSlotAssetSource`] on [`AssetSourceChain::global`] and binding its process token.
+/// [`VerifiedSlotAssetSource`] on [`AssetSourceChain::global`] and native C++/Apple asset override
+/// hooks, and binding its process-global `ACTIVE_BOOT_TOKEN`.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_updater_commit_ota_boot(boot_token: u64) -> i32 {
     if boot_token == 0 {
@@ -298,8 +432,12 @@ pub extern "C" fn nv_updater_commit_ota_boot(boot_token: u64) -> i32 {
     };
     let chain = AssetSourceChain::global();
     match assets {
-        Some(src) => chain.register(src),
+        Some(src) => {
+            set_active_committed_assets(Some((boot_token, Arc::clone(&src))));
+            chain.register(src);
+        }
         None => {
+            set_active_committed_assets(None);
             let _ = chain.unregister(OTA_ASSET_SOURCE_NAME);
         }
     }
@@ -307,11 +445,14 @@ pub extern "C" fn nv_updater_commit_ota_boot(boot_token: u64) -> i32 {
     NvModStatus::Ok as i32
 }
 
-/// Aborts a prepared (or failed) OTA boot transaction identified by `boot_token`, unregisters
-/// `VerifiedSlotAssetSource`, and transactionally rolls back the exact slot generation.
+/// Aborts a prepared (or failed) OTA boot transaction identified by `boot_token`, clears the
+/// active OTA asset override + `VerifiedSlotAssetSource` + matching process `ACTIVE_BOOT_TOKEN`,
+/// and transactionally rolls back the exact slot generation.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_updater_abort_ota_boot(boot_token: u64) -> i32 {
     AssetSourceChain::global().unregister(OTA_ASSET_SOURCE_NAME);
+    clear_active_committed_assets(Some(boot_token));
     if boot_token == 0 {
         return NvModStatus::Ok as i32;
     }
@@ -322,6 +463,7 @@ pub extern "C" fn nv_updater_abort_ota_boot(boot_token: u64) -> i32 {
     let Some(entry) = entry else {
         return NvModStatus::NotFound as i32;
     };
+    clear_process_boot_token_if_matching(&entry.binding.root, &entry.binding.token);
     let Some(slot) = entry.binding.token.slot else {
         return NvModStatus::Ok as i32;
     };
@@ -348,6 +490,7 @@ pub extern "C" fn nv_updater_abort_ota_boot(boot_token: u64) -> i32 {
 
 /// Marks the exact committed OTA boot transaction `boot_token` healthy (refusing unknown or
 /// uncommitted tokens rather than picking the latest process-global record).
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_updater_mark_ota_boot_healthy(boot_token: u64) -> i32 {
     if boot_token == 0 {
@@ -392,6 +535,7 @@ pub extern "C" fn nv_updater_mark_ota_boot_healthy(boot_token: u64) -> i32 {
     }
 }
 
+#[cfg(feature = "cabi")]
 unsafe fn preflight_buf(src: &[u8], ptr: *mut u8, cap: usize, len_out: *mut usize) -> bool {
     if ptr.is_null() && len_out.is_null() {
         return true;
@@ -403,6 +547,7 @@ unsafe fn preflight_buf(src: &[u8], ptr: *mut u8, cap: usize, len_out: *mut usiz
     src.is_empty() || (!ptr.is_null() && cap >= src.len())
 }
 
+#[cfg(feature = "cabi")]
 unsafe fn write_buf(src: &[u8], ptr: *mut u8, cap: usize, len_out: *mut usize) -> Result<(), ()> {
     if ptr.is_null() && len_out.is_null() {
         return Ok(());

@@ -21,8 +21,18 @@ pub use applier::{DesktopSwapApplier, default_swap_target_kind};
 pub use bridge::{
     BridgeRegistrationGuard, NV_UPDATER_PLATFORM_COMPLETION_CANCELLED,
     NV_UPDATER_PLATFORM_COMPLETION_FAILED, NV_UPDATER_PLATFORM_COMPLETION_OK,
-    NvUpdatePlatformBridge, PlatformBridgeApplier, PlatformBridgeHandler, PlatformCompletionRecord,
+    NvUpdatePlatformBridge, PlatformBridgeApplier, PlatformBridgeHandler,
+    PlatformCompletionListenerFn, PlatformCompletionListenerGuard, PlatformCompletionRecord,
     StoreCacheInvalidateFn, has_platform_bridge, last_platform_completion,
+    platform_bridge_check_store_update, platform_bridge_check_store_update_with_force,
+    platform_bridge_invalidate_store_cache, platform_bridge_present_store_sheet,
+    platform_bridge_verify_os_signature, platform_completion_seq, platform_completion_snapshot,
+    register_owned_platform_bridge, register_platform_bridge,
+    register_platform_bridge_with_destructor, register_platform_completion_listener,
+    report_platform_completion, unregister_platform_bridge, unregister_platform_bridge_gen,
+};
+#[cfg(feature = "cabi")]
+pub use bridge::{
     nv_updater_check_store_update, nv_updater_check_store_update_ex,
     nv_updater_detect_install_origin, nv_updater_invalidate_store_cache,
     nv_updater_present_store_sheet, nv_updater_register_platform_bridge,
@@ -30,11 +40,6 @@ pub use bridge::{
     nv_updater_register_store_cache_invalidator, nv_updater_report_platform_completion,
     nv_updater_report_platform_progress, nv_updater_unregister_platform_bridge,
     nv_updater_unregister_platform_bridge_gen, nv_updater_verify_os_signature,
-    platform_bridge_check_store_update, platform_bridge_check_store_update_with_force,
-    platform_bridge_invalidate_store_cache, platform_bridge_present_store_sheet,
-    platform_bridge_verify_os_signature, register_owned_platform_bridge, register_platform_bridge,
-    register_platform_bridge_with_destructor, unregister_platform_bridge,
-    unregister_platform_bridge_gen,
 };
 #[cfg(feature = "native")]
 pub use delta::{

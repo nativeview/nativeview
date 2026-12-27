@@ -3,16 +3,30 @@
 #if defined(NV_HAS_OTA_GUEST) && NV_HAS_OTA_GUEST
 #include <nv/guest_wasm/ota_bridge.h>
 #endif
+#if defined(__has_include)
+#if defined(__OBJC__) && __has_include(<nv/assets/apple.h>)
+#import <nv/assets/apple.h>
+#define NV_UPDATER_HAS_APPLE_ASSETS_OVERRIDE 1
+#elif __has_include(<nv/assets/file.hpp>)
+#include <nv/assets/file.hpp>
+#define NV_UPDATER_HAS_CXX_ASSETS_OVERRIDE 1
+#endif
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <string_view>
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <dlfcn.h>
+#include <unistd.h>
 #endif
 
 namespace nv::updater {
@@ -26,6 +40,7 @@ struct BootSlotResult {
   bool ok = false, is_ota_slot = false, rolled_back = false, activated = false;
   uint64_t boot_token = 0u;
   int32_t native_boot_status = NV_UPDATER_NATIVE_BOOT_CLEAN;
+  std::string relaunch_executable;
   std::string wasm_path, assets_dir, release_tag, expected_wasm_sha256, expected_assets_manifest_sha256;
   std::string prev_release_env;
 };
@@ -45,6 +60,70 @@ inline void set_env_var(const char* name, std::string_view val) noexcept {
 inline std::mutex& slot_mu() noexcept { static std::mutex mu; return mu; }
 inline BootSlotResult& slot_store() noexcept { static BootSlotResult slot; return slot; }
 inline OtaAppInterfaceLoaderFn& loader_store() noexcept { static OtaAppInterfaceLoaderFn fn = nullptr; return fn; }
+
+inline void try_relaunch_restored_executable(const std::string& exe_path) noexcept {
+  if (exe_path.empty() || get_env_var("NV_UPDATER_NO_RELAUNCH") == "1") return;
+#if defined(_WIN32)
+  const int wlen = ::MultiByteToWideChar(CP_UTF8, 0, exe_path.c_str(), -1, nullptr, 0);
+  if (wlen <= 1) return;
+  std::wstring wexe(static_cast<size_t>(wlen), L'\0');
+  if (::MultiByteToWideChar(CP_UTF8, 0, exe_path.c_str(), -1, wexe.data(), wlen) <= 0) return;
+  STARTUPINFOW si{}; si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (::CreateProcessW(wexe.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    ::CloseHandle(pi.hThread); ::CloseHandle(pi.hProcess); ::_exit(0);
+  }
+#elif !defined(TARGET_OS_IPHONE) || !TARGET_OS_IPHONE
+  std::string mut = exe_path;
+  char* argv[] = { mut.data(), nullptr };
+  (void)::execv(mut.c_str(), argv);
+#endif
+}
+
+#if defined(NV_UPDATER_HAS_CXX_ASSETS_OVERRIDE)
+inline NvAssetStatus ota_asset_override_cxx(std::string_view uri, uint64_t max_bytes,
+                                            std::vector<uint8_t>& out_bytes, uint64_t& out_size) {
+  uint8_t* ptr = nullptr; size_t len = 0u; uint64_t sz = 0u;
+  const int32_t rc = nv_updater_read_verified_ota_asset(u8(uri), uri.size(), max_bytes, &ptr, &len, &sz);
+  out_size = sz;
+  if (rc == NV_ASSET_OK) {
+    if (ptr != nullptr && len > 0u) { out_bytes.assign(ptr, ptr + len); nv_updater_free_buffer(ptr, len); }
+    return NV_ASSET_OK;
+  }
+  if (ptr != nullptr) nv_updater_free_buffer(ptr, len);
+  return static_cast<NvAssetStatus>(rc);
+}
+#endif
+
+#if defined(NV_UPDATER_HAS_APPLE_ASSETS_OVERRIDE)
+inline NSData* ota_asset_override_apple(const char* uri, size_t uri_len, uint64_t max_bytes,
+                                        NvAssetStatus* status, uint64_t* size_out) {
+  uint8_t* ptr = nullptr; size_t len = 0u; uint64_t sz = 0u;
+  const int32_t rc = nv_updater_read_verified_ota_asset(
+      reinterpret_cast<const uint8_t*>(uri), uri_len, max_bytes, &ptr, &len, &sz);
+  if (status != nullptr) *status = static_cast<NvAssetStatus>(rc);
+  if (size_out != nullptr) *size_out = sz;
+  if (rc != NV_ASSET_OK) {
+    if (ptr != nullptr) nv_updater_free_buffer(ptr, len);
+    return nil;
+  }
+  if (ptr == nullptr || len == 0u) return [NSData data];
+  return [[NSData alloc] initWithBytesNoCopy:ptr length:len deallocator:^(void* p, NSUInteger l) {
+    nv_updater_free_buffer(static_cast<uint8_t*>(p), static_cast<size_t>(l));
+  }];
+}
+#endif
+
+inline void install_asset_override_hook(bool enable) noexcept {
+#if defined(NV_UPDATER_HAS_APPLE_ASSETS_OVERRIDE)
+  nv_asset_apple_set_override_resolver(enable ? &ota_asset_override_apple : NULL);
+#elif defined(NV_UPDATER_HAS_CXX_ASSETS_OVERRIDE)
+  nv::assets::set_override_resolver(enable ? &ota_asset_override_cxx : nullptr);
+#else
+  (void)enable;
+#endif
+}
+
 inline NvOtaGetInterfaceFn invoke_default_ota_guest_loader(
     std::string_view wasm, std::string_view assets, std::string_view tag,
     std::string_view wasm_sha, std::string_view assets_sha) noexcept {
@@ -75,7 +154,12 @@ inline BootSlotResult active_boot_slot() {
 
 inline BootSlotResult resolve_boot_from_config() {
   BootSlotResult out{};
-  out.native_boot_status = nv_updater_reconcile_native_boot();
+  char rb[2048]{}; size_t rl = 0u;
+  out.native_boot_status = nv_updater_reconcile_native_boot_ex(reinterpret_cast<uint8_t*>(rb), sizeof(rb), &rl);
+  if (rl > 0u && rl <= sizeof(rb)) out.relaunch_executable.assign(rb, rl);
+  if (out.native_boot_status == NV_UPDATER_NATIVE_BOOT_ROLLED_BACK && !out.relaunch_executable.empty()) {
+    detail::try_relaunch_restored_executable(out.relaunch_executable);
+  }
   out.prev_release_env = detail::get_env_var("NV_ACTIVE_OTA_RELEASE");
   char wb[2048]{}, ab[2048]{}, tb[512]{}, ws[96]{}, as[96]{};
   size_t wl = 0u, al = 0u, tl = 0u, wsl = 0u, asl = 0u;
@@ -112,6 +196,7 @@ inline void abort_prepared_ota_boot() noexcept {
     auto& st = detail::slot_store();
     tok = st.boot_token; prev_rel = st.prev_release_env;
     st.boot_token = 0u; st.activated = false; st.is_ota_slot = false; st.rolled_back = true; }
+  detail::install_asset_override_hook(false);
   detail::set_env_var("NV_ACTIVE_OTA_WASM", {}); detail::set_env_var("NV_ACTIVE_OTA_ASSETS", {});
   detail::set_env_var("NV_ACTIVE_OTA_RELEASE", prev_rel);
   if (tok != 0u) (void)nv_updater_abort_ota_boot(tok);
@@ -122,6 +207,7 @@ inline bool commit_prepared_ota_boot() noexcept {
   { std::lock_guard<std::mutex> lk(detail::slot_mu()); s = detail::slot_store(); }
   if (!s.ok || !s.is_ota_slot || s.boot_token == 0u) return false;
   if (nv_updater_commit_ota_boot(s.boot_token) != 0) { abort_prepared_ota_boot(); return false; }
+  detail::install_asset_override_hook(true);
   detail::set_env_var("NV_ACTIVE_OTA_WASM", s.wasm_path);
   detail::set_env_var("NV_ACTIVE_OTA_ASSETS", s.assets_dir);
   sync_frame0_ota_release_env(s.release_tag);

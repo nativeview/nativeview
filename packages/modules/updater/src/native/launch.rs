@@ -337,13 +337,13 @@ pub(crate) fn find_first_exe(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Builds a detached Windows PowerShell PID-wait swapper script that:
-/// - Acquires exclusive `swap.lock` around every journal transition.
-/// - Reads UTF-8 via `[System.IO.File]::ReadAllText(..., UTF8)` and writes STRICT BOM-less UTF-8
-///   via `[System.IO.File]::WriteAllText(..., New-Object System.Text.UTF8Encoding($false))`.
-/// - Validates expected predecessor phase and `swap_generation` before every mutation (aborting
-///   cleanly if the journal disappeared or generation mismatched).
-/// - Launches `new_entrypoint` after promotion (with `NV_UPDATER_SWAP_GENERATION` &
-///   `NV_UPDATER_REPLACED_FROM_PID`) and `old_entrypoint` after rollback restoration.
+/// - Sets CWD to `state_dir` so it never holds a handle inside `$target`.
+/// - Acquires `swap.lock` via `FileShare::ReadWrite` + `$fs.Lock(0, 1)` on Windows (matching
+///   Rust's `File::lock()` / `LockFileEx`), falling back to `FileShare::None` if run under `pwsh`
+///   on non-Windows test hosts.
+/// - Reads/writes strictly BOM-less UTF-8 `pending.json` with phase & `swap_generation` checks.
+/// - Never rolls back once `healthy.marker` appears and NEVER deletes `$backup` or `$pending`
+///   when `pending.json` is in `SwapPhase::Confirming`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_windows_detached_swap_script_impl(
     plan: &SwapPlan,
@@ -356,6 +356,11 @@ pub(crate) fn build_windows_detached_swap_script_impl(
     lock_path: &Path,
     no_relaunch: bool,
 ) -> Result<String, UpdaterError> {
+    let state_dir_raw = pending_path
+        .parent()
+        .or_else(|| lock_path.parent())
+        .unwrap_or_else(|| Path::new("."));
+    let state_dir = ps_quote(&state_dir_raw.to_string_lossy())?;
     let target = ps_quote(&plan.target_path.to_string_lossy())?;
     let staged = ps_quote(&plan.staged_path.to_string_lossy())?;
     let backup = ps_quote(&plan.backup_path.to_string_lossy())?;
@@ -367,22 +372,14 @@ pub(crate) fn build_windows_detached_swap_script_impl(
     let lock = ps_quote(&lock_path.to_string_lossy())?;
     let watchdog_ms = DEFAULT_HEALTH_WATCHDOG_MS;
     let switch_arg = if no_relaunch { " -NoRelaunch" } else { "" };
+    let lock_helper = ps_invoke_nv_locked(&lock);
 
     Ok(format!(
         "& {{ param([switch]$NoRelaunch); \
          $ErrorActionPreference = 'Stop'; \
+         Set-Location -LiteralPath {state_dir}; \
          $utf8NoBom = New-Object System.Text.UTF8Encoding($false); \
-         function Invoke-NvLocked([scriptblock]$Body) {{ \
-           $fs = $null; \
-           for ($i = 0; $i -lt 200; $i++) {{ \
-             try {{ \
-               $fs = [System.IO.File]::Open({lock}, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); \
-               break \
-             }} catch {{ Start-Sleep -Milliseconds 50 }} \
-           }}; \
-           if ($null -eq $fs) {{ throw 'failed acquiring swap.lock' }}; \
-           try {{ & $Body }} finally {{ $fs.Close(); $fs.Dispose() }} \
-         }}; \
+         {lock_helper} \
          function Set-NvPhase([string]$p, [string[]]$expected) {{ \
            Invoke-NvLocked {{ \
              if (-not (Test-Path -LiteralPath {pending})) {{ throw 'pending.json missing before phase transition' }}; \
@@ -408,41 +405,201 @@ pub(crate) fn build_windows_detached_swap_script_impl(
          Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
          if (Test-Path -LiteralPath {marker}) {{ Remove-Item -LiteralPath {marker} -Force }}; \
          if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-         Set-NvPhase 'backing_up' @('handed_off','staged'); \
-         Move-Item -LiteralPath {target} -Destination {backup} -Force; \
-         $proc = $null; \
          try {{ \
+           Set-NvPhase 'backing_up' @('handed_off','staged'); \
+           Move-Item -LiteralPath {target} -Destination {backup} -Force; \
            Set-NvPhase 'swapping' @('backing_up'); \
            Move-Item -LiteralPath {staged} -Destination {target} -Force; \
-           Set-NvPhase 'launching' @('swapping'); \
-           if ($NoRelaunch) {{ exit 0 }}; \
-           $env:{ENV_SWAP_GENERATION} = '{expected_generation}'; \
-           $env:{ENV_REPLACED_FROM_PID} = '{wait_pid}'; \
-           $proc = Start-Process -FilePath {new_exe} -PassThru; \
-           $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
-           $healthy = $false; \
-           while ([DateTime]::UtcNow -lt $deadline) {{ \
-             if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
-             if ($proc.HasExited) {{ break }}; \
-             Start-Sleep -Milliseconds 100 \
-           }}; \
-           if ($healthy -or (Test-Path -LiteralPath {marker})) {{ \
-             if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
-             Remove-NvPendingLocked; \
-             exit 0 \
-           }}; \
-           throw 'updated process failed health verification' \
+           Set-NvPhase 'launching' @('swapping') \
          }} catch {{ \
-           if ($null -ne $proc -and -not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
-           try {{ Set-NvPhase 'rolling_back' @('backing_up','swapping','launching','verifying','handed_off') }} catch {{ }}; \
+           try {{ Set-NvPhase 'rolling_back' @('backing_up','swapping','handed_off') }} catch {{ }}; \
            if (Test-Path -LiteralPath {backup}) {{ \
              if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
              Move-Item -LiteralPath {backup} -Destination {target} -Force; \
              if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ Remove-NvPendingLocked }}; \
              if (-not $NoRelaunch) {{ Start-Process -FilePath {old_exe} }} \
-           }} \
+           }}; \
+           exit 1 \
+         }}; \
+         if ($NoRelaunch) {{ exit 0 }}; \
+         $env:{ENV_SWAP_GENERATION} = '{expected_generation}'; \
+         $env:{ENV_REPLACED_FROM_PID} = '{wait_pid}'; \
+         $proc = $null; \
+         $healthy = $false; \
+         try {{ \
+           $proc = Start-Process -FilePath {new_exe} -PassThru; \
+           $deadline = [DateTime]::UtcNow.AddMilliseconds({watchdog_ms}); \
+           while ([DateTime]::UtcNow -lt $deadline) {{ \
+             if (Test-Path -LiteralPath {marker}) {{ $healthy = $true; break }}; \
+             if ($proc.HasExited) {{ break }}; \
+             Start-Sleep -Milliseconds 100 \
+           }}; \
+           if (-not $healthy -and (Test-Path -LiteralPath {marker})) {{ $healthy = $true }} \
+         }} catch {{ \
+           $healthy = (Test-Path -LiteralPath {marker}) \
+         }}; \
+         if ($healthy) {{ \
+           $grace = [DateTime]::UtcNow.AddMilliseconds(2000); \
+           while ((Test-Path -LiteralPath {pending}) -and [DateTime]::UtcNow -lt $grace) {{ \
+             Start-Sleep -Milliseconds 50 \
+           }}; \
+           if (-not (Test-Path -LiteralPath {pending})) {{ exit 0 }}; \
+           try {{ \
+             Invoke-NvLocked {{ \
+               if (-not (Test-Path -LiteralPath {pending})) {{ return }}; \
+               $raw = [System.IO.File]::ReadAllText({pending}, [System.Text.Encoding]::UTF8); \
+               $j = $raw | ConvertFrom-Json; \
+               if ({expected_generation} -gt 0 -and [uint64]$j.swap_generation -ne [uint64]{expected_generation}) {{ return }}; \
+               $ph = [string]$j.phase; \
+               if ($ph -eq 'confirming') {{ return }}; \
+               if ($ph -eq 'verifying' -or $ph -eq 'launching') {{ \
+                 if (Test-Path -LiteralPath {backup}) {{ Remove-Item -LiteralPath {backup} -Recurse -Force }}; \
+                 Remove-Item -LiteralPath {pending} -Force \
+               }} \
+             }} \
+           }} catch {{ }}; \
+           exit 0 \
+         }}; \
+         if ($null -ne $proc -and -not $proc.HasExited) {{ Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue }}; \
+         try {{ Set-NvPhase 'rolling_back' @('backing_up','swapping','launching','verifying','handed_off') }} catch {{ }}; \
+         if (Test-Path -LiteralPath {backup}) {{ \
+           if (Test-Path -LiteralPath {target}) {{ Remove-Item -LiteralPath {target} -Recurse -Force }}; \
+           Move-Item -LiteralPath {backup} -Destination {target} -Force; \
+           if ((Test-Path -LiteralPath {target}) -and -not (Test-Path -LiteralPath {backup})) {{ Remove-NvPendingLocked }}; \
+           if (-not $NoRelaunch) {{ Start-Process -FilePath {old_exe} }} \
          }} }}{switch_arg}"
     ))
+}
+
+/// Builds a detached Windows PowerShell PID-wait rollback script used when `OnNextRestart`
+/// rollback cannot rename a running Windows target in-process (`ERROR_SHARING_VIOLATION` /
+/// `PermissionDenied`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_windows_rollback_script_impl(
+    target_path: &Path,
+    backup_path: &Path,
+    wait_pid: u32,
+    old_entrypoint: Option<&Path>,
+    expected_generation: u64,
+    pending_path: &Path,
+    lock_path: &Path,
+    no_relaunch: bool,
+) -> Result<String, UpdaterError> {
+    let state_dir_raw = pending_path
+        .parent()
+        .or_else(|| lock_path.parent())
+        .unwrap_or_else(|| Path::new("."));
+    let state_dir = ps_quote(&state_dir_raw.to_string_lossy())?;
+    let target = ps_quote(&target_path.to_string_lossy())?;
+    let crashed = ps_quote(&format!("{}.nv_crashed", target_path.display()))?;
+    let backup = ps_quote(&backup_path.to_string_lossy())?;
+    let pending = ps_quote(&pending_path.to_string_lossy())?;
+    let lock = ps_quote(&lock_path.to_string_lossy())?;
+    let old_exe = match old_entrypoint {
+        Some(p) => ps_quote(&p.to_string_lossy())?,
+        None => "''".to_owned(),
+    };
+    let switch_arg = if no_relaunch { " -NoRelaunch" } else { "" };
+    let lock_helper = ps_invoke_nv_locked(&lock);
+
+    Ok(format!(
+        "& {{ param([switch]$NoRelaunch); \
+         $ErrorActionPreference = 'Stop'; \
+         Set-Location -LiteralPath {state_dir}; \
+         {lock_helper} \
+         Wait-Process -Id {wait_pid} -ErrorAction SilentlyContinue; \
+         $restored = $false; \
+         Invoke-NvLocked {{ \
+           if (-not (Test-Path -LiteralPath {backup})) {{ return }}; \
+           if (Test-Path -LiteralPath {crashed}) {{ Remove-Item -LiteralPath {crashed} -Recurse -Force -ErrorAction SilentlyContinue }}; \
+           if (Test-Path -LiteralPath {target}) {{ Move-Item -LiteralPath {target} -Destination {crashed} -Force }}; \
+           Move-Item -LiteralPath {backup} -Destination {target} -Force; \
+           if (Test-Path -LiteralPath {crashed}) {{ Remove-Item -LiteralPath {crashed} -Recurse -Force -ErrorAction SilentlyContinue }}; \
+           if (Test-Path -LiteralPath {pending}) {{ \
+             $raw = [System.IO.File]::ReadAllText({pending}, [System.Text.Encoding]::UTF8); \
+             $j = $raw | ConvertFrom-Json; \
+             if ({expected_generation} -eq 0 -or [uint64]$j.swap_generation -eq [uint64]{expected_generation}) {{ Remove-Item -LiteralPath {pending} -Force }} \
+           }}; \
+           $restored = $true \
+         }}; \
+         if ($restored -and (-not $NoRelaunch) -and ({old_exe} -ne '') -and (Test-Path -LiteralPath {old_exe})) {{ \
+           Start-Process -FilePath {old_exe} \
+         }} }}{switch_arg}"
+    ))
+}
+
+#[cfg(target_os = "windows")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_windows_detached_rollback(
+    state_dir: &Path,
+    target_path: &Path,
+    backup_path: &Path,
+    wait_pid: u32,
+    old_entrypoint: Option<&Path>,
+    expected_generation: u64,
+    pending_path: &Path,
+    lock_path: &Path,
+    no_relaunch: bool,
+) -> Result<u32, UpdaterError> {
+    let script = build_windows_rollback_script_impl(
+        target_path,
+        backup_path,
+        wait_pid,
+        old_entrypoint,
+        expected_generation,
+        pending_path,
+        lock_path,
+        no_relaunch,
+    )?;
+    let child = Command::new("powershell.exe")
+        .current_dir(state_dir)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+        ])
+        .arg(&script)
+        .spawn()
+        .map_err(|err| {
+            UpdaterError::Io(format!(
+                "failed to launch detached Windows rollback script: {err}"
+            ))
+        })?;
+    Ok(child.id())
+}
+
+fn ps_invoke_nv_locked(quoted_lock: &str) -> String {
+    format!(
+        "function Invoke-NvLocked([scriptblock]$Body) {{ \
+           $fs = $null; $locked = $false; $useRegionLock = ($env:OS -eq 'Windows_NT'); \
+           for ($i = 0; $i -lt 400; $i++) {{ \
+             try {{ \
+               if ($useRegionLock) {{ \
+                 $fs = [System.IO.File]::Open({quoted_lock}, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite); \
+                 $fs.Lock(0, 1); $locked = $true; break \
+               }} else {{ \
+                 $fs = [System.IO.File]::Open({quoted_lock}, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); \
+                 break \
+               }} \
+             }} catch [System.PlatformNotSupportedException] {{ \
+               if ($null -ne $fs) {{ try {{ $fs.Dispose() }} catch {{ }}; $fs = $null }}; \
+               $useRegionLock = $false \
+             }} catch {{ \
+               if ($null -ne $fs) {{ try {{ $fs.Dispose() }} catch {{ }}; $fs = $null }}; \
+               Start-Sleep -Milliseconds 25 \
+             }} \
+           }}; \
+           if ($null -eq $fs) {{ throw 'failed acquiring swap.lock' }}; \
+           try {{ & $Body }} finally {{ \
+             if ($locked) {{ try {{ $fs.Unlock(0, 1) }} catch {{ }} }}; \
+             $fs.Close(); $fs.Dispose() \
+           }} \
+         }};"
+    )
 }
 
 fn ps_quote(s: &str) -> Result<String, UpdaterError> {

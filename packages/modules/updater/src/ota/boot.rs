@@ -1,36 +1,18 @@
 //! Boot slot resolution, process-bound [`BootToken`] health confirmation, and rollback
 //! operations for [`OtaSlotManager`].
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::path::PathBuf;
 
 use crate::error::UpdaterError;
+pub use crate::ota::boot_registry::{
+    ProcessBootBinding, active_process_boot_token, active_process_boot_token_for_root,
+    bind_process_boot_token, clear_process_boot_token_if_matching, clear_process_boot_tokens,
+    latest_process_boot_binding,
+};
 use crate::ota::slots::{OtaSlotManager, ResolvedBootSlot};
 use crate::ota::state::{BootToken, SlotId, StateFileLock, persist_state_atomic};
 use crate::policy::MAX_BOOT_ATTEMPTS;
 use crate::spec::ActiveSlotInfo;
-
-/// Process-global boot binding recorded when a slot is resolved for launch or hot-swap.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcessBootBinding {
-    /// Canonical updater root directory (`.../nv_updater`).
-    pub root: PathBuf,
-    /// Application identifier recorded for this boot scope.
-    pub app_id: String,
-    /// Release channel recorded for this boot scope.
-    pub channel: String,
-    /// Native host semantic version recorded for this boot scope.
-    pub native_version: String,
-    /// Native host build fingerprint recorded for this boot scope.
-    pub native_fingerprint: String,
-    /// Authenticated SHA-256 hex digest of the booted slot's `app.wasm`, if an OTA slot booted.
-    pub wasm_sha256: Option<String>,
-    /// Authenticated SHA-256 hex digest of the booted slot's `assets.nvmanifest`, if present.
-    pub assets_manifest_sha256: Option<String>,
-    /// Exact generation-bound [`BootToken`] minted for this process boot.
-    pub token: BootToken,
-}
 
 /// Complete read-only preview of the next boot resolution used for C-ABI buffer preflight checks
 /// before mutating `boot_attempts`.
@@ -48,73 +30,6 @@ pub struct PreviewBootSlot {
     pub release_tag: String,
     /// Whether resolving this boot will trigger an automatic crash/integrity rollback.
     pub will_roll_back: bool,
-}
-
-#[derive(Default)]
-struct ActiveBootRegistry {
-    by_root: HashMap<PathBuf, ProcessBootBinding>,
-    latest: Option<ProcessBootBinding>,
-}
-
-fn active_boot_registry() -> &'static Mutex<ActiveBootRegistry> {
-    static REG: OnceLock<Mutex<ActiveBootRegistry>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(ActiveBootRegistry::default()))
-}
-
-fn normalize_root_key(root: &Path) -> PathBuf {
-    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
-}
-
-/// Records the active process-global [`ProcessBootBinding`] for `binding.root`.
-pub fn bind_process_boot_token(binding: ProcessBootBinding) {
-    let key = normalize_root_key(&binding.root);
-    let mut reg = active_boot_registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    reg.latest = Some(binding.clone());
-    reg.by_root.insert(key, binding);
-}
-
-/// Returns the most recently bound process-global [`BootToken`], if any.
-#[must_use]
-pub fn active_process_boot_token() -> Option<BootToken> {
-    active_boot_registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .latest
-        .as_ref()
-        .map(|b| b.token.clone())
-}
-
-/// Returns the most recently bound [`ProcessBootBinding`], if any.
-#[must_use]
-pub fn latest_process_boot_binding() -> Option<ProcessBootBinding> {
-    active_boot_registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .latest
-        .clone()
-}
-
-/// Returns the process-global [`BootToken`] bound for `root`, if this process resolved `root`.
-#[must_use]
-pub fn active_process_boot_token_for_root(root: &Path) -> Option<BootToken> {
-    let key = normalize_root_key(root);
-    active_boot_registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .by_root
-        .get(&key)
-        .map(|b| b.token.clone())
-}
-
-/// Clears all process-global [`BootToken`] bindings (intended for isolated test harnesses).
-pub fn clear_process_boot_tokens() {
-    let mut reg = active_boot_registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    reg.by_root.clear();
-    reg.latest = None;
 }
 
 impl OtaSlotManager {
@@ -207,13 +122,11 @@ impl OtaSlotManager {
         Ok(resolved)
     }
 
-    /// Atomically performs slot preview, caller output-buffer preflight, slot selection,
-    /// `boot_attempts` mutation, and process boot-token binding inside ONE `StateFileLock`
-    /// transaction — eliminating any TOCTOU window between buffer preflight and boot mutation.
-    ///
-    /// Returns `Ok(None)` without mutating `boot_attempts` or `state.json` when `preflight`
-    /// returns `false`.
-    pub fn resolve_boot_slot_with_preflight<F>(
+    /// Atomically performs slot preview, caller output-buffer preflight, slot selection, and
+    /// `boot_attempts` mutation inside ONE `StateFileLock` transaction WITHOUT binding the
+    /// process-global `ACTIVE_BOOT_TOKEN` (used by prepared OTA boot transactions so token binding
+    /// is deferred strictly until commit).
+    pub fn resolve_boot_slot_with_preflight_unbound<F>(
         &mut self,
         mut preflight: F,
     ) -> Result<Option<ResolvedBootSlot>, UpdaterError>
@@ -227,6 +140,25 @@ impl OtaSlotManager {
             return Ok(None);
         }
         let resolved = self.resolve_boot_slot_locked()?;
+        Ok(Some(resolved))
+    }
+
+    /// Atomically performs slot preview, caller output-buffer preflight, slot selection,
+    /// `boot_attempts` mutation, and process boot-token binding inside ONE `StateFileLock`
+    /// transaction — eliminating any TOCTOU window between buffer preflight and boot mutation.
+    ///
+    /// Returns `Ok(None)` without mutating `boot_attempts` or `state.json` when `preflight`
+    /// returns `false`.
+    pub fn resolve_boot_slot_with_preflight<F>(
+        &mut self,
+        preflight: F,
+    ) -> Result<Option<ResolvedBootSlot>, UpdaterError>
+    where
+        F: FnMut(&PreviewBootSlot) -> bool,
+    {
+        let Some(resolved) = self.resolve_boot_slot_with_preflight_unbound(preflight)? else {
+            return Ok(None);
+        };
         self.bind_token_to_process(
             &resolved.boot_token,
             resolved.metadata.as_ref().map(|m| m.wasm_sha256.clone()),

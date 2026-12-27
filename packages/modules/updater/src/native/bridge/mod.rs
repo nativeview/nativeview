@@ -7,7 +7,9 @@ mod c_api;
 use core::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+#[cfg(feature = "cabi")]
+use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, RwLock};
 
 use crate::error::UpdaterError;
 use crate::native::swap::UpdatePlatformBridge;
@@ -18,7 +20,13 @@ use crate::spi::{ApplyOutcome, StagedPayload, UpdateApplier};
 
 pub use c_api::{
     NV_UPDATER_PLATFORM_COMPLETION_CANCELLED, NV_UPDATER_PLATFORM_COMPLETION_FAILED,
-    NV_UPDATER_PLATFORM_COMPLETION_OK, PlatformCompletionRecord, last_platform_completion,
+    NV_UPDATER_PLATFORM_COMPLETION_OK, PlatformCompletionListenerFn,
+    PlatformCompletionListenerGuard, PlatformCompletionRecord, last_platform_completion,
+    platform_completion_seq, platform_completion_snapshot, register_platform_completion_listener,
+    report_platform_completion,
+};
+#[cfg(feature = "cabi")]
+pub use c_api::{
     nv_updater_check_store_update, nv_updater_check_store_update_ex,
     nv_updater_detect_install_origin, nv_updater_invalidate_store_cache,
     nv_updater_present_store_sheet, nv_updater_register_platform_bridge,
@@ -423,6 +431,7 @@ impl UpdateApplier for PlatformBridgeApplier {
     }
 }
 
+#[cfg(feature = "cabi")]
 pub(super) fn progress_throttle_state() -> &'static Mutex<(String, crate::direct::ProgressThrottle)> {
     static THROTTLE: OnceLock<Mutex<(String, crate::direct::ProgressThrottle)>> = OnceLock::new();
     THROTTLE.get_or_init(|| Mutex::new((String::new(), crate::direct::ProgressThrottle::new(0))))

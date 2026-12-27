@@ -149,6 +149,8 @@ pub fn clear_all_active_native_swap_generations() {
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     clear_all_reconcile_outcomes();
+    #[cfg(feature = "ota")]
+    crate::ota::boot_tx::clear_native_boot_recovery_cache();
 }
 
 /// Confirmed native release identity persisted independently of OTA slots at

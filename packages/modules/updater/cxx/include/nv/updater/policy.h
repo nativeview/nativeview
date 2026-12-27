@@ -40,10 +40,13 @@ static inline uint32_t nv_updater_min_check_interval_ms(void) { return (uint32_t
 #endif
 
 int32_t nv_updater_reconcile_native_boot(void);
+int32_t nv_updater_reconcile_native_boot_ex(uint8_t* out_relaunch_buf, size_t out_relaunch_cap, size_t* out_relaunch_len);
 int32_t nv_updater_prepare_ota_boot(uint64_t* out_boot_token, uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint8_t* out_release_tag_buf, size_t out_release_tag_cap, size_t* out_release_tag_len, uint8_t* out_wasm_sha_buf, size_t out_wasm_sha_cap, size_t* out_wasm_sha_len, uint8_t* out_assets_sha_buf, size_t out_assets_sha_cap, size_t* out_assets_sha_len, uint32_t* out_flags);
 int32_t nv_updater_commit_ota_boot(uint64_t boot_token);
 int32_t nv_updater_abort_ota_boot(uint64_t boot_token);
 int32_t nv_updater_mark_ota_boot_healthy(uint64_t boot_token);
+int32_t nv_updater_read_verified_ota_asset(const uint8_t* uri_ptr, size_t uri_len, uint64_t max_bytes, uint8_t** out_buf, size_t* out_len, uint64_t* out_size);
+void nv_updater_free_buffer(uint8_t* ptr, size_t len);
 int32_t nv_updater_boot_resolve_from_config(uint8_t* out_wasm_path_buf, size_t out_wasm_path_cap, size_t* out_wasm_path_len, uint8_t* out_assets_dir_buf, size_t out_assets_dir_cap, size_t* out_assets_dir_len, uint8_t* out_release_tag_buf, size_t out_release_tag_cap, size_t* out_release_tag_len, uint8_t* out_slot_buf, size_t out_slot_cap, size_t* out_slot_len, uint8_t* out_update_id_buf, size_t out_update_id_cap, size_t* out_update_id_len, uint64_t* out_generation, uint32_t* out_flags);
 int32_t nv_updater_boot_expected_digests(uint8_t* out_wasm_sha_buf, size_t out_wasm_sha_cap, size_t* out_wasm_sha_len, uint8_t* out_assets_sha_buf, size_t out_assets_sha_cap, size_t* out_assets_sha_len);
 int32_t nv_updater_boot_mark_healthy(void);

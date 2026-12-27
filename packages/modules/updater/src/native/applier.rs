@@ -22,7 +22,9 @@ use crate::error::UpdaterError;
 use crate::native::identity::{ProcessBootIdentity, process_boot_identity};
 #[cfg(target_os = "windows")]
 use crate::native::identity::compute_staged_config_sha256;
-use crate::native::launch::default_launch_and_verify;
+use crate::native::launch::{
+    default_launch_and_verify, default_launch_and_verify_with_generation,
+};
 #[cfg(target_os = "windows")]
 use crate::native::launch::{
     compute_expected_identities, resolve_relaunch_entrypoint_after_swap,
@@ -354,6 +356,7 @@ impl DesktopSwapApplier {
             no_relaunch,
         )?;
         match Command::new("powershell.exe")
+            .current_dir(self.swapper.state_dir())
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -483,12 +486,24 @@ impl UpdateApplier for DesktopSwapApplier {
         if mode == ApplyMode::Immediate {
             let marker = self.swapper.healthy_marker_path();
             let launcher = Arc::clone(&self.launcher);
-            let outcome = self.swapper.swap_and_verify_with_commit(
+            let custom = self.has_custom_launcher;
+            let outcome = self.swapper.swap_and_verify_with_generation_and_commit(
                 &plan,
                 staged.sequence,
                 archive_sha,
                 archive_path,
-                |target| launcher(target, eff_kind, &marker),
+                |target, swap_gen| {
+                    if custom {
+                        launcher(target, eff_kind, &marker)
+                    } else {
+                        default_launch_and_verify_with_generation(
+                            target,
+                            eff_kind,
+                            &marker,
+                            Some(swap_gen),
+                        )
+                    }
+                },
                 |rec| self.commit_confirmed_record(rec),
             )?;
             return match outcome {

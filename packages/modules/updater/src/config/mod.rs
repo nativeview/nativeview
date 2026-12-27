@@ -16,17 +16,21 @@ use crate::providers::is_store_origin;
 use crate::spec::InstallOrigin;
 
 pub use c_api::{
-    default_data_dir_override, nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
+    default_data_dir_override, publish_runtime_store_hints, runtime_app_store_id,
+    runtime_msix_appinstaller_uri, set_default_data_dir, set_embedded_config_json,
+};
+#[cfg(feature = "cabi")]
+pub use c_api::{
+    nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
     nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
-    publish_runtime_store_hints, runtime_app_store_id, runtime_msix_appinstaller_uri,
-    set_default_data_dir, set_embedded_config_json,
 };
 
 pub use crate::factory::{
     NativeBootRecovery, build_production_engine, build_production_engine_from_config,
     build_production_engine_from_config_with_fetcher, build_production_engine_or_failed,
     default_native_build_fingerprint, generate_random_uuid_v4, load_or_create_install_id,
-    production_host_abi_info, reconcile_native_boot_before_ota, resolve_installed_target,
+    native_build_fingerprint_for, production_host_abi_info, reconcile_native_boot_before_ota,
+    resolve_installed_target,
 };
 
 /// Canonical OTA slot identity scope shared identically between `factory.rs` and

@@ -16,18 +16,22 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["ota", "native", "https"]
+default = ["ota", "native", "https", "cabi"]
 # Signed WASM + asset A/B slot OTA engine, hot-swap coordinator, and C boot hook.
 ota = []
 # Desktop install-origin detection, zstd `.nvdelta` binary patcher, and detached bundle swapper.
 native = ["dep:zstd"]
 # TLS/HTTPS transport via `nativeview-http/https`.
 https = ["nativeview-http/https"]
+# Export `#[unsafe(no_mangle)] extern "C" fn nv_updater_*` C ABI symbols (disable in Rust-only
+# consumers such as `nativeview-guest-wasm` to avoid duplicate symbols when statically linked
+# alongside `libnativeview_updater.a` on iOS).
+cabi = []
 # Strictly opt-in Android direct APK sideloading capability (`REQUEST_INSTALL_PACKAGES`).
 # Never enabled by default; rejected at build time for Play Store distributions.
 direct-apk = []
 # Loadable per-module cdylib/WASM exports (`cargo xtask module build updater`).
-cdylib = []
+cdylib = ["cabi"]
 # Opt-in Updater DevTools inspection hook.
 devtools = []
 

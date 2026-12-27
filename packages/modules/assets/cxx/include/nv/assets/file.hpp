@@ -5,6 +5,9 @@
 // `nativeview_resources::read_contained_file`; replayed against `tests/fixtures/relative_paths.tsv`
 // by `cxx/tests/file.cpp`.
 #pragma once
+#ifndef NV_ASSETS_FILE_HPP
+#define NV_ASSETS_FILE_HPP 1
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -247,12 +250,26 @@ inline void read_regular(AssetBytes& out, const std::filesystem::path& file, uin
 using RemoteFallbackFn = NvAssetStatus (*)(std::string_view uri, uint64_t max_bytes,
                                            std::vector<uint8_t>& out_bytes, uint64_t& out_size);
 
+/// Optional verified override resolver (e.g. wired to an active signed OTA slot) checked BEFORE
+/// local bundled `asset://` files so OTA releases can add or replace bundled assets.
+using OverrideResolverFn = RemoteFallbackFn;
+
 namespace detail {
+inline std::atomic<OverrideResolverFn>& override_resolver_slot() noexcept {
+  static std::atomic<OverrideResolverFn> slot{nullptr};
+  return slot;
+}
 inline std::atomic<RemoteFallbackFn>& remote_fallback_slot() noexcept {
   static std::atomic<RemoteFallbackFn> slot{nullptr};
   return slot;
 }
 }  // namespace detail
+
+/// Installs (or clears when `nullptr`) the process-wide override resolver checked BEFORE local
+/// bundled `asset://` files.
+inline void set_override_resolver(OverrideResolverFn fn) noexcept {
+  detail::override_resolver_slot().store(fn, std::memory_order_release);
+}
 
 /// Installs (or clears when `nullptr`) the process-wide remote fallback invoked when a local
 /// `asset://` lookup misses (`NV_ASSET_NOT_FOUND`).
@@ -260,9 +277,27 @@ inline void set_remote_fallback(RemoteFallbackFn fn) noexcept {
   detail::remote_fallback_slot().store(fn, std::memory_order_release);
 }
 
-/// Reads `uri` under `default_root()` (resolved once per process), falling back to the registered
-/// remote resolver (`set_remote_fallback`, e.g. `HybridAssetSource` C ABI) on local miss.
+/// Reads `uri` via any installed verified override resolver first, then under `default_root()`
+/// (resolved once per process), falling back to the registered remote resolver on local miss.
 [[nodiscard]] inline AssetBytes read(std::string_view uri, uint64_t max_bytes = NV_ASSET_DEFAULT_MAX_BYTES) {
+  if (const OverrideResolverFn ov = detail::override_resolver_slot().load(std::memory_order_acquire)) {
+    std::vector<uint8_t> ov_bytes;
+    uint64_t ov_size = 0u;
+    const NvAssetStatus ov_st = ov(uri, max_bytes, ov_bytes, ov_size);
+    if (ov_st == NV_ASSET_OK) {
+      AssetBytes out;
+      out.status = NV_ASSET_OK;
+      out.bytes = std::move(ov_bytes);
+      out.size = out.bytes.size();
+      return out;
+    }
+    if (ov_st != NV_ASSET_NOT_FOUND && ov_st != NV_ASSET_NOT_HANDLED) {
+      AssetBytes out;
+      out.status = ov_st;
+      out.size = ov_size;
+      return out;
+    }
+  }
   static const std::filesystem::path root = default_root();
   AssetBytes out = read_in_root(root, uri, max_bytes);
   if (out.status == NV_ASSET_NOT_FOUND) {

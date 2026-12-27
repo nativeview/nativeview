@@ -2,7 +2,9 @@
 
 pub mod applier;
 mod boot;
+mod boot_assets_c_api;
 pub mod boot_c_api;
+mod boot_registry;
 pub mod boot_tx;
 pub mod compliance;
 pub mod hot_swap;
@@ -14,15 +16,21 @@ mod verify;
 pub use applier::OtaSlotApplier;
 pub use boot::{
     PreviewBootSlot, ProcessBootBinding, active_process_boot_token,
-    active_process_boot_token_for_root, bind_process_boot_token, clear_process_boot_tokens,
-    latest_process_boot_binding,
+    active_process_boot_token_for_root, bind_process_boot_token,
+    clear_process_boot_token_if_matching, clear_process_boot_tokens, latest_process_boot_binding,
 };
 pub use boot_tx::{
     NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
     NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
-    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_prepared_ota_boots, nv_updater_abort_ota_boot,
-    nv_updater_commit_ota_boot, nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
-    nv_updater_reconcile_native_boot,
+    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_native_boot_recovery_cache,
+    clear_prepared_ota_boots,
+};
+#[cfg(feature = "cabi")]
+pub use boot_tx::{
+    nv_updater_abort_ota_boot, nv_updater_commit_ota_boot, nv_updater_free_buffer,
+    nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
+    nv_updater_read_verified_ota_asset, nv_updater_reconcile_native_boot,
+    nv_updater_reconcile_native_boot_ex,
 };
 pub use compliance::{
     BANNED_NATIVE_EXTENSIONS, detect_native_binary_magic, validate_ota_asset,

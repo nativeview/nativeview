@@ -5,6 +5,7 @@
 #define NV_ASSET_APPLE_H
 
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include <TargetConditionals.h>
 
 #include <errno.h>
@@ -38,6 +39,38 @@ static inline NvAssetStatus nv_asset_errno_status(int err) {
   return (err == ENOENT || err == ENOTDIR) ? NV_ASSET_NOT_FOUND : NV_ASSET_IO;
 }
 
+/* Process-wide override callback (e.g. active signed OTA slot) checked BEFORE bundled assets.
+ * Returns owned NSData with `*status = NV_ASSET_OK`, or nil with `*status` set
+ * (`NV_ASSET_NOT_FOUND` / `NV_ASSET_NOT_HANDLED` fall through; any other status fails closed). */
+typedef NSData *(*NvAssetAppleOverrideFn)(const char *uri, size_t len, uint64_t max_bytes,
+                                          NvAssetStatus *status, uint64_t *size_out);
+
+static inline void nv_asset_apple_set_override_resolver(NvAssetAppleOverrideFn fn) {
+  NSProcessInfo *pi = NSProcessInfo.processInfo;
+  const void *key = (const void *)sel_registerName("nv_asset_apple_override_resolver");
+  @synchronized(pi) {
+    objc_setAssociatedObject(
+        pi, key, fn ? [NSValue valueWithPointer:(const void *)fn] : nil,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
+static inline NSData *nv_asset_apple_try_override(const char *uri, size_t len, uint64_t max_bytes,
+                                                  NvAssetStatus *status, uint64_t *size_out) {
+  NSProcessInfo *pi = NSProcessInfo.processInfo;
+  const void *key = (const void *)sel_registerName("nv_asset_apple_override_resolver");
+  NvAssetAppleOverrideFn fn = NULL;
+  @synchronized(pi) {
+    NSValue *val = objc_getAssociatedObject(pi, key);
+    if (val != nil) fn = (NvAssetAppleOverrideFn)val.pointerValue;
+  }
+  if (fn == NULL) {
+    if (status != NULL) *status = NV_ASSET_NOT_HANDLED;
+    return nil;
+  }
+  return fn(uri, len, max_bytes, status, size_out);
+}
+
 /* Reads `asset://<rel>` under `root`: strict decode + validation, `realpath` containment on both
  * sides (a symlink cannot escape `root`), regular files only (FIFOs/devices/directories are
  * NOT_REGULAR_FILE and never opened blocking), and `max_bytes` enforced against `fstat` and while
@@ -52,6 +85,18 @@ static inline NSData *nv_asset_apple_read_in_root(NSString *root, const char *ur
   size_t rel_len = 0u;
   const char *rel = nv_asset_strip_scheme(uri, len, &rel_len);
   if (rel == NULL) { *status = NV_ASSET_NOT_HANDLED; return nil; }
+  NvAssetStatus ov_status = NV_ASSET_NOT_HANDLED;
+  uint64_t ov_size = 0u;
+  NSData *ov_data = nv_asset_apple_try_override(uri, len, max_bytes, &ov_status, &ov_size);
+  if (ov_status == NV_ASSET_OK && ov_data != nil) {
+    *status = NV_ASSET_OK;
+    return ov_data;
+  }
+  if (ov_status != NV_ASSET_NOT_FOUND && ov_status != NV_ASSET_NOT_HANDLED) {
+    *status = ov_status;
+    *size_out = ov_size;
+    return nil;
+  }
   char *decoded = (char *)malloc(rel_len + 1u);
   if (decoded == NULL) { *status = NV_ASSET_IO; return nil; }
   *status = nv_asset_decode_relative(rel, rel_len, decoded, rel_len + 1u);

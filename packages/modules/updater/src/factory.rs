@@ -95,19 +95,34 @@ pub fn production_host_abi_info(installed_modules: Vec<String>) -> HostAbiInfo {
     }
 }
 
-/// Computes a fingerprint string for the running executable (`path:size:mtime_s.mtime_ns`).
+/// Computes a deterministic build fingerprint for the running executable (hashing `$APPIMAGE`
+/// when present so randomized `/tmp/.mount_*` mount paths never invalidate OTA slots).
 #[must_use]
 pub fn default_native_build_fingerprint() -> String {
-    let Ok(exe) = std::env::current_exe() else {
-        return "unknown-exe".to_owned();
-    };
-    let meta = fs::metadata(&exe).ok();
+    let ai = std::env::var_os("APPIMAGE").filter(|s| !s.is_empty()).map(PathBuf::from);
+    native_build_fingerprint_for(ai.as_deref(), std::env::current_exe().ok().as_deref())
+}
+
+/// Pure testable fingerprint builder behind [`default_native_build_fingerprint`].
+#[must_use]
+pub fn native_build_fingerprint_for(appimage_env: Option<&Path>, current_exe: Option<&Path>) -> String {
+    if let Some(ai) = appimage_env.filter(|p| p.is_file()) {
+        if let Ok(sha) = crate::crypto::sha256_hex_file(ai) { return format!("appimage:{sha}"); }
+        let (size, (s, ns)) = file_size_and_mtime(ai);
+        return format!("appimage:{size}:{s}.{ns:09}");
+    }
+    let Some(exe) = current_exe else { return "unknown-exe".to_owned(); };
+    let (size, (s, ns)) = file_size_and_mtime(exe);
+    format!("{}:{size}:{s}.{ns:09}", exe.display())
+}
+
+fn file_size_and_mtime(path: &Path) -> (u64, (u64, u32)) {
+    let meta = fs::metadata(path).ok();
     let size = meta.as_ref().map_or(0, fs::Metadata::len);
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
+    let mtime = meta.and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
-    format!("{}:{size}:{}.{:09}", exe.display(), mtime.0, mtime.1)
+    (size, mtime)
 }
 
 /// Resolves the live installed desktop target path and [`SwapTargetKind`] from `explicit_target`
@@ -245,22 +260,11 @@ pub fn resolve_installed_target_for_os_and_app(
 }
 
 fn find_enclosing_macos_app_bundle(path: &Path) -> Option<PathBuf> {
-    if path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-    {
-        return Some(path.to_path_buf());
-    }
+    let is_app = |p: &Path| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("app"));
+    if is_app(path) { return Some(path.to_path_buf()); }
     let mut cur = path.parent();
     while let Some(dir) = cur {
-        if dir
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
-        {
-            return Some(dir.to_path_buf());
-        }
+        if is_app(dir) { return Some(dir.to_path_buf()); }
         cur = dir.parent();
     }
     None
@@ -418,6 +422,8 @@ pub fn build_production_engine_for_origin(
     // 1. Reconcile any pending native swap BEFORE resolving OTA scope, store hints, or providers
     //    so a rolled-back v3 rebuilds the ENTIRE restored v2 configuration cleanly (P0.3)!
     let recovery = reconcile_native_boot_before_ota(config)?;
+    let allow_native_invalidation =
+        !matches!(recovery.outcome, SwapReconcileResult::AwaitingHealth { .. });
     let config = recovery.effective_config;
     config.validate_for_origin(origin)?;
     publish_runtime_store_hints(
@@ -535,7 +541,7 @@ pub fn build_production_engine_for_origin(
 
     #[cfg(feature = "ota")]
     let shared_ota_manager = {
-        let mgr = OtaSlotManager::open_scoped(
+        let mgr = OtaSlotManager::open_scoped_with_policy(
             &scope.data_dir,
             &scope.app_id,
             &scope.ota_channel,
@@ -543,6 +549,7 @@ pub fn build_production_engine_for_origin(
             effective_native_sequence,
             effective_native_sha.clone(),
             &scope.native_fingerprint,
+            allow_native_invalidation,
         )?;
         let shared = Arc::new(Mutex::new(mgr));
         builder = builder.with_applier(Arc::new(OtaSlotApplier::new(Arc::clone(&shared))));

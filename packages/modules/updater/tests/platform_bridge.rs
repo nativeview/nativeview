@@ -37,8 +37,10 @@ use nativeview_updater::ota::boot_c_api::{
     nv_updater_active_ota_release_tag, nv_updater_boot_expected_digests,
     nv_updater_boot_mark_healthy, nv_updater_boot_resolve_from_config,
     nv_updater_boot_resolve_slot, nv_updater_boot_resolve_slot_token, nv_updater_boot_rollback,
-    nv_updater_commit_ota_boot, nv_updater_mark_healthy, nv_updater_mark_healthy_token,
-    nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot, nv_updater_reconcile_native_boot,
+    nv_updater_commit_ota_boot, nv_updater_free_buffer, nv_updater_mark_healthy,
+    nv_updater_mark_healthy_token, nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
+    nv_updater_read_verified_ota_asset, nv_updater_reconcile_native_boot,
+    nv_updater_reconcile_native_boot_ex,
 };
 use nativeview_updater::{
     ApplyMode, InstallOrigin, PayloadFormat, StagedPayload, UpdateKind, UpdatePhase, UpdaterError,
@@ -394,10 +396,13 @@ fn c_abi_layout_and_policy_header_parity() {
         "NV_UPDATER_BOOT_FLAG_ROLLED_BACK (1u << 1)",
         "typedef struct NvUpdatePlatformBridge",
         "nv_updater_reconcile_native_boot(",
+        "nv_updater_reconcile_native_boot_ex(",
         "nv_updater_prepare_ota_boot(",
         "nv_updater_commit_ota_boot(",
         "nv_updater_abort_ota_boot(",
         "nv_updater_mark_ota_boot_healthy(",
+        "nv_updater_read_verified_ota_asset(",
+        "nv_updater_free_buffer(",
         "nv_updater_boot_resolve_from_config(",
         "nv_updater_boot_expected_digests(",
         "nv_updater_boot_mark_healthy(",
@@ -436,6 +441,12 @@ fn c_abi_layout_and_policy_header_parity() {
 // Rust-side compile-time FFI signature assertions (P2.1): any drift in an exported Rust signature
 // fails compilation immediately alongside the C11 header check!
 const _: extern "C" fn() -> i32 = nv_updater_reconcile_native_boot;
+const _: unsafe extern "C" fn(*mut u8, usize, *mut usize) -> i32 =
+    nv_updater_reconcile_native_boot_ex;
+const _: unsafe extern "C" fn(
+    *const u8, usize, u64, *mut *mut u8, *mut usize, *mut u64,
+) -> i32 = nv_updater_read_verified_ota_asset;
+const _: unsafe extern "C" fn(*mut u8, usize) = nv_updater_free_buffer;
 const _: unsafe extern "C" fn(
     *mut u64,
     *mut u8, usize, *mut usize,
@@ -542,8 +553,11 @@ _Static_assert(NV_UPDATER_PLATFORM_COMPLETION_CANCELLED == {pc_cancel}, "NV_UPDA
 _Static_assert(NV_UPDATER_PLATFORM_COMPLETION_FAILED == {pc_fail}, "NV_UPDATER_PLATFORM_COMPLETION_FAILED mismatch");
 
 typedef int32_t (*fn_reconcile_native)(void);
+typedef int32_t (*fn_reconcile_native_ex)(uint8_t*, size_t, size_t*);
 typedef int32_t (*fn_prepare_ota)(uint64_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint32_t*);
 typedef int32_t (*fn_tx_op)(uint64_t);
+typedef int32_t (*fn_read_ota_asset)(const uint8_t*, size_t, uint64_t, uint8_t**, size_t*, uint64_t*);
+typedef void (*fn_free_buf)(uint8_t*, size_t);
 typedef int32_t (*fn_boot_resolve_cfg)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*, uint64_t*, uint32_t*);
 typedef int32_t (*fn_boot_digests)(uint8_t*, size_t, size_t*, uint8_t*, size_t, size_t*);
 typedef int32_t (*fn_boot_mark)(void);
@@ -580,10 +594,13 @@ int nv_updater_abi_conformance_anchor(void) {{
     cb_verify_fn f_cb3 = b.verify_os_signature;
 
     fn_reconcile_native f0 = &nv_updater_reconcile_native_boot;
+    fn_reconcile_native_ex f0ex = &nv_updater_reconcile_native_boot_ex;
     fn_prepare_ota f0a = &nv_updater_prepare_ota_boot;
     fn_tx_op f0b = &nv_updater_commit_ota_boot;
     fn_tx_op f0c = &nv_updater_abort_ota_boot;
     fn_tx_op f0d = &nv_updater_mark_ota_boot_healthy;
+    fn_read_ota_asset f0e = &nv_updater_read_verified_ota_asset;
+    fn_free_buf f0f = &nv_updater_free_buffer;
     fn_boot_resolve_cfg f1 = &nv_updater_boot_resolve_from_config;
     fn_boot_digests f2 = &nv_updater_boot_expected_digests;
     fn_boot_mark f3 = &nv_updater_boot_mark_healthy;
@@ -613,7 +630,8 @@ int nv_updater_abi_conformance_anchor(void) {{
     fn_report_comp f24 = &nv_updater_report_platform_completion;
 
     return (f_ctx == 0) + (f_cb1 == 0) + (f_cb2 == 0) + (f_cb3 == 0)
-        + (f0 != 0) + (f0a != 0) + (f0b != 0) + (f0c != 0) + (f0d != 0)
+        + (f0 != 0) + (f0ex != 0) + (f0a != 0) + (f0b != 0) + (f0c != 0) + (f0d != 0)
+        + (f0e != 0) + (f0f != 0)
         + (f1 != 0) + (f2 != 0) + (f3 != 0) + (f4 != 0) + (f5 != 0)
         + (f6 != 0) + (f7 != 0) + (f8 != 0) + (f9 != 0) + (f10 != 0)
         + (f11 != 0) + (f12 != 0) + (f13 != 0) + (f14 != 0) + (f15 != 0)

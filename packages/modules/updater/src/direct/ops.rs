@@ -307,9 +307,28 @@ impl DirectUpdaterEngine {
                 .ok_or_else(|| UpdaterError::NotFound(format!("update `{update_id}` is not staged")))?
         };
         self.set_phase_for_gen(op_gen, UpdatePhase::Applying, None);
+        let is_store_native = staged.kind == UpdateKind::StoreNative;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pre_completion_seq = crate::native::bridge::platform_completion_seq();
+        if is_store_native {
+            self.inner.store_apply_active.store(true, Ordering::Release);
+        }
 
         match self.inner.router.apply(&staged, mode) {
             Ok(outcome) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if is_store_native && outcome.phase == UpdatePhase::Applying {
+                    let (post_seq, post_rec) = crate::native::bridge::platform_completion_snapshot();
+                    if post_seq > pre_completion_seq {
+                        if let Some(rec) = post_rec {
+                            let _ = self.handle_platform_completion(&rec);
+                        }
+                        return Ok(self.current_state_snapshot());
+                    }
+                }
+                if !is_store_native || outcome.phase != UpdatePhase::Applying {
+                    self.inner.store_apply_active.store(false, Ordering::Release);
+                }
                 if matches!(staged.kind, UpdateKind::NativeFull | UpdateKind::NativeDelta) {
                     // ONLY advance in-memory / OTA native identity when apply confirmed the new
                     // native release. DesktopSwapApplier is the SOLE persistent writer of
@@ -378,6 +397,9 @@ impl DirectUpdaterEngine {
                 Ok(self.current_state_snapshot())
             }
             Err(err) => {
+                if is_store_native {
+                    self.inner.store_apply_active.store(false, Ordering::Release);
+                }
                 self.set_phase_for_gen(op_gen, UpdatePhase::Failed, Some(err.to_string()));
                 Err(err)
             }

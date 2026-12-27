@@ -70,11 +70,15 @@ pub use config::{
     build_production_engine_from_config, build_production_engine_from_config_with_fetcher,
     build_production_engine_or_failed, default_data_dir_override, default_native_build_fingerprint,
     default_os_data_dir, generate_random_uuid_v4, load_or_create_install_id,
+    native_build_fingerprint_for, production_host_abi_info, publish_runtime_store_hints,
+    reconcile_native_boot_before_ota, resolve_canonical_ota_scope, resolve_installed_target,
+    runtime_app_store_id, runtime_msix_appinstaller_uri, set_default_data_dir,
+    set_embedded_config_json,
+};
+#[cfg(all(feature = "cabi", not(target_arch = "wasm32")))]
+pub use config::{
     nv_updater_get_app_store_id, nv_updater_get_msix_appinstaller_uri,
     nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
-    production_host_abi_info, publish_runtime_store_hints, reconcile_native_boot_before_ota,
-    resolve_canonical_ota_scope, resolve_installed_target, runtime_app_store_id,
-    runtime_msix_appinstaller_uri, set_default_data_dir, set_embedded_config_json,
 };
 pub use crypto::{
     NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
@@ -145,6 +149,31 @@ pub(crate) fn open_exclusive_dir_lock(
 ) -> Result<std::fs::File, UpdaterError> {
     std::fs::create_dir_all(dir)?;
     let lock_path = dir.join(filename);
+    #[cfg(windows)]
+    let file = {
+        let mut attempt = 0u32;
+        loop {
+            match std::fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(&lock_path)
+            {
+                Ok(f) => break f,
+                Err(err)
+                    if attempt < 400
+                        && (err.raw_os_error() == Some(32)
+                            || err.kind() == std::io::ErrorKind::WouldBlock) =>
+                {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    };
+    #[cfg(not(windows))]
     let file = std::fs::OpenOptions::new()
         .create(true)
         .read(true)

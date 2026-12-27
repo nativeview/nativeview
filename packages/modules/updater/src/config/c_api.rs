@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(feature = "cabi")]
 use nativeview_abi::{NvHostStatus, NvModStatus};
 
 use crate::config::UpdaterRuntimeConfig;
@@ -40,6 +41,8 @@ pub fn set_embedded_config_json(raw: Option<&[u8]>) -> Result<(), UpdaterError> 
     *EMBEDDED_CONFIG_JSON
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = next;
+    #[cfg(feature = "ota")]
+    crate::ota::boot_tx::clear_native_boot_recovery_cache();
     Ok(())
 }
 
@@ -122,6 +125,7 @@ pub fn runtime_msix_appinstaller_uri() -> Option<String> {
 ///
 /// # Safety
 /// When `len > 0`, `ptr` must point to `len` readable UTF-8 bytes.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_updater_set_default_data_dir(ptr: *const u8, len: usize) -> i32 {
     if len == 0 {
@@ -149,6 +153,7 @@ pub unsafe extern "C" fn nv_updater_set_default_data_dir(ptr: *const u8, len: us
 ///
 /// # Safety
 /// When `len > 0`, `ptr` must point to `len` readable UTF-8 JSON bytes.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_updater_set_embedded_config_json(ptr: *const u8, len: usize) -> i32 {
     if len == 0 {
@@ -170,6 +175,7 @@ pub unsafe extern "C" fn nv_updater_set_embedded_config_json(ptr: *const u8, len
 ///
 /// # Safety
 /// Non-null output pointers must be valid for writes up to `out_cap`.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_updater_get_app_store_id(
     out_buf: *mut u8,
@@ -185,6 +191,7 @@ pub unsafe extern "C" fn nv_updater_get_app_store_id(
 ///
 /// # Safety
 /// Non-null output pointers must be valid for writes up to `out_cap`.
+#[cfg(feature = "cabi")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_updater_get_msix_appinstaller_uri(
     out_buf: *mut u8,
@@ -196,6 +203,7 @@ pub unsafe extern "C" fn nv_updater_get_msix_appinstaller_uri(
     unsafe { write_c_str_out(val.as_bytes(), out_buf, out_cap, out_len) }
 }
 
+#[cfg(feature = "cabi")]
 unsafe fn write_c_str_out(
     src: &[u8],
     out_buf: *mut u8,

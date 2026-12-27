@@ -267,19 +267,23 @@ fn windows_powershell_script_wraps_move_and_launch_in_recovery_try_catch() {
         .build_windows_detached_swap_script(&plan, 999, Path::new("C:\\App\\app.exe"))
         .unwrap();
 
-    let try_pos = ps.find("try { Set-NvPhase 'swapping'").expect("main swap try block");
-    let catch_pos = ps[try_pos..]
+    let swap_try_pos = ps.find("Set-NvPhase 'backing_up'").expect("swap try block");
+    let swap_catch_pos = ps[swap_try_pos..]
         .find("} catch {")
-        .map(|off| try_pos + off)
-        .expect("main swap catch block");
-    let start_pos = ps.find("$proc = Start-Process").expect("Start-Process inside try");
-    let watchdog_pos = ps.find("healthy.marker").expect("watchdog marker");
-    assert!(try_pos < start_pos && start_pos < catch_pos, "Start-Process must be inside try");
-    assert!(watchdog_pos < catch_pos, "watchdog must be inside try");
-    // Catch block restores backup and relaunches.
-    let catch_body = &ps[catch_pos..];
-    assert!(catch_body.contains("Move-Item -LiteralPath"));
-    assert!(catch_body.contains("Start-Process -FilePath"));
+        .map(|off| swap_try_pos + off)
+        .expect("swap catch block");
+    let swap_move_pos = ps[swap_try_pos..swap_catch_pos]
+        .find("Move-Item -LiteralPath")
+        .expect("Move-Item inside swap try");
+    assert!(swap_move_pos > 0);
+    let start_pos = ps.find("$proc = Start-Process").expect("Start-Process inside launch try");
+    let watchdog_pos = ps[start_pos..].find("healthy.marker").map(|off| start_pos + off).expect("watchdog marker");
+    let healthy_branch_pos = ps[watchdog_pos..].find("if ($healthy)").map(|off| watchdog_pos + off).expect("healthy branch outside rollback");
+    assert!(swap_catch_pos < start_pos && start_pos < watchdog_pos && watchdog_pos < healthy_branch_pos);
+    // Rollback recovery after healthy branch restores backup and relaunches.
+    let rollback_tail = &ps[healthy_branch_pos..];
+    assert!(rollback_tail.contains("Move-Item -LiteralPath"));
+    assert!(rollback_tail.contains("Start-Process -FilePath"));
 }
 
 #[test]

@@ -5,33 +5,54 @@
 //! BEFORE mutating `boot_attempts`, and enforces exact [`BootToken`] confirmation on
 //! `nv_updater_boot_mark_healthy` / `nv_updater_mark_healthy_token`.
 
+#[cfg(feature = "cabi")]
 use core::slice;
+#[cfg(feature = "cabi")]
 use std::path::Path;
+#[cfg(feature = "cabi")]
 use std::sync::Arc;
 
+#[cfg(feature = "cabi")]
 use nativeview_abi::{NvHostStatus, NvModStatus};
+#[cfg(feature = "cabi")]
 use nativeview_resources::AssetSourceChain;
 
-use crate::config::{UpdaterRuntimeConfig, resolve_canonical_ota_scope};
+#[cfg(feature = "cabi")]
+use crate::config::resolve_canonical_ota_scope;
+#[cfg(feature = "cabi")]
 use crate::error::updater_error_to_status;
-use crate::factory::reconcile_native_boot_before_ota;
+#[cfg(feature = "cabi")]
+use crate::native::swap::SwapReconcileResult;
+#[cfg(feature = "cabi")]
 use crate::ota::boot::{
     PreviewBootSlot, active_process_boot_token_for_root, latest_process_boot_binding,
 };
 pub use crate::ota::boot_tx::{
     NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
     NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
-    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_prepared_ota_boots, nv_updater_abort_ota_boot,
-    nv_updater_commit_ota_boot, nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
-    nv_updater_reconcile_native_boot,
+    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_native_boot_recovery_cache,
+    clear_prepared_ota_boots,
 };
+#[cfg(feature = "cabi")]
+pub use crate::ota::boot_tx::{
+    nv_updater_abort_ota_boot, nv_updater_commit_ota_boot, nv_updater_free_buffer,
+    nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
+    nv_updater_read_verified_ota_asset, nv_updater_reconcile_native_boot,
+    nv_updater_reconcile_native_boot_ex,
+};
+#[cfg(feature = "cabi")]
 use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, VerifiedSlotAssetSource};
+#[cfg(feature = "cabi")]
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
 
 /// Flag bit set in `out_flags` when the resolved boot slot is an OTA slot (rather than embedded).
 pub const NV_UPDATER_BOOT_FLAG_OTA_SLOT: u32 = 1 << 0;
 /// Flag bit set in `out_flags` when boot resolution automatically rolled back a failed slot.
 pub const NV_UPDATER_BOOT_FLAG_ROLLED_BACK: u32 = 1 << 1;
+
+#[cfg(feature = "cabi")]
+mod cabi_impl {
+use super::*;
 
 struct OutBuf {
     ptr: *mut u8,
@@ -191,38 +212,25 @@ unsafe fn resolve_into_c_buffers(mgr: &mut OtaSlotManager, out: &BootOutBuffers)
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
-    out_wasm_path_buf: *mut u8,
-    out_wasm_path_cap: usize,
-    out_wasm_path_len: *mut usize,
-    out_assets_dir_buf: *mut u8,
-    out_assets_dir_cap: usize,
-    out_assets_dir_len: *mut usize,
-    out_release_tag_buf: *mut u8,
-    out_release_tag_cap: usize,
-    out_release_tag_len: *mut usize,
-    out_slot_buf: *mut u8,
-    out_slot_cap: usize,
-    out_slot_len: *mut usize,
-    out_update_id_buf: *mut u8,
-    out_update_id_cap: usize,
-    out_update_id_len: *mut usize,
-    out_generation: *mut u64,
-    out_flags: *mut u32,
+    out_wasm_path_buf: *mut u8, out_wasm_path_cap: usize, out_wasm_path_len: *mut usize,
+    out_assets_dir_buf: *mut u8, out_assets_dir_cap: usize, out_assets_dir_len: *mut usize,
+    out_release_tag_buf: *mut u8, out_release_tag_cap: usize, out_release_tag_len: *mut usize,
+    out_slot_buf: *mut u8, out_slot_cap: usize, out_slot_len: *mut usize,
+    out_update_id_buf: *mut u8, out_update_id_cap: usize, out_update_id_len: *mut usize,
+    out_generation: *mut u64, out_flags: *mut u32,
 ) -> i32 {
-    let raw_cfg = match UpdaterRuntimeConfig::discover() {
-        Ok(Some(c)) => c,
+    let recovery = match crate::ota::boot_tx::reconcile_native_boot_cached() {
+        Ok(Some(r)) => r,
         Ok(None) => return NvModStatus::NotFound as i32,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let recovery = match reconcile_native_boot_before_ota(raw_cfg) {
-        Ok(r) => r,
-        Err(ref err) => return updater_error_to_status(err) as i32,
-    };
+    let allow_native_invalidation =
+        !matches!(recovery.outcome, SwapReconcileResult::AwaitingHealth { .. });
     let scope = match resolve_canonical_ota_scope(&recovery.effective_config) {
         Ok(s) => s,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let mut mgr = match OtaSlotManager::open_scoped(
+    let mut mgr = match OtaSlotManager::open_scoped_with_policy(
         &scope.data_dir,
         &scope.app_id,
         &scope.ota_channel,
@@ -230,6 +238,7 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
         scope.native_sequence,
         scope.native_artifact_sha256.clone(),
         &scope.native_fingerprint,
+        allow_native_invalidation,
     ) {
         Ok(m) => m,
         Err(ref err) => return updater_error_to_status(err) as i32,
@@ -255,18 +264,11 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
 /// and all non-null output pointers must be valid for writes up to their declared capacities.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
-    app_data_dir_ptr: *const u8,
-    app_data_dir_len: usize,
-    native_version_ptr: *const u8,
-    native_version_len: usize,
-    native_fingerprint_ptr: *const u8,
-    native_fingerprint_len: usize,
-    out_wasm_path_buf: *mut u8,
-    out_wasm_path_cap: usize,
-    out_wasm_path_len: *mut usize,
-    out_assets_dir_buf: *mut u8,
-    out_assets_dir_cap: usize,
-    out_assets_dir_len: *mut usize,
+    app_data_dir_ptr: *const u8, app_data_dir_len: usize,
+    native_version_ptr: *const u8, native_version_len: usize,
+    native_fingerprint_ptr: *const u8, native_fingerprint_len: usize,
+    out_wasm_path_buf: *mut u8, out_wasm_path_cap: usize, out_wasm_path_len: *mut usize,
+    out_assets_dir_buf: *mut u8, out_assets_dir_cap: usize, out_assets_dir_len: *mut usize,
     out_flags: *mut u32,
 ) -> i32 {
     // SAFETY: Forwarded C-ABI contract with null optional token output buffers.
@@ -290,25 +292,14 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_slot(
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nv_updater_boot_resolve_slot_token(
-    app_data_dir_ptr: *const u8,
-    app_data_dir_len: usize,
-    native_version_ptr: *const u8,
-    native_version_len: usize,
-    native_fingerprint_ptr: *const u8,
-    native_fingerprint_len: usize,
-    out_wasm_path_buf: *mut u8,
-    out_wasm_path_cap: usize,
-    out_wasm_path_len: *mut usize,
-    out_assets_dir_buf: *mut u8,
-    out_assets_dir_cap: usize,
-    out_assets_dir_len: *mut usize,
+    app_data_dir_ptr: *const u8, app_data_dir_len: usize,
+    native_version_ptr: *const u8, native_version_len: usize,
+    native_fingerprint_ptr: *const u8, native_fingerprint_len: usize,
+    out_wasm_path_buf: *mut u8, out_wasm_path_cap: usize, out_wasm_path_len: *mut usize,
+    out_assets_dir_buf: *mut u8, out_assets_dir_cap: usize, out_assets_dir_len: *mut usize,
     out_flags: *mut u32,
-    out_slot_buf: *mut u8,
-    out_slot_cap: usize,
-    out_slot_len: *mut usize,
-    out_update_id_buf: *mut u8,
-    out_update_id_cap: usize,
-    out_update_id_len: *mut usize,
+    out_slot_buf: *mut u8, out_slot_cap: usize, out_slot_len: *mut usize,
+    out_update_id_buf: *mut u8, out_update_id_cap: usize, out_update_id_len: *mut usize,
     out_generation: *mut u64,
 ) -> i32 {
     // SAFETY: Caller input pointer contract.
@@ -456,16 +447,11 @@ pub unsafe extern "C" fn nv_updater_mark_healthy(
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn nv_updater_mark_healthy_token(
-    app_data_dir_ptr: *const u8,
-    app_data_dir_len: usize,
-    native_version_ptr: *const u8,
-    native_version_len: usize,
-    native_fingerprint_ptr: *const u8,
-    native_fingerprint_len: usize,
-    slot_ptr: *const u8,
-    slot_len: usize,
-    update_id_ptr: *const u8,
-    update_id_len: usize,
+    app_data_dir_ptr: *const u8, app_data_dir_len: usize,
+    native_version_ptr: *const u8, native_version_len: usize,
+    native_fingerprint_ptr: *const u8, native_fingerprint_len: usize,
+    slot_ptr: *const u8, slot_len: usize,
+    update_id_ptr: *const u8, update_id_len: usize,
     generation: u64,
 ) -> i32 {
     // SAFETY: Caller input pointer contract.
@@ -628,3 +614,13 @@ unsafe fn write_out_bytes(src: &[u8], out_buf: *mut u8, out_cap: usize, out_len:
     unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), out_buf, src.len()); }
     Ok(())
 }
+}
+
+#[cfg(feature = "cabi")]
+pub use cabi_impl::{
+    nv_updater_activate_boot_assets, nv_updater_active_ota_release_tag,
+    nv_updater_boot_expected_digests, nv_updater_boot_mark_healthy,
+    nv_updater_boot_resolve_from_config, nv_updater_boot_resolve_slot,
+    nv_updater_boot_resolve_slot_token, nv_updater_boot_rollback, nv_updater_mark_healthy,
+    nv_updater_mark_healthy_token,
+};

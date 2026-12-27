@@ -51,6 +51,7 @@ pub struct OtaSlotManager {
     pub(super) root: PathBuf,
     pub(super) state: SlotState,
     invalidated_on_open: bool,
+    preserve_disk_state: bool,
     pub(super) bound_boot_token: Option<BootToken>,
 }
 
@@ -97,13 +98,44 @@ impl OtaSlotManager {
         native_artifact_sha256: Option<String>,
         native_build_fingerprint: &str,
     ) -> Result<Self, UpdaterError> {
+        Self::open_scoped_with_policy(
+            root_dir,
+            app_id,
+            channel,
+            native_version,
+            native_sequence,
+            native_artifact_sha256,
+            native_build_fingerprint,
+            true,
+        )
+    }
+
+    /// Like [`Self::open_scoped`], controlling whether a native version/fingerprint mismatch is
+    /// allowed to invalidate on-disk OTA slots.
+    ///
+    /// When `allow_native_invalidation == false` (e.g. while a newly swapped native release is in
+    /// `SwapReconcileResult::AwaitingHealth`), mismatched previous-release OTA slots and
+    /// `state.json` are left completely untouched on disk so they survive intact if the native
+    /// update crashes and rolls back; the returned manager runs in-memory with empty slots
+    /// (booting the embedded bundle).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_scoped_with_policy(
+        root_dir: impl AsRef<Path>,
+        app_id: &str,
+        channel: &str,
+        native_version: &str,
+        native_sequence: u64,
+        native_artifact_sha256: Option<String>,
+        native_build_fingerprint: &str,
+        allow_native_invalidation: bool,
+    ) -> Result<Self, UpdaterError> {
         let root = root_dir.as_ref().to_path_buf();
         ensure_layout(&root)?;
         let _lock = StateFileLock::acquire(&root)?;
         let default_channel = if channel.is_empty() { "stable" } else { channel };
 
         let loaded = load_state_with_backup(&root)?;
-        let (state, invalidated) = match loaded {
+        let (state, invalidated, preserve_disk_state) = match loaded {
             Some(mut existing)
                 if existing.native_build_fingerprint == native_build_fingerprint
                     && existing.native_version == native_version
@@ -134,10 +166,21 @@ impl OtaSlotManager {
                     existing.native_artifact_sha256 = native_artifact_sha256;
                     changed = true;
                 }
-                if changed {
+                if changed && allow_native_invalidation {
                     persist_state_atomic(&root, &existing)?;
                 }
-                (existing, false)
+                (existing, false, false)
+            }
+            Some(_) if !allow_native_invalidation => {
+                let fresh = SlotState::fresh(
+                    app_id,
+                    default_channel,
+                    native_version,
+                    native_sequence,
+                    native_artifact_sha256,
+                    native_build_fingerprint,
+                );
+                (fresh, false, true)
             }
             Some(_) => {
                 clear_dir_contents(&root.join("slots/a"))?;
@@ -153,7 +196,7 @@ impl OtaSlotManager {
                     native_build_fingerprint,
                 );
                 persist_state_atomic(&root, &fresh)?;
-                (fresh, true)
+                (fresh, true, false)
             }
             None => {
                 let fresh = SlotState::fresh(
@@ -164,8 +207,10 @@ impl OtaSlotManager {
                     native_artifact_sha256,
                     native_build_fingerprint,
                 );
-                persist_state_atomic(&root, &fresh)?;
-                (fresh, false)
+                if allow_native_invalidation {
+                    persist_state_atomic(&root, &fresh)?;
+                }
+                (fresh, false, !allow_native_invalidation)
             }
         };
 
@@ -173,6 +218,7 @@ impl OtaSlotManager {
             root,
             state,
             invalidated_on_open: invalidated,
+            preserve_disk_state,
             bound_boot_token: None,
         })
     }
@@ -239,6 +285,12 @@ impl OtaSlotManager {
         native_sequence: u64,
         native_artifact_sha256: Option<String>,
     ) -> Result<(), UpdaterError> {
+        if self.preserve_disk_state {
+            self.state.native_version = native_version.to_owned();
+            self.state.native_sequence = native_sequence;
+            self.state.native_artifact_sha256 = native_artifact_sha256;
+            return Ok(());
+        }
         let _lock = StateFileLock::acquire(&self.root)?;
         self.reload_locked()?;
         self.state.native_version = native_version.to_owned();
@@ -340,6 +392,11 @@ impl OtaSlotManager {
         expected_assets_manifest_sha256: Option<&str>,
         assets: &[(&str, &[u8])],
     ) -> Result<SlotId, UpdaterError> {
+        if self.preserve_disk_state {
+            return Err(UpdaterError::StateError(
+                "cannot stage OTA bundle while native update awaits health confirmation".into(),
+            ));
+        }
         let _lock = StateFileLock::acquire(&self.root)?;
         self.reload_locked()?;
 
@@ -424,6 +481,9 @@ impl OtaSlotManager {
     }
 
     pub(super) fn reload_locked(&mut self) -> Result<(), UpdaterError> {
+        if self.preserve_disk_state {
+            return Ok(());
+        }
         if let Some(fresh) = load_state_with_backup(&self.root)? {
             self.state = fresh;
         }
