@@ -127,7 +127,12 @@ pub use compositor::{MotionDriver, MotionValueHook};
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };
-pub use choreography::{stagger, StaggerFrom, StaggerSpec, Timeline, TimelineSegment};
+pub use choreography::{
+    stagger, FlightLaunch, FlightPoint, FlightSlot, StaggerFrom, StaggerSpec, TargetFlightPool,
+    TargetFlightSpec, Timeline, TimelineSegment,
+};
+#[cfg(feature = "view")]
+pub use choreography::{target_flight_overlay, use_target_flight};
 pub use drag::{DragAxis, DragBounds, DragConfig, DragController, DragState, DEFAULT_ELASTIC_VIEWPORT};
 #[cfg(feature = "gestures")]
 pub use drag::{EdgeSwipeScrubConfig, EdgeSwipeScrubController};

@@ -180,3 +180,46 @@ fn engine_node_and_rect_channels_step_and_retarget_allocate_nothing() {
     assert_eq!(nodes[0].overlay(a), a);
     assert_eq!(allocs, 0, "engine channel retarget/step/overlay must not allocate");
 }
+
+#[test]
+fn target_flight_pool_launch_and_ticks_allocate_nothing() {
+    use nativeview_motion::{FlightLaunch, FlightPoint, MotionValues, TargetFlightPool, TargetFlightSpec};
+
+    let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+    assert!(probe >= 1, "CountingAlloc must observe allocations");
+
+    let values = MotionValues::new();
+    let pool = TargetFlightPool::new(values, 8, TargetFlightSpec::pop_and_fly());
+
+    // Warm one full launch + tick cycle so arena scratch buffers are at steady capacity.
+    pool.launch(FlightLaunch::new(FlightPoint::new(100.0, 240.0), FlightPoint::new(340.0, 420.0)));
+    for _ in 0..10 {
+        values.tick(1.0 / 120.0);
+    }
+
+    let (launches, allocs) = count_allocs(|| {
+        let mut count = 0u32;
+        for i in 0..32u32 {
+            // Exercise diagonal arcs, near-vertical bow, and reduced-motion launches across wraparounds.
+            let target = match i % 3 {
+                0 => FlightPoint::new(340.0, 420.0),
+                1 => FlightPoint::new(104.0, 460.0), // near-vertical bow
+                _ => FlightPoint::new(40.0, 80.0),   // up-left arc
+            };
+            let mut launch = FlightLaunch::new(FlightPoint::new(100.0, 240.0), target);
+            if i % 7 == 0 {
+                launch = launch.with_reduced_motion(true);
+            }
+            let id = pool.launch(launch);
+            assert!(id > 0);
+            count += 1;
+            for _ in 0..4 {
+                values.tick(1.0 / 120.0);
+            }
+        }
+        while values.tick(1.0 / 120.0) {}
+        count
+    });
+    assert_eq!(launches, 32);
+    assert_eq!(allocs, 0, "steady-state TargetFlightPool::launch and MotionValues::tick must allocate 0 bytes");
+}

@@ -75,6 +75,7 @@ fn main() {
 - **Presence & FLIP projection**: `Presence` (`Sync`, `Wait`, `PopLayout`) with `.entering(...)` / `.exiting(...)` presets, `.layout()` / `.layout_position()` / `.layout_preserve_aspect()`, and shared-element flights via `LayoutGroup` + `.layout_id(...)`.
 - **Zero-rerender motion values, drag & timelines**: `MotionValue`s (`use_motion_value`, `use_spring`, `use_derived_scalar`, `use_derived_color`), composable `with_spring` / `with_timing` / `with_decay` / `with_sequence` / `with_repeat` / `with_clamp`, `DragConfig` / `DragController` with rubber-band bounds and snap detents, and `Timeline` + `stagger`.
 - **Animated numbers for content**: `use_animated_signal(initial, animation)` is a signal that takes a new value every frame, for content that is drawn or written from a number, such as an arc, a counter, or a size. Where a `MotionValue` fits (position, opacity, color), prefer it: it never runs your view code.
+- **Target flight choreography**: `TargetFlightPool` and `use_target_flight` drive pooled pop, apex hover, curved arc flights, and arrival callbacks without view re-renders. Mount `target_flight_overlay` over a container to render concurrent flying tokens across reduced-motion and slow-motion playback.
 - **Reduced motion & deterministic stepping**: `MotionPreference::Reduce`, `ReducedMotionBehavior`, `ReducedMotionSharedMode`, and headless `tick(dt_s)` stepping with zero window or GPU dependency.
 
 ## Supported Platforms
