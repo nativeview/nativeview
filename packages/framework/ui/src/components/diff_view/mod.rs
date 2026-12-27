@@ -10,5 +10,5 @@ pub use engine::{
     compute_inline_diff, compute_line_diff, CollapsedRange, DiffBlock, DiffDocument, DiffHunk,
     DiffRow, DiffRowKind, DiffStats, InlineDiffSegment,
 };
-pub use state::{use_diff_view, DiffViewHandle, DiffViewMode, DiffViewState};
+pub use state::{use_diff_view, DiffViewHandle, DiffViewLabels, DiffViewMode, DiffViewState};
 pub use view::DiffView;
