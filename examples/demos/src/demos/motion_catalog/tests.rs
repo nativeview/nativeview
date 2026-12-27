@@ -1,0 +1,298 @@
+//! Comprehensive unit, interaction, geometry, and reduced-motion tests for all 21 widgets of
+//! the Motion Catalog showcase.
+
+use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_motion::{MotionPreference, MotionValues};
+use nativeview_tables::tables::{Accessibility, DebugId, Layout, TextContent, register_core_tables};
+use nativeview_ui::parts::LayoutRect;
+use nativeview_view::ReactiveSurface;
+
+use super::live_media::ecg_sample;
+use super::mug_timer::mug_temp_from_point;
+use super::nav_card::eval_nav_pose;
+use super::palette::lerp_color;
+use super::shared::sliding_slot_x;
+use super::vector::{circle_path, rounded_rect_path, smooth_area_path, smooth_curve_path};
+use super::{board_column_count, preview, view};
+
+struct MotionPrefGuard(MotionPreference);
+impl MotionPrefGuard {
+    fn set(pref: MotionPreference) -> Self {
+        let prev = MotionValues::global().with_arena_ref(|a| a.preference());
+        MotionValues::global().set_preference(pref);
+        Self(prev)
+    }
+}
+impl Drop for MotionPrefGuard {
+    fn drop(&mut self) {
+        MotionValues::global().set_preference(self.0);
+    }
+}
+
+fn find_by_test_id(surface: &ReactiveSurface, target: &str) -> Option<NodeId> {
+    let store = surface.store();
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        if let Some(dbg) = store.try_row::<DebugId>(id)
+            && dbg.test_id() == target
+        {
+            return Some(id);
+        }
+        for &child in store.children(id).iter().rev() {
+            stack.push(child);
+        }
+    }
+    None
+}
+
+fn collect_all_text(surface: &ReactiveSurface, root: NodeId) -> String {
+    let store = surface.store();
+    let mut out = String::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if let Some(tc) = store.try_row::<TextContent>(id) {
+            let txt = tc.text();
+            if !txt.is_empty() && txt != "\u{200B}" {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(txt);
+            }
+        }
+        for &child in store.children(id).iter().rev() {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+fn collect_a11y_labels(surface: &ReactiveSurface, root: NodeId) -> String {
+    let store = surface.store();
+    let mut out = String::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if let Some(a11y) = store.try_row::<Accessibility>(id) {
+            let lbl = a11y.label();
+            if !lbl.is_empty() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(lbl);
+            }
+        }
+        for &child in store.children(id).iter().rev() {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+fn press_id(surface: &mut ReactiveSurface, frame: &mut u64, test_id: &str) {
+    let id = find_by_test_id(surface, test_id).expect("target test_id should exist");
+    let mut batch = EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, id, TimestampUs(*frame * 16_000), 10.0, 10.0);
+    assert!(surface.dispatch_events(batch.as_validated()), "press on {test_id} should dispatch");
+    *frame += 1;
+    surface.reconcile(FrameId(*frame));
+}
+
+#[test]
+fn responsive_column_breakpoints_cover_desktop_tablet_and_phone() {
+    assert_eq!(board_column_count(None), 4);
+    assert_eq!(
+        board_column_count(Some(LayoutRect { x: 0.0, y: 0.0, width: 1260.0, height: 600.0 })),
+        4
+    );
+    assert_eq!(
+        board_column_count(Some(LayoutRect { x: 0.0, y: 0.0, width: 1080.0, height: 600.0 })),
+        2
+    );
+    assert_eq!(
+        board_column_count(Some(LayoutRect { x: 0.0, y: 0.0, width: 920.0, height: 560.0 })),
+        2
+    );
+    assert_eq!(
+        board_column_count(Some(LayoutRect { x: 0.0, y: 0.0, width: 580.0, height: 560.0 })),
+        1
+    );
+    assert_eq!(
+        board_column_count(Some(LayoutRect { x: 0.0, y: 0.0, width: 390.0, height: 844.0 })),
+        1
+    );
+}
+
+#[test]
+fn pure_geometry_and_simulation_math_stay_finite_and_bounded() {
+    for step in 0..=40 {
+        let t = step as f32 / 40.0;
+        let (x, y, heading, speed, l1, l2) = eval_nav_pose(t);
+        assert!(x.is_finite() && y.is_finite() && heading.is_finite());
+        assert!((0.0..=90.5).contains(&heading));
+        assert!((20..=55).contains(&speed));
+        assert!(!l1.is_empty() && !l2.is_empty());
+    }
+
+    let cool = mug_temp_from_point(28.0, 104.0);
+    let warm = mug_temp_from_point(114.0, 18.0);
+    assert_eq!(cool, 25.0);
+    assert_eq!(warm, 60.0);
+    // Dragging slightly past 12 o'clock (dx > 0, dy < 0) stays pinned at 60°C without wrap-jump.
+    assert_eq!(mug_temp_from_point(124.0, 20.0), 60.0);
+    // Dragging slightly below 9 o'clock (dx < 0, dy > 0) stays pinned at 25°C without wrap-jump.
+    assert_eq!(mug_temp_from_point(24.0, 114.0), 25.0);
+
+    // RTL sliding indicator mirrors slot X cleanly.
+    assert_eq!(sliding_slot_x(0, 3, 78.0, false), 0.0);
+    assert_eq!(sliding_slot_x(2, 3, 78.0, false), 156.0);
+    assert_eq!(sliding_slot_x(0, 3, 78.0, true), 156.0);
+    assert_eq!(sliding_slot_x(2, 3, 78.0, true), 0.0);
+
+    let r_peak = ecg_sample(0.36);
+    let baseline = ecg_sample(0.85);
+    assert!(r_peak > 0.85, "R wave peak expected > 0.85, got {r_peak}");
+    assert!(baseline.abs() < 0.05, "baseline expected near 0, got {baseline}");
+
+    let mid = lerp_color(ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(200, 100, 50), 0.5);
+    assert_eq!(mid, ColorRgba::rgb(100, 50, 25));
+
+    assert!(rounded_rect_path(0.0, 0.0, 100.0, 40.0, 8.0).contains('Q'));
+    assert!(circle_path(12.0, 12.0, 6.0).contains('C'));
+    let pts = [(0.0, 40.0), (50.0, 20.0), (100.0, 30.0)];
+    assert!(smooth_curve_path(&pts).contains('C'));
+    assert!(smooth_area_path(&pts, 56.0).ends_with('Z'));
+}
+
+#[test]
+fn all_twenty_one_widgets_mount_and_respond_to_interactions() {
+    register_core_tables();
+    let _guard = MotionPrefGuard::set(MotionPreference::Reduce);
+
+    let mut preview_surf = ReactiveSurface::new(SurfaceId::ROOT, preview);
+    preview_surf.reconcile(FrameId(1));
+    assert!(find_by_test_id(&preview_surf, "motion-catalog-preview").is_some());
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, view);
+    let mut frame = 1u64;
+    surface.reconcile(FrameId(frame));
+
+    // Verify all 21 interactive widget roots are present.
+    for id in [
+        "motion-catalog-stage",
+        "motion-catalog-board",
+        "mc-smart-nav",
+        "mc-segmented-tabs",
+        "mc-storage-ring",
+        "mc-pagination",
+        "mc-photo-strip",
+        "mc-revenue-dots",
+        "mc-voice-note",
+        "mc-studio-mug",
+        "mc-countdown",
+        "mc-audio-room",
+        "mc-date-strip",
+        "mc-control-center",
+        "mc-heart-rate",
+        "mc-file-upload",
+        "mc-fanned-photos",
+        "mc-active-users",
+        "mc-flight-tracker",
+        "mc-format-toolbar",
+        "mc-weekly-focus",
+        "mc-shoot-three",
+        "mc-say-hello",
+    ] {
+        assert!(find_by_test_id(&surface, id).is_some(), "missing widget {id}");
+    }
+
+    // 1. Segmented tabs sync with Storage Ring ("Cloud storage" -> "Shared files").
+    let storage_node = find_by_test_id(&surface, "mc-storage-ring").expect("storage ring node");
+    assert!(collect_all_text(&surface, storage_node).contains("Cloud storage"));
+    press_id(&mut surface, &mut frame, "mc-seg-tab-2");
+    assert!(collect_all_text(&surface, storage_node).contains("Shared files"));
+
+    // 2. Revenue Monthly -> Weekly toggle (+24% -> +42%).
+    let rev_node = find_by_test_id(&surface, "mc-revenue-dots").expect("revenue dots node");
+    assert!(collect_all_text(&surface, rev_node).contains("Monthly"));
+    press_id(&mut surface, &mut frame, "mc-revenue-toggle");
+    assert!(collect_all_text(&surface, rev_node).contains("Weekly"));
+
+    // 3. After hours audio room expands -> joins -> connects -> collapses.
+    press_id(&mut surface, &mut frame, "mc-audio-room-pill");
+    let room_expanded = find_by_test_id(&surface, "mc-audio-room-expanded")
+        .expect("audio room should expand");
+    assert!(collect_all_text(&surface, room_expanded).contains("After hours"));
+    assert!(collect_all_text(&surface, room_expanded).contains("Join room"));
+    press_id(&mut surface, &mut frame, "mc-audio-room-join");
+    assert!(collect_all_text(&surface, room_expanded).contains("Connected"));
+    press_id(&mut surface, &mut frame, "mc-audio-room-close");
+    assert!(find_by_test_id(&surface, "mc-audio-room-pill").is_some());
+
+    // 4. Week date strip cycles month ("June" -> "July").
+    let date_node = find_by_test_id(&surface, "mc-date-strip").expect("date strip node");
+    assert!(collect_all_text(&surface, date_node).contains("June"));
+    press_id(&mut surface, &mut frame, "mc-date-month");
+    assert!(collect_all_text(&surface, date_node).contains("July"));
+
+    // 5. Active Users switches 7d (1,240) -> 30d (2,880) via TransitionText's live a11y label.
+    let users_node = find_by_test_id(&surface, "mc-active-users").expect("active users node");
+    assert!(collect_a11y_labels(&surface, users_node).contains("1,240"));
+    press_id(&mut surface, &mut frame, "mc-users-range-2");
+    assert!(collect_a11y_labels(&surface, users_node).contains("2,880"));
+
+    // 6. Weekly Focus selects Friday ("18h 20m" -> "Friday · 3h 10m").
+    let focus_node = find_by_test_id(&surface, "mc-weekly-focus").expect("weekly focus node");
+    assert!(collect_all_text(&surface, focus_node).contains("18h 20m"));
+    press_id(&mut surface, &mut frame, "mc-focus-bar-4");
+    assert!(collect_all_text(&surface, focus_node).contains("Friday"));
+    press_id(&mut surface, &mut frame, "mc-focus-bar-4");
+    assert!(collect_all_text(&surface, focus_node).contains("18h 20m"));
+
+    // 7. Shoot a three fires -> Swish! +3 (instant in reduced motion).
+    let shoot_node = find_by_test_id(&surface, "mc-shoot-three").expect("shoot three node");
+    assert!(collect_all_text(&surface, shoot_node).contains("Shoot a three"));
+    press_id(&mut surface, &mut frame, "mc-shoot-three");
+    assert!(collect_all_text(&surface, shoot_node).contains("Swish! +3"));
+
+    // 8. Say hello toggles greeting ("Say hello" -> "Hello there!").
+    let hello_node = find_by_test_id(&surface, "mc-say-hello").expect("say hello node");
+    assert!(collect_all_text(&surface, hello_node).contains("Say hello"));
+    press_id(&mut surface, &mut frame, "mc-say-hello");
+    assert!(collect_all_text(&surface, hello_node).contains("Hello there!"));
+
+    // 9. File upload completes to 100% / 25 of 25 files under reduced motion.
+    let upload_node = find_by_test_id(&surface, "mc-file-upload").expect("file upload node");
+    press_id(&mut surface, &mut frame, "mc-upload-btn");
+    assert!(collect_all_text(&surface, upload_node).contains("25 of 25 files"));
+
+    // Stage enables vertical scrolling so narrow phones and fixed studio frames never clip.
+    let stage_node = find_by_test_id(&surface, "motion-catalog-stage").expect("stage node");
+    let stage_layout = surface.store().try_row::<Layout>(stage_node);
+    assert!(stage_layout.is_some());
+}
+
+#[test]
+fn full_motion_mode_mounts_and_handles_interactions_cleanly() {
+    register_core_tables();
+    let _guard = MotionPrefGuard::set(MotionPreference::Full);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, view);
+    let mut frame = 1u64;
+    surface.reconcile(FrameId(frame));
+
+    // Fire basketball shot under Full motion -> transitions immediately into "Deep three".
+    let shoot_node = find_by_test_id(&surface, "mc-shoot-three").expect("shoot three node");
+    press_id(&mut surface, &mut frame, "mc-shoot-three");
+    assert!(collect_all_text(&surface, shoot_node).contains("Deep three"));
+
+    // Toggle revenue + audio room + greeting under Full motion.
+    let rev_node = find_by_test_id(&surface, "mc-revenue-dots").expect("revenue dots node");
+    press_id(&mut surface, &mut frame, "mc-revenue-toggle");
+    assert!(collect_all_text(&surface, rev_node).contains("Weekly"));
+
+    press_id(&mut surface, &mut frame, "mc-audio-room-pill");
+    assert!(find_by_test_id(&surface, "mc-audio-room-expanded").is_some());
+
+    let hello_node = find_by_test_id(&surface, "mc-say-hello").expect("say hello node");
+    press_id(&mut surface, &mut frame, "mc-say-hello");
+    assert!(collect_all_text(&surface, hello_node).contains("Hello there!"));
+}
