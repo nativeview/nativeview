@@ -110,10 +110,12 @@ impl SliverController {
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
             persisted_scroll,
         };
-        Self {
-            engine: StoredValue::new(eng),
-            signals,
-        }
+        let ctrl = Self { engine: StoredValue::new(eng), signals };
+        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), move || {
+            let max = ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get());
+            ((0.0, ctrl.scroll_offset().get()), (0.0, max))
+        }, move |_, offset| ctrl.scroll_to_offset(offset));
+        ctrl
     }
 
     /// Shorthand creating a controller along `axis` with default settings.

@@ -13,6 +13,10 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
     #[doc(hidden)]
     const QUERY: __private::QueryNames = __private::QueryNames(&[]);
 
+    /// Whether this route omits a valid default-valued query field from its URL.
+    #[doc(hidden)]
+    fn is_query_default(&self, _name: &str, _value: &str) -> bool { false }
+
     /// Parses a normalized path (without `?query`/`#fragment`) and its [`QueryParams`] into a route.
     fn parse_path(path: &str, query: &QueryParams) -> Option<Self>;
 

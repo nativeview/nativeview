@@ -93,10 +93,12 @@ impl VirtualListController {
             sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
             persisted_anchor,
         };
-        Self {
-            engine: StoredValue::new(engine_val),
-            signals,
-        }
+        let ctrl = Self { engine: StoredValue::new(engine_val), signals };
+        nativeview_view::ScrollMemory::bind(persisted_anchor.persistent_key(), move || {
+            let max = ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get());
+            ((0.0, ctrl.scroll_offset().get()), (0.0, max))
+        }, move |_, offset| ctrl.scroll_to_offset(offset));
+        ctrl
     }
 
     /// Currently mounted visible item index range (including overscan).

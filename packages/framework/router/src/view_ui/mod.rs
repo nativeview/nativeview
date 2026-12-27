@@ -38,7 +38,7 @@ pub use hero_transition::Hero;
 pub use nav::{
     try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab, use_can_pop_sync,
     use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator,
-    use_url_state, LeaveAttempt, Navigator, OpenLinkError, RoutePart, TabNavigator, UrlState,
+    use_search_param, SearchParam, use_url_state, LeaveAttempt, Navigator, OpenLinkError, RoutePart, TabNavigator, UrlState,
 };
 pub use retention::NestedOutlet;
 pub use retention::{RetentionPolicy, DEFAULT_KEEP_STACK_MAX_ALIVE};
@@ -80,7 +80,7 @@ pub mod prelude {
         lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
         use_active_modal, use_active_tab, use_back_gesture_state, use_can_pop_sync,
-        use_hero_registry, use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_url_state,
+        use_hero_registry, use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator, use_search_param, SearchParam, use_url_state,
         BackGestureState, Hero, HeroRegistry, LeaveAttempt, Link, ModalHost, NavDriver, Navigator, NestedOutlet, OpenLinkError, Outlet,
         RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState, WebHistoryNavDriver,
     };

@@ -234,6 +234,11 @@ impl QueryParams {
         self.entries.push((key.into(), value.into()));
     }
 
+    /// Removes all occurrences of a field without reordering other fields.
+    pub fn remove(&mut self, key: &str) {
+        self.entries.retain(|(name, _)| name != key);
+    }
+
     /// Replaces the first matching `key`, or appends if absent.
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();

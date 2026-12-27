@@ -341,6 +341,54 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         Ok(Plan { edit, entry, action, hops, redirected, tab, position: None, arrived: None, again: step })
     }
 
+    pub(crate) fn restore_tab(&mut self, tab: T, route: R) {
+        let Some(&target) = self.index_by_key.get(&tab) else { return };
+        let Ok((route, _)) = self.guards.evaluate(Some(self.current_route()), route, NavigationAction::DeepLink).into_result() else {
+            return;
+        };
+        self.active_index = target;
+        let _ = self.tabs[target].stack.replace(route);
+    }
+
+    pub(crate) fn resume_tabs(&mut self, first_id: u64, identity: Option<(u64, Vec<u64>)>) {
+        let restored = identity.as_ref().map_or(0, |(id, _)| *id);
+        let mut next = first_id.max(restored).max(self.next_entry_id).saturating_add(1);
+        let active = &mut self.tabs[self.active_index].stack;
+        active.resume_current(next, identity);
+        next = next.max(active.current().entry_id.saturating_add(1));
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if index != self.active_index {
+                tab.stack.resume_current(next, None);
+                next = tab.stack.current().entry_id.saturating_add(1);
+            }
+        }
+        self.next_entry_id = next;
+    }
+
+    /// A browser visit moves the cursor of its own stack. Resolve guards from the
+    /// currently shown screen, even when the target belongs to a different tab.
+    pub(crate) fn visit_tab(
+        &mut self, tab: T, visit: crate::Visit<R>, action: NavigationAction,
+    ) -> Result<Plan<R>, NavigationError> {
+        let tab = *self.index_by_key.get(&tab).ok_or(NavigationError::UnknownTab)?;
+        let mut planner = Planner {
+            guards: &self.guards,
+            #[cfg(feature = "devtools")]
+            event_log: &mut self.event_log,
+            next_id: self.next_entry_id,
+        };
+        let stack = &self.tabs[tab].stack;
+        let mut plan = planner.reach_entry(&self.tabs[self.active_index].stack.current().route, visit.entry.clone(), action)?;
+        plan.edit = match stack.entries().iter().position(|e| e.entry_id == visit.entry.entry_id) {
+            Some(index) => Edit::Move { index, truncate: false },
+            None => Edit::Insert { index: stack.entries().partition_point(|e| e.entry_id < visit.entry.entry_id) },
+        };
+        plan.tab = tab;
+        plan.position = visit.position;
+        plan.again = Step::Visit(visit);
+        Ok(plan)
+    }
+
     /// Carries out a plan made for the tabs as they are.
     pub fn commit(&mut self, plan: Plan<R>) -> NavigationTransition<R> {
         #[cfg(feature = "devtools")]

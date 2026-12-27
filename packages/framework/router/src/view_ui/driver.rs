@@ -84,8 +84,15 @@ pub trait NavDriver<R: Routable> {
         None
     }
 
+    /// Browser history for the shared mount and teardown hooks.
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    fn history_backend(&mut self) -> Option<&mut dyn HistoryBackend> { None }
+
     /// Releases any platform listeners (e.g. `wasm32` `window` `"popstate"`) on router scope dispose.
-    fn teardown(&mut self) {}
+    fn teardown(&mut self) {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+        if let Some(backend) = self.history_backend() { backend.unlisten(); }
+    }
 
     /// Returns a cloned snapshot of history entries for DevTools inspection (`devtools` feature).
     #[cfg(feature = "devtools")]
@@ -277,7 +284,13 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     fn route_of(&self, link: &str) -> Option<R> {
         self.adapter.route_of(link)
     }
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    fn history_backend(&mut self) -> Option<&mut dyn HistoryBackend> {
+        Some(self.adapter.backend_mut())
+    }
     fn teardown(&mut self) {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+        self.adapter.backend_mut().unlisten();
         if let Some(f) = self.on_teardown.take() {
             f(&mut self.adapter);
         }
@@ -304,16 +317,20 @@ impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> 
     }
 }
 
-pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable>(
+pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend>(
     pub(crate) Rc<RefCell<TabRouterState<T, R>>>,
+    pub(crate) Option<crate::web::TabHistory<T, R, H>>,
 );
 
-impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver<T, R> {
+impl<T: Copy + Eq + Ord + 'static, R: Routable, H: HistoryBackend> NavDriver<R> for SharedTabDriver<T, R, H> {
     fn current_entry(&self) -> RouteEntry<R> {
         self.0.borrow().current().clone()
     }
     fn entry_at(&self, delta: isize) -> Option<RouteEntry<R>> {
-        self.0.borrow().active_stack().entry_at(delta).cloned()
+        match &self.1 {
+            Some(history) => history.entry_at(delta).cloned(),
+            None => self.0.borrow().active_stack().entry_at(delta).cloned(),
+        }
     }
     fn retained_tab_views(&self) -> Vec<ViewId> {
         self.0.borrow().tab_current_views()
@@ -328,22 +345,59 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver
         self.0.borrow().depth()
     }
     fn can_go_back(&self) -> bool {
-        self.0.borrow().can_go_back()
+        self.1.as_ref().is_some_and(|h| h.adapter.has_earlier_entry()) || self.0.borrow().can_go_back()
     }
     fn can_pop_sync(&self) -> bool {
-        self.0.borrow().can_pop_sync()
+        let tabs = self.0.borrow();
+        if let Some(h) = &self.1 && h.adapter.has_earlier_entry() && !tabs.has_modal() {
+            return h.entry_at(-1).is_none_or(|e| tabs.guards().evaluate(
+                Some(tabs.current_route()), e.route.clone(), crate::NavigationAction::Pop,
+            ).into_result().is_ok());
+        }
+        tabs.can_pop_sync()
     }
     fn can_go_forward(&self) -> bool {
-        self.0.borrow().can_go_forward()
+        self.1.as_ref().map_or_else(|| self.0.borrow().can_go_forward(), |h| h.adapter.has_later_entry())
     }
     fn snapshot(&self) -> NavigationTransition<R> {
-        self.0.borrow().snapshot()
+        let mut snapshot = self.0.borrow().snapshot();
+        snapshot.can_go_back = self.can_go_back();
+        snapshot.can_go_forward = self.can_go_forward();
+        snapshot
     }
     fn plan(&mut self, step: Step<R>) -> Result<Plan<R>, NavigationError> {
-        self.0.borrow_mut().plan(step)
+        let mut tabs = self.0.borrow_mut();
+        match &self.1 {
+            Some(history) => history.plan(&mut tabs, step),
+            None => tabs.plan(step),
+        }
     }
     fn commit(&mut self, plan: Plan<R>) -> NavigationTransition<R> {
-        self.0.borrow_mut().commit(plan)
+        let mut tabs = self.0.borrow_mut();
+        match &mut self.1 {
+            Some(history) => history.commit(&mut tabs, plan),
+            None => tabs.commit(plan),
+        }
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    fn history_backend(&mut self) -> Option<&mut dyn HistoryBackend> {
+        Some(self.1.as_mut()?.adapter.backend_mut())
+    }
+    fn plan_arrival(&mut self) -> Option<Result<Plan<R>, NavigationError>> {
+        self.1.as_mut()?.arrival(&mut self.0.borrow_mut())
+    }
+    fn refuse(&mut self, plan: &Plan<R>) {
+        if let Some(history) = &mut self.1 { history.adapter.refuse(plan); }
+    }
+    fn href_for(&self, route: &R) -> String {
+        self.1.as_ref().map_or_else(|| route.to_path(), |h| h.adapter.href_for(route))
+    }
+    fn url_for(&self, route: &R) -> Option<String> {
+        let adapter = &self.1.as_ref()?.adapter;
+        Some(adapter.backend().origin()? + &adapter.href_for(route))
+    }
+    fn route_of(&self, link: &str) -> Option<R> {
+        self.1.as_ref()?.adapter.route_of(link)
     }
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) -> GuardId {
         self.0.borrow_mut().add_guard(BoxedGuard(guard))

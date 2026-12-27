@@ -28,7 +28,7 @@ use super::driver::{NavDriver, SharedDriver};
 pub use leave::{use_leave_guard, use_leave_guard_while, LeaveAttempt};
 pub(crate) use leave::{CurrentView, LeaveGuards, Leaving};
 pub(crate) use scope::{try_use_route_scope, Destination, RouteOps, RouteScope};
-pub use scope::{use_params, use_route, use_url_state, RoutePart, UrlState};
+pub use scope::{use_params, use_route, use_search_param, SearchParam, use_url_state, RoutePart, UrlState};
 pub(crate) use scroll::ScrollHistory;
 pub use tabs::{try_use_tab_navigator, use_active_tab, use_tab_navigator, TabNavigator};
 
@@ -53,6 +53,7 @@ struct Shared<R> {
 pub struct Navigator<R: Routable> {
     pub(crate) driver: LocalSignal<SharedDriver<R>>,
     pub(crate) rev: Signal<u64>,
+    pub(crate) action: LocalSignal<crate::NavigationAction>,
     route_uri: Signal<FlatStr>,
     scope: RouteScope<R>,
     shared: LocalSignal<Rc<Shared<R>>>,
@@ -120,6 +121,7 @@ impl<R: Routable> Navigator<R> {
         let nav = Self {
             driver,
             rev: Signal::new_in_scope(scope, 0),
+            action: LocalSignal::new_in_scope(scope, crate::NavigationAction::Snapshot),
             route_uri,
             scope: RouteScope { entry: LocalSignal::new_in_scope(scope, entry), ops },
             shared: LocalSignal::new_in_scope(scope, Rc::clone(&shared)),
@@ -214,6 +216,7 @@ impl<R: Routable> Navigator<R> {
             return Err(NavigationError::Blocked);
         }
         let done = driver.borrow_mut().commit(plan);
+        self.action.set(done.action);
         if !leads.left.is_empty() {
             shared.leave.has_left(&leads.left);
         }
@@ -543,6 +546,11 @@ struct ScreenOps<R: Routable> {
 }
 
 impl<R: Routable> RouteOps<R> for ScreenOps<R> {
+    fn previous(&self) -> Option<RouteEntry<R>> {
+        let _ = self.nav.rev.get();
+        self.nav.previous_entry()
+    }
+
     fn href(&self, route: &R) -> String {
         self.nav.with_driver(|d| d.href_for(route))
     }

@@ -67,7 +67,10 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod links;
 mod options;
+mod route;
+pub use route::{HydrationStrategy, RenderMode, RouteDelivery};
 #[cfg(feature = "hyper")]
 mod pool;
 pub mod reactive;

@@ -20,6 +20,8 @@ pub(crate) trait RouteOps<R: Routable> {
     /// Address of `route` for the `href` of a link. Tracks the reader: the address of a page inside
     /// of a frame has the state of the frame as well.
     fn href(&self, route: &R) -> String;
+    /// Back within the frame that owns this screen.
+    fn previous(&self) -> Option<RouteEntry<R>> { None }
     fn navigate(&self, route: R, to: Destination) -> Result<(), NavigationError>;
     /// Changes the current route in place. Refused when the view it is for is not shown.
     fn edit(&self, mode: HistoryMode, f: &mut dyn FnMut(&mut R)) -> Result<(), NavigationError>;
@@ -195,4 +197,63 @@ pub fn use_url_state<R: Routable, T: PartialEq + Clone + 'static>(
         part(&mut route).cloned()
     });
     UrlState { scope, part, value }
+}
+
+/// A single-valued query field in the current route's canonical address.
+/// Edits use the route parser, preserving unrelated fields and fragments.
+pub struct SearchParam<R: Routable> {
+    scope: RouteScope<R>,
+    key: &'static str,
+    value: Memo<Option<String>>,
+}
+
+impl<R: Routable> Copy for SearchParam<R> {}
+impl<R: Routable> Clone for SearchParam<R> {
+    fn clone(&self) -> Self { *self }
+}
+
+/// Select a query field by its public URL name. Use [`use_url_state`] for typed fields.
+pub fn use_search_param<R: Routable>(key: &'static str) -> SearchParam<R> {
+    let scope = use_route_scope::<R>();
+    let value = use_params::<R, _>(move |route| {
+        let path = route.to_path();
+        crate::QueryParams::from_uri(&path).ok()?.1.get(key).map(str::to_owned)
+    });
+    SearchParam { scope, key, value }
+}
+
+impl<R: Routable> SearchParam<R> {
+    /// Tracks the decoded field. An absent value differs from an empty string.
+    pub fn get(&self) -> Option<String> { self.value.get() }
+
+    /// Replace the current value, removing the field for `None`.
+    pub fn set(&self, value: Option<&str>) -> bool { self.write(HistoryMode::Replace, value) }
+
+    /// Push a new entry so Back restores the previous value.
+    pub fn push(&self, value: Option<&str>) -> bool { self.write(HistoryMode::Push, value) }
+
+    fn write(&self, mode: HistoryMode, value: Option<&str>) -> bool {
+        let Some(ops) = self.scope.ops() else { return false };
+        let mut accepted = false;
+        let done = ops.edit(mode, &mut |route| {
+            let url = route.to_path();
+            let Ok((path, mut params)) = crate::QueryParams::from_uri(&url) else { return };
+            params.remove(self.key);
+            if let Some(value) = value { params.push(self.key, value); }
+            let Some(next) = R::parse_path(path, &params) else { return };
+            let canonical = next.to_path();
+            let Ok((next_path, fields)) = crate::QueryParams::from_uri(&canonical) else { return };
+            // The route parser can normalize input (042 -> 42) or omit defaults.
+            // A malformed optional value also vanishes, but must not clear a selection.
+            let valid = match value {
+                Some(raw) => fields.contains_key(self.key) || next.is_query_default(self.key, raw),
+                None => !fields.contains_key(self.key),
+            };
+            if valid && next_path == path && route.view_paths() == next.view_paths() {
+                *route = next;
+                accepted = true;
+            }
+        });
+        done.is_ok() && accepted
+    }
 }

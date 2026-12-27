@@ -443,3 +443,36 @@ macro_rules! __nv_define_routes_query_names {
         $crate::__nv_define_routes_query_names!($own [ $($($rest)*)? ])
     };
 }
+
+/// Validate omitted defaults using the matching variant's parser and default value.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nv_query_default {
+    ($s:ident, $n:ident, $v:ident, $key:ident, $raw:ident, []) => {};
+    ($s:ident, $n:ident, $v:ident, $key:ident, $raw:ident, [ #[doc = $doc:expr] $($rest:tt)* ]) => {
+        $crate::__nv_query_default!($s, $n, $v, $key, $raw, [ $($rest)* ]);
+    };
+    ($s:ident, $n:ident, $v:ident, $key:ident, $raw:ident, [
+        #[query($($name:literal,)? default)] $f:ident : $ty:ty $(, $($rest:tt)*)?
+    ]) => {
+        if $key == $crate::__nv_query_default!(@name $f $($name)?) {
+            return $raw.parse::<$ty>().is_ok_and(|val| val == <$ty as ::core::default::Default>::default());
+        }
+        $crate::__nv_query_default!($s, $n, $v, $key, $raw, [ $($($rest)*)? ]);
+    };
+    (@name $f:ident $name:literal) => { $name };
+    (@name $f:ident) => { ::core::stringify!($f) };
+    ($s:ident, $n:ident, $v:ident, $key:ident, $raw:ident, [
+        #[nest] $f:ident : $ty:ty $(, $($rest:tt)*)?
+    ]) => {
+        if let $n::$v { $f: child, .. } = $s {
+            if $crate::Routable::is_query_default(child, $key, $raw) { return true; }
+        }
+        $crate::__nv_query_default!($s, $n, $v, $key, $raw, [ $($($rest)*)? ]);
+    };
+    ($s:ident, $n:ident, $v:ident, $key:ident, $raw:ident, [
+        $(#[$attr:meta])? $f:ident : $ty:ty $(, $($rest:tt)*)?
+    ]) => {
+        $crate::__nv_query_default!($s, $n, $v, $key, $raw, [ $($($rest)*)? ]);
+    };
+}

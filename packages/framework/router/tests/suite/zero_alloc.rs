@@ -132,3 +132,16 @@ fn split_uri_raw_query_iter_and_percent_codecs_are_zero_alloc() {
     assert_eq!(enc_into_len, enc_buf.len());
     assert!(unres_ok);
 }
+
+#[test]
+fn sampling_stack_and_swipe_geometry_is_allocation_free() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gesture = nativeview_router::InteractiveBackGesture::default();
+    let (_, allocations) = count_allocs(|| {
+        for step in 0..=1000 {
+            gesture.set_external_progress(black_box(step as f32 / 1000.0), 400.0, true);
+            black_box(gesture.visual());
+        }
+    });
+    assert_eq!(allocations, 0);
+}

@@ -55,6 +55,24 @@ impl Transport for ManualGateTransport {
 }
 
 #[test]
+fn route_intent_cancels_cleanly_and_warms_the_destination_cache() {
+    let gate = ManualGateTransport::default();
+    let client = QueryClient::new(gate.clone());
+    let load = client.clone().prefetch_on_intent::<GetItem, _>(|route: (u64, &str)| route.0);
+    {
+        let mut job = std::pin::pin!(load((9, "first")));
+        assert!(job.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        assert_eq!(client.active_slot_count(), 1);
+    }
+    assert_eq!(client.active_slot_count(), 0);
+    gate.released.store(true, Ordering::Release);
+    crate::block_on(load((9, "second")));
+    let h = client.subscribe::<GetItem>(&9, QueryOptions::default()).unwrap();
+    assert_eq!(client.read::<GetItem>(h).data.unwrap().title, "Gated");
+    client.unsubscribe(h);
+}
+
+#[test]
 fn cancellation_safety_dedup_wait_atomic_settle_and_reentrant_optimistic_work() {
     let clock = Shared::new(ManualClock::new(1_000));
     let gate = ManualGateTransport::default();

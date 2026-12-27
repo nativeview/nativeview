@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test helpers")]
 
+mod addresses;
 mod boundaries;
+mod transitions;
 mod leave;
 mod links;
 

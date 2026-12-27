@@ -530,6 +530,11 @@ impl WebBackend {
         out.push_str(tag);
         if emit_hydration_id {
             let _ = write!(out, " data-nv-id=\"{}\"", id.raw());
+            if tag == "a" && store.try_row::<nativeview_tables::tables::Interaction>(id)
+                .is_some_and(|row| row.listeners().contains(nativeview_abi::InteractionEvent::Press))
+            {
+                out.push_str(" data-nv-press");
+            }
             if id == NodeId::ROOT {
                 let _ = write!(out, " data-nv-ssr-hash=\"{root_hash:016x}\"");
             }

@@ -94,6 +94,7 @@ pub struct BrowserHistoryBackend {
     inner: Rc<RefCell<Inner>>,
     _wake: Closure<dyn FnMut()>,
     popstate: Option<Listener>,
+    restore: Option<(i32, Closure<dyn FnMut()>)>,
 }
 
 impl BrowserHistoryBackend {
@@ -122,7 +123,7 @@ impl BrowserHistoryBackend {
             RefCell::new(Inner { window: window.clone(), history, location, wake: function, outbox })
         });
         let _wake = wake.ok_or(WebHistoryError::HistoryUnavailable)?;
-        Ok(Self { inner, _wake, popstate: None })
+        Ok(Self { inner, _wake, popstate: None, restore: None })
     }
 
     /// Registers a `window` `"popstate"` listener, detaching any previous listener first.
@@ -150,6 +151,12 @@ impl BrowserHistoryBackend {
         }
     }
 
+    fn cancel_restore(&mut self) {
+        if let Some((handle, _)) = self.restore.take() {
+            let _ = self.inner.borrow().window.cancel_animation_frame(handle);
+        }
+    }
+
     /// Detaches the active `"popstate"` listener, if any.
     pub fn unregister_popstate(&mut self) {
         self.popstate = None;
@@ -162,7 +169,37 @@ impl BrowserHistoryBackend {
     }
 }
 
+impl Drop for BrowserHistoryBackend {
+    fn drop(&mut self) { self.cancel_restore(); }
+}
+
 impl HistoryBackend for BrowserHistoryBackend {
+    fn listen(&mut self, wake: Box<dyn FnMut()>) -> Result<(), WebHistoryError> {
+        self.register_popstate(wake)
+    }
+
+    fn unlisten(&mut self) {
+        self.unregister_popstate();
+        self.cancel_restore();
+    }
+
+    fn window_offset(&self) -> Option<(f64, f64)> {
+        let inner = self.inner.borrow();
+        Some((inner.window.scroll_x().ok()?, inner.window.scroll_y().ok()?))
+    }
+
+    fn restore_window(&mut self, x: f64, y: f64) {
+        self.cancel_restore();
+        let window = self.inner.borrow().window.clone();
+        let target = window.clone();
+        let callback = Closure::<dyn FnMut()>::new(move || target.scroll_to_with_x_and_y(x, y));
+        if let Ok(handle) = window.request_animation_frame(callback.as_ref().unchecked_ref()) {
+            self.restore = Some((handle, callback));
+        } else {
+            window.scroll_to_with_x_and_y(x, y);
+        }
+    }
+
     fn current_href(&self) -> String {
         let inner = self.inner.borrow();
         if let Some(write) = inner.outbox.pending() {
@@ -207,6 +244,7 @@ impl HistoryBackend for BrowserHistoryBackend {
     }
 
     fn scroll_to_anchor(&mut self, id: &str) -> bool {
+        self.cancel_restore();
         let id = id.strip_prefix('#').unwrap_or(id);
         let Some(el) = (!id.is_empty())
             .then(|| self.inner.borrow().window.document().and_then(|d| d.get_element_by_id(id)))
@@ -219,6 +257,7 @@ impl HistoryBackend for BrowserHistoryBackend {
     }
 
     fn scroll_to_top(&mut self) {
+        self.cancel_restore();
         self.inner.borrow().window.scroll_to_with_x_and_y(0.0, 0.0);
     }
 

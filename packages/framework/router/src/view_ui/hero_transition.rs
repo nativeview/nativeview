@@ -93,6 +93,10 @@ impl Modifier for StaticSharedTransition {
     }
 }
 
+/// The nearest router's active guards, including guards inside nested pages.
+#[derive(Clone, Copy)]
+pub(crate) struct DismissGuard(pub(crate) Memo<bool>);
+
 /// Reactive modifier keeping a node's `SharedTransition` row synced with `compute`.
 pub(crate) struct ReactiveSharedTransition<F>(pub(crate) F);
 
@@ -103,9 +107,13 @@ where
     fn apply(self, _cx: &mut MountCx<'_>, node: NodeId) {
         let scope = current_scope_id();
         let compute = self.0;
-        let mut prev: Option<(HeroTag, HeroTransitionMode, SharedTransitionRole)> = None;
+        let guard = try_use_context::<DismissGuard>();
+        let mut prev = None;
         create_effect_with_payload_in_scope(scope, move |payload| {
-            let next = compute();
+            let next = compute().map(|(tag, mode, role)| {
+                let held = role == SharedTransitionRole::ZoomDestination && guard.is_some_and(|g| g.0.get());
+                (tag, mode, role, held)
+            });
             if next == prev {
                 return;
             }
@@ -114,12 +122,13 @@ where
                     return;
                 }
                 match &next {
-                    Some((tag, mode, role)) if !tag.is_empty() => {
+                    Some((tag, mode, role, held)) if !tag.is_empty() => {
                         cx.tx
                             .edit::<SharedTransition>(node)
                             .tag(tag.as_ref())
                             .mode(*mode)
-                            .role(*role);
+                            .role(*role)
+                            .prevent_dismiss(*held);
                     }
                     _ => {
                         if cx.tx.store().has::<SharedTransition>(node) {

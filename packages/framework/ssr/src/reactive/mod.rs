@@ -208,6 +208,10 @@ impl ReactiveSsr {
         page: &SsrPageOptions,
         root: impl FnOnce() -> V + 'static,
     ) -> Result<ReactiveSsrOutput, SsrError> {
+        if let Some(bytes) = page.shell()? {
+            let html = String::from_utf8(bytes.to_vec()).map_err(|e| SsrError::Render(e.to_string()))?;
+            return Ok(ReactiveSsrOutput { html, state_snapshot: Vec::new() });
+        }
         register_web_html_tables();
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
         let mut backend = (page.web_backend)();
