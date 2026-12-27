@@ -274,6 +274,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         self.zombies.record(self.tcx, self.span.get(), message)
     }
 
+    /// Allocates a hoisted temporary name (`$tN`) declared in the function prelude.
+    pub(crate) fn temp_name(&self) -> String {
+        let mut temps = self.temps.borrow_mut();
+        let name = format!("$t{}", temps.len());
+        temps.push(name.clone());
+        name
+    }
+
     /// Allocates a hoisted temporary holding `value`.
     ///
     /// Returns the statement that fills it and the expression that reads it. The name is declared
@@ -283,12 +291,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// The lowerings that need one all need a subexpression evaluated exactly once: the index of
     /// `&mut arr[i]` (`place.rs`), a virtual call's receiver and a `dyn` drop's (`abi/`).
     pub(crate) fn temp(&self, value: Expr) -> (Stmt, Expr) {
-        let name = {
-            let mut temps = self.temps.borrow_mut();
-            let name = format!("$t{}", temps.len());
-            temps.push(name.clone());
-            name
-        };
+        let name = self.temp_name();
         (jsast::assign_stmt(jsast::id(name.clone()), value), jsast::id(name))
     }
 

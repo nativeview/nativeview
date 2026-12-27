@@ -15,6 +15,7 @@ globalThis.__rt.offset = (p, count, size) => {
   if (typeof p.off === "string") {
     return { buf: p.buf, off: p.off, sc: p.sc, bo: (p.bo | 0) + count * size };
   }
+  if (p.w !== undefined) return { buf: p.buf, off: p.off + count * p.w, w: p.w };
   if (p.sc === undefined) return { buf: p.buf, off: p.off + count };
   return { buf: p.buf, off: p.off + count, sc: p.sc };
 };

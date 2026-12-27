@@ -5,10 +5,10 @@ function rust_entry() {
   x12_closure$mini_core$print_i32$h1(x12_closure$apply$h3(undefined, 6));
 }
 function x12_closure$apply$h3(f, x) {
-  return x12_closure$rust_entry$closure_1$h4(f, [x][0]);
+  return x12_closure$rust_entry$closure_1$h4(f, x);
 }
 function x12_closure$apply$h2(f, x) {
-  return x12_closure$rust_entry$closure_0$h5(f, [x][0]);
+  return x12_closure$rust_entry$closure_0$h5(f, x);
 }
 function x12_closure$rust_entry$closure_0$h5(_1, x) {
   return x + _1[0].buf[_1[0].off] | 0;

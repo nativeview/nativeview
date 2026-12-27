@@ -121,6 +121,7 @@ pub(crate) fn transparent_field_indexed<'tcx>(
         || def.repr().transparent()
         || def.is_box()
         || is_atomic_adt(tcx, def)
+        || tcx.is_lang_item(def.did(), rustc_attr_ir::lang_items::LangItem::DynMetadata)
         || layout_identical_newtype(tcx, peeled, def, field.0, field.1);
     qualifies.then_some(field)
 }

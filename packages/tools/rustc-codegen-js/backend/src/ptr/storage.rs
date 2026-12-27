@@ -79,13 +79,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     }
                     match &assignment.1 {
                         Rvalue::Cast(_, src, _) | Rvalue::Use(src, _) => pending.push(src.clone()),
-                        Rvalue::RawPtr(_, place) | Rvalue::Ref(_, _, place) => {
+                        Rvalue::RawPtr(_, place) | Rvalue::Ref(_, _, place)
                             if words(
                                 tcx,
                                 self.monomorphize(place.ty(&self.mir.local_decls, tcx).ty),
-                            ) {
-                                return true;
-                            }
+                            ) =>
+                        {
+                            return true;
                         }
                         _ => {}
                     }

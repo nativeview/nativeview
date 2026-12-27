@@ -264,7 +264,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
         // pointer), so the receiver goes into a hoisted temporary first.
         let mut out = Vec::new();
         let call = match callee {
-            Callee::Direct(name) => jsast::call(jsast::id(name), arguments),
+            Callee::Direct(name) => {
+                while matches!(arguments.last(), Some(Expr::Undefined)) {
+                    arguments.pop();
+                }
+                jsast::call(jsast::id(name), arguments)
+            }
             Callee::Runtime(name) => jsast::rt_call(name, arguments),
             Callee::Indirect(target) => jsast::call(target, arguments),
             Callee::Virtual(idx) => {
@@ -293,6 +298,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 };
                 let mut call_args = vec![data_arg];
                 call_args.extend(rest.iter().cloned());
+                while call_args.len() > 1 && matches!(call_args.last(), Some(Expr::Undefined)) {
+                    call_args.pop();
+                }
                 jsast::call(vtable_slot(receiver, idx as f64), call_args)
             }
             Callee::Nop => unreachable!("handled above"),

@@ -347,17 +347,21 @@ fn lower_binop(
                 _ => BinOp::Mul,
             };
             let exact = jsast::binary(raw_op, l, r);
-            let w = jsast::id("$w");
+            let w = jsast::id(cx.fresh_temp_name());
             let wrapped = mask_int(cx.types, lhs_ty, w.clone());
-            let overflow = jsast::binary(BinOp::StrictNe, wrapped.clone(), w);
+            let overflow = jsast::binary(BinOp::StrictNe, wrapped.clone(), w.clone());
             if is_linear_aggregate(cx.types, cx.byte_set, res_ty)
                 && let Some(TypeKind::Tuple { fields }) = cx.types.get(res_ty).map(|i| &i.kind)
                 && fields.len() == 2
             {
                 let size = cx.type_size(res_ty).max(1);
                 let align = cx.type_align(res_ty).max(1);
-                let p = jsast::id("$p");
-                let mut seq = Vec::new();
+                let p = jsast::id(cx.fresh_temp_name());
+                let alloc = jsast::rt_call(
+                    "sp_alloc",
+                    vec![jsast::num(size as f64), jsast::num(align as f64)],
+                );
+                let mut seq = vec![jsast::assign(w, exact), jsast::assign(p.clone(), alloc)];
                 for (f, val) in fields.iter().zip([wrapped, overflow]) {
                     for s in cx.store_linear(f.ty, addr_offset(p.clone(), f.offset), val) {
                         if let Stmt::Expr(e) = s {
@@ -366,19 +370,9 @@ fn lower_binop(
                     }
                 }
                 seq.push(p);
-                let alloc = jsast::rt_call(
-                    "sp_alloc",
-                    vec![jsast::num(size as f64), jsast::num(align as f64)],
-                );
-                return jsast::call(
-                    jsast::arrow(vec!["$w".to_owned(), "$p".to_owned()], jsast::seq(seq)),
-                    vec![exact, alloc],
-                );
+                return jsast::seq(seq);
             }
-            jsast::call(
-                jsast::arrow(vec!["$w".to_owned()], jsast::array(vec![wrapped, overflow])),
-                vec![exact],
-            )
+            jsast::seq(vec![jsast::assign(w, exact), jsast::array(vec![wrapped, overflow])])
         }
     }
 }

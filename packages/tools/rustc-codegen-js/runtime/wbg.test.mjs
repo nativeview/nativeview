@@ -591,4 +591,48 @@ function loadRuntime() {
   assert.equal(rt.__nv_split_table.lazy(41), 42);
 }
 
+// 11. Lazy descriptor parsing & self-replacing monomorphic DOM fast paths.
+{
+  const ctx = loadRuntime();
+  const rt = ctx.__rt;
+  let unusedDescCalls = 0, usedDescCalls = 0, catchExn = null;
+  ctx.__wbg_rt = { malloc: (n, a) => rt.lin_alloc(n, a), exn_store: (i) => { catchExn = i; } };
+  ctx.__wbg_programs = [{
+    inline_js: [],
+    imports: [
+      { kind: "fn", shim: "__wbg_unused_imp", op: "getter", prop: "x", desc: () => { unusedDescCalls++; } },
+      { kind: "fn", shim: "__wbg_get_tag", op: "getter", prop: "tag",
+        desc: () => { usedDescCalls++; for (const t of [15, 0, 1, 19, 24, 18, 18]) rt.__wbindgen_describe(t); } },
+      { kind: "fn", shim: "__wbg_set_attr", op: "method", name: "setAttr", catch: true,
+        desc: () => { for (const t of [15, 0, 3, 19, 24, 18, 18, 33, 33]) rt.__wbindgen_describe(t); } },
+      { kind: "fn", shim: "__wbg_set_prop", op: "setter", prop: "label",
+        desc: () => { for (const t of [15, 0, 2, 19, 24, 18, 33, 33]) rt.__wbindgen_describe(t); } },
+    ],
+    exports: [],
+  }];
+  rt.initWbg();
+  assert.equal(unusedDescCalls, 0, "unused import desc must not run at initWbg");
+  assert.equal(usedDescCalls, 0, "used import desc must defer until first call");
+  const stubBefore = rt.__wbg_get_tag;
+  const el = { tag: "div", label: "", attrs: {}, setAttr(k, v) { if (k === "!") throw new Error("bad"); this.attrs[k] = v; } };
+  const elIdx = rt._wbg.addHeapObject(el);
+  const r1 = rt.__wbg_get_tag(elIdx);
+  assert.equal(usedDescCalls, 1, "desc runs once on first call");
+  assert.notEqual(rt.__wbg_get_tag, stubBefore, "shim replaces itself with specialized fast path");
+  assert.equal(rt._wbg.readString(r1.prim1, r1.prim2), "div");
+  const r2 = rt.__wbg_get_tag(elIdx);
+  assert.equal(usedDescCalls, 1, "second call skips desc capture");
+  assert.equal(rt._wbg.readString(r2.prim1, r2.prim2), "div");
+  const [kp, kl] = rt._wbg.writeString("id");
+  const [vp, vl] = rt._wbg.writeString("hero");
+  rt.__wbg_set_attr(elIdx, 0, 0, 0, kp, kl, 0, 0, vp, vl, 0, 0);
+  assert.equal(el.attrs.id, "hero");
+  rt.__wbg_set_prop(elIdx, 0, 0, 0, vp, vl, 0, 0);
+  assert.equal(el.label, "hero");
+  const [bp, bl] = rt._wbg.writeString("!");
+  rt.__wbg_set_attr(elIdx, 0, 0, 0, bp, bl, 0, 0, vp, vl, 0, 0);
+  assert.notEqual(catchExn, null, "fast-path catch must forward exception to exn_store");
+}
+
+import "./wbg_bind.test.mjs";
 console.log("wbg.test.mjs: all assertions passed");

@@ -71,6 +71,13 @@ impl Subst<'_> {
                 self.expr(object);
                 self.expr(index);
                 self.saw(Purity::Read);
+                if matches!(&**object, Expr::Array(_) | Expr::Seq(_))
+                    || matches!(&**index, Expr::Str(_))
+                {
+                    let obj = std::mem::replace(&mut **object, Expr::Undefined);
+                    let idx = std::mem::replace(&mut **index, Expr::Undefined);
+                    *expr = jsast::index(obj, idx);
+                }
             }
             Expr::Call(callee, args) => {
                 let purity = self.queuer.callee_purity(callee);

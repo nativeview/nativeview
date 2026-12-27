@@ -855,3 +855,16 @@ test("swap exchanges scalars", () => {
   rt.swap(x, y);
   assert.deepEqual([x.buf[0], y.buf[0]], [2, 1]);
 });
+
+test("offset preserves window slot width and advances by count * w", () => {
+  const rt = loadRuntime();
+  const buf = [10, 20, 30, 40, 50, 60, 70, 80];
+  const win0 = { buf, off: 0, w: 4 };
+  const win1 = rt.offset(win0, 1, 4);
+  assert.equal(win1.buf, buf);
+  assert.equal(win1.off, 4);
+  assert.equal(win1.w, 4);
+  assert.deepEqual(rt.read_array(win1, 4), [50, 60, 70, 80]);
+  rt.write_array(win1, [55, 65, 75, 85]);
+  assert.deepEqual(buf, [10, 20, 30, 40, 55, 65, 75, 85]);
+});

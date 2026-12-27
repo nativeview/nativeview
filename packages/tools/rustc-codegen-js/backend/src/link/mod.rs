@@ -54,6 +54,7 @@ mod const_fold;
 mod graph;
 mod icf;
 mod inline;
+mod lazy;
 mod print;
 
 use chunks::*;

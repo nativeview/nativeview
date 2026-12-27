@@ -45,6 +45,9 @@ pub(crate) fn add<'tcx>(
     if size == Some(0) {
         return pointer;
     }
+    if matches!(peel_pattern(peel_transparent(fx.tcx, pointee)).kind(), ty::Array(..)) {
+        return jsast::rt_call("offset", vec![pointer, count, jsast::num(size.unwrap_or(1) as f64)]);
+    }
     match size {
         // Under the hybrid memory model, `*mut u8` / `*const u8` (1-byte pointees) cross
         // between Object-model `core`/`alloc` helpers and linear memory addresses (numbers).

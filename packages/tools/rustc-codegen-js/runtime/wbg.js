@@ -545,6 +545,77 @@
     return buf;
   };
 
+  const needsWritebacks = (d) =>
+    !!d && (
+      (d.tag === T.REFMUT && d.inner && (d.inner.tag === T.SLICE || d.inner.tag === T.VECTOR)) ||
+      (d.tag === T.SEQ_MODE && needsWritebacks(d.inner))
+    );
+
+  // Pre-compiles a descriptor into a monomorphic decoder closure (zero switch dispatch on hot calls).
+  const compileDecoder = (desc) => {
+    if (!desc || desc.tag === T.UNIT) return () => undefined;
+    switch (desc.tag) {
+      case T.I8: case T.I16: case T.I32: return (p1) => p1 | 0;
+      case T.U8: case T.U16: case T.U32: case T.ENUM: case T.RAW_POINTER: case T.NONNULL:
+        return (p1) => p1 >>> 0;
+      case T.I64: case T.U64: return (p1) => (typeof p1 === "bigint" ? p1 : BigInt(p1 || 0));
+      case T.I64_AS_F64: case T.U64_AS_F64: case T.F32: case T.F64: return (p1) => Number(p1);
+      case T.BOOLEAN: return (p1) => p1 !== 0;
+      case T.CHAR: return (p1) => String.fromCodePoint(p1 >>> 0);
+      case T.STRING: case T.CACHED_STRING: return readString;
+      case T.EXTERNREF: case T.NAMED_EXTERNREF: return (p1) => takeObject(p1 >>> 0);
+      case T.REF: case T.REFMUT: case T.LONGREF:
+        return (desc.inner.tag === T.EXTERNREF || desc.inner.tag === T.NAMED_EXTERNREF)
+          ? (p1) => getObject(p1 >>> 0)
+          : compileDecoder(desc.inner);
+      case T.SEQ_MODE: return compileDecoder(desc.inner);
+      case T.OPTIONAL: case T.NULLABLE: {
+        const inn = desc.inner;
+        const d = (inn.tag === T.REF || inn.tag === T.REFMUT || inn.tag === T.LONGREF) ? inn.inner : inn;
+        if (d.tag === T.STRING || d.tag === T.CACHED_STRING) {
+          return (p1, p2) => ((p1 >>> 0) === 0 ? undefined : readString(p1, p2));
+        }
+        if (inn.tag === T.EXTERNREF || inn.tag === T.NAMED_EXTERNREF) {
+          return (p1) => ((p1 >>> 0) === 0 ? undefined : takeObject(p1 >>> 0));
+        }
+        if (d !== inn && (d.tag === T.EXTERNREF || d.tag === T.NAMED_EXTERNREF)) {
+          return (p1) => ((p1 >>> 0) === 0 ? undefined : getObject(p1 >>> 0));
+        }
+        if (inn.tag === T.BOOLEAN) return (p1) => (p1 === 0xffffff || p1 === 2 ? undefined : p1 !== 0);
+        return (p1, p2, p3, p4) => decodeFromWasm(desc, p1, p2, p3, p4);
+      }
+      default: return (p1, p2, p3, p4) => decodeFromWasm(desc, p1, p2, p3, p4);
+    }
+  };
+
+  // Pre-compiles a return descriptor into a direct `{ prim1..4 }` encoder (zero temp array alloc).
+  const ret1 = (prim1) => ({ prim1, prim2: undefined, prim3: undefined, prim4: undefined });
+  const ret2 = (prim1, prim2) => ({ prim1, prim2, prim3: undefined, prim4: undefined });
+  const compileRetEncoder = (desc) => {
+    if (!desc || desc.tag === T.UNIT) return null;
+    switch (desc.tag) {
+      case T.I8: case T.I16: case T.I32: return (v) => ret1(v | 0);
+      case T.U8: case T.U16: case T.U32: case T.ENUM: case T.RAW_POINTER: case T.NONNULL:
+        return (v) => ret1(v >>> 0);
+      case T.I64_AS_F64: case T.U64_AS_F64: case T.F32: case T.F64: return (v) => ret1(Number(v));
+      case T.BOOLEAN: return (v) => ret1(v ? 1 : 0);
+      case T.EXTERNREF: case T.NAMED_EXTERNREF: return (v) => ret1(addHeapObject(v));
+      case T.STRING: case T.CACHED_STRING: return (v) => { const [p, l] = writeString(v); return ret2(p, l); };
+      case T.OPTIONAL: case T.NULLABLE: {
+        const inn = desc.inner;
+        const d = (inn.tag === T.REF || inn.tag === T.REFMUT || inn.tag === T.LONGREF) ? inn.inner : inn;
+        if (inn.tag === T.EXTERNREF || inn.tag === T.NAMED_EXTERNREF) {
+          return (v) => ret1(isLikeNone(v) ? 0 : addHeapObject(v));
+        }
+        if (d.tag === T.STRING || d.tag === T.CACHED_STRING) {
+          return (v) => { if (isLikeNone(v)) return ret2(0, 0); const [p, l] = writeString(v); return ret2(p, l); };
+        }
+        return (v) => toWasmRet(encodeToWasm(desc, v));
+      }
+      default: return (v) => toWasmRet(encodeToWasm(desc, v));
+    }
+  };
+
   globalThis.__rt._wbg = {
     JSIDX_UNDEFINED,
     T,
@@ -565,5 +636,8 @@
     decodeRet,
     encodeToWasm,
     toWasmRet,
+    needsWritebacks,
+    compileDecoder,
+    compileRetEncoder,
   };
 })();

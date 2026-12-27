@@ -136,7 +136,15 @@ struct Emitter<'a, 'b, 'tcx> {
 
 impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
     fn emit_seq(&mut self, regions: Vec<JsFlow<'tcx>>) -> Vec<Stmt> {
-        regions.into_iter().flat_map(|r| self.region(r)).collect()
+        let mut out = Vec::new();
+        for r in regions {
+            let emitted = self.region(r);
+            if out.last().is_some_and(jsast::is_trap) && emitted.iter().all(jsast::is_trap) {
+                continue;
+            }
+            out.extend(emitted);
+        }
+        out
     }
     fn emit_loop(&mut self, label: Option<Label>, body: JsFlow<'tcx>) -> Stmt {
         self.loop_(label, body)

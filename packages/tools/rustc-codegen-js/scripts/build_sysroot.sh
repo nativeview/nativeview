@@ -223,8 +223,13 @@ export CARGO_NET_OFFLINE=true
 # keeps the rlibs of *both* builds in its deps directory under different metadata
 # hashes, and two `libcore-*.rlib` in one sysroot is an error at every later use
 # of it. Throwing the build directory away is what keeps exactly one.
+std_features="compiler-builtins-mem"
+if [ "${JS_OPTIMIZE_FOR_SIZE:-0}" = "1" ]; then
+	std_features="$std_features,optimize_for_size"
+fi
+
 stamp="$stdlib/.backend-stamp"
-digest=$(printf '%s\n%s' "$(shasum -a 256 "$dylib" | cut -d' ' -f1)" "$backend_args" |
+digest=$(printf '%s\n%s\n%s' "$(shasum -a 256 "$dylib" | cut -d' ' -f1)" "$backend_args" "$std_features" |
 	shasum -a 256 | cut -d' ' -f1)
 if [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$digest" ]; then
 	echo "==> backend or options changed, discarding the previous sysroot build"
@@ -242,8 +247,8 @@ cargo_build() {
 		node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const l of d.split("\n")){if(!l.startsWith("{"))continue;const m=JSON.parse(l);if(m.reason==="compiler-artifact")for(const f of m.filenames)if(f.endsWith(".rlib")||f.endsWith(".rmeta"))console.log(f)}})' >>"$artifacts"
 }
 
-echo "==> building std (core, compiler_builtins, alloc, hashbrown, panic_abort, std)"
-cargo_build --manifest-path "$stdlib/library/std/Cargo.toml" --features compiler-builtins-mem
+echo "==> building std (core, compiler_builtins, alloc, hashbrown, panic_abort, std; features=$std_features)"
+cargo_build --manifest-path "$stdlib/library/std/Cargo.toml" --features "$std_features"
 
 elapsed=$(($(date +%s) - start))
 printf '%s' "$digest" >"$stamp"
