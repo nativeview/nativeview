@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::direct::NativeReleaseIdentity;
 use crate::error::UpdaterError;
 use crate::semver::SemVer;
 use crate::spec::{
@@ -225,6 +226,12 @@ pub trait UpdateApplier: Send + Sync {
     /// Marks the currently booted slot/install healthy and clears rollback markers.
     fn confirm_healthy(&self) -> Result<ActiveSlotInfo, UpdaterError>;
 
+    /// Returns the complete [`NativeReleaseIdentity`] persisted by the most recent native
+    /// confirmation transaction (if this applier owns `native_state.json`).
+    fn last_confirmed_native_identity(&self) -> Option<NativeReleaseIdentity> {
+        None
+    }
+
     /// Reconciles pending updates or crash-rollback state on application boot.
     fn reconcile_on_boot(&self) -> Result<Option<ActiveSlotInfo>, UpdaterError>;
 }
@@ -422,6 +429,15 @@ impl UpdaterRouter {
             }
         }
         Ok(None)
+    }
+
+    /// Returns the most recent confirmed [`NativeReleaseIdentity`] reported by any registered
+    /// native applier (such as `DesktopSwapApplier`).
+    #[must_use]
+    pub fn last_confirmed_native_identity(&self) -> Option<NativeReleaseIdentity> {
+        self.appliers
+            .iter()
+            .find_map(|a| a.last_confirmed_native_identity())
     }
 
     /// Calls `confirm_healthy` across ALL registered appliers so OTA and native desktop swap

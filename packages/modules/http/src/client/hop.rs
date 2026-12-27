@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::error::HttpError;
 use crate::framing::{
-    ExchangeParams, IoGuard, ParsedResponseHead, RawResponse, WireRead, exchange_http1_buffered,
-    is_idempotent_method, read_body, send_and_read_head,
+    ExchangeParams, IoGuard, ParsedResponseHead, RawResponse, WireRead, is_idempotent_method,
+    read_body, send_and_read_head,
 };
 use crate::platform::PlatformBody;
 use crate::pool::{ConnectionPool, PoolKey, PooledConn, TransportStream};
@@ -92,52 +92,54 @@ impl HttpClient {
         params: &ExchangeParams<'_>,
         connect_timeout: Duration,
         metrics: &mut MetricsTracker,
-        mut on_upload_progress: Option<&mut UploadProgress<'_>>,
-    ) -> Result<RawResponse, HttpError> {
-        if let Some(platform) = &self.platform {
-            let (head, mut body) = platform.exchange(
-                params,
-                self.route(params.parsed)?,
-                self.config.scheme_policy,
-                connect_timeout,
-                metrics,
-                on_upload_progress,
-            )?;
-            return read_body(&mut body, head, params, metrics);
-        }
-        let (raw, carrier) =
-            self.on_socket(params, connect_timeout, metrics, |reader, metrics| {
-                let progress = on_upload_progress.as_mut().map(|f| &mut **f as _);
-                exchange_http1_buffered(reader, params, metrics, progress)
-            })?;
+        on_upload_progress: Option<&mut UploadProgress<'_>>,
+    ) -> Result<(RawResponse, bool), HttpError> {
+        let (head, mut carrier, authenticated) =
+            self.hop_head(params, connect_timeout, metrics, on_upload_progress)?;
+        let raw = read_body(&mut carrier, head, params, metrics)?;
         if raw.keep_alive && params.keep_alive {
             carrier.recycle();
         }
-        Ok(raw)
+        Ok((raw, authenticated))
     }
 
-    /// Sends the request and reads the response head.
+    /// Keep a refused body available on decline. When retrying, drop its unread
+    /// connection so no subsequent request can see the previous response.
     pub(super) fn hop_head(
         &self,
         params: &ExchangeParams<'_>,
         connect_timeout: Duration,
         metrics: &mut MetricsTracker,
-    ) -> Result<(ParsedResponseHead, Carrier), HttpError> {
+        mut on_upload_progress: Option<&mut UploadProgress<'_>>,
+    ) -> Result<(ParsedResponseHead, Carrier, bool), HttpError> {
         if let Some(platform) = &self.platform {
             let route = self.route(params.parsed)?;
-            let (head, body) = platform.exchange(
+            let (head, body, authenticated) = platform.exchange(
                 params,
                 route,
                 self.config.scheme_policy,
                 connect_timeout,
                 metrics,
-                None,
+                on_upload_progress,
             )?;
-            return Ok((head, Carrier::Platform(body)));
+            return Ok((head, Carrier::Platform(body), authenticated));
         }
-        self.on_socket(params, connect_timeout, metrics, |reader, metrics| {
-            send_and_read_head(reader, params, metrics, None)
-        })
+        let mut attempts = super::auth::Attempts::new(params);
+        loop {
+            let request = ExchangeParams {
+                headers: &attempts.headers,
+                proxy: attempts.proxy.as_deref(),
+                ..*params
+            };
+            let (head, carrier) =
+                self.on_socket(&request, connect_timeout, metrics, |reader, metrics| {
+                    let progress = on_upload_progress.as_mut().map(|f| &mut **f as _);
+                    send_and_read_head(reader, &request, metrics, progress)
+                })?;
+            if !attempts.retry(&self.auth, params, &head)? {
+                return Ok((head, carrier, attempts.authenticated()));
+            }
+        }
     }
 
     /// Runs `exchange` on a pooled connection, or on a fresh one when there is none or the server

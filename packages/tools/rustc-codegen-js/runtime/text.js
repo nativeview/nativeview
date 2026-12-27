@@ -20,6 +20,7 @@ globalThis.__rt._decoder = new TextDecoder();
 // entries, so a fifth distinct string evicts the first, and two records over
 // equal bytes are as good as one everywhere but pointer identity — which
 // CONTRACT.md documents as not guaranteed across independent calls.
+globalThis.__rt.utf8 = (s) => Array.from(globalThis.__rt._encoder.encode(s));
 globalThis.__rt._strBytes = [];
 globalThis.__rt._strBytesNext = 0;
 globalThis.__rt.str_bytes = (s) => {
@@ -28,7 +29,7 @@ globalThis.__rt.str_bytes = (s) => {
   for (let i = 0; i < memo.length; i++) {
     if (memo[i].s === s) return memo[i].r;
   }
-  const bytes = Array.prototype.slice.call(globalThis.__rt._encoder.encode(s));
+  const bytes = globalThis.__rt.utf8(s);
   bytes._strMemo = true;
   const record = { buf: bytes, off: 0, len: bytes.length };
   memo[globalThis.__rt._strBytesNext] = { s: s, r: record };

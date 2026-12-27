@@ -197,6 +197,12 @@ pub(crate) fn for_each_code(
                     .for_each(|i| for_each_code(&i.blocks, language, f)),
             },
             Block::Component(comp) => component(comp, language, f),
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                inlines(summary, language, f);
+                for_each_code(blocks, language, f);
+            }
             Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
@@ -210,7 +216,14 @@ fn inlines(content: &[Inline], language: ApiLanguage, f: &mut dyn FnMut(&str, bo
     for inline in content {
         match inline {
             Inline::Code(code) => f(code, false),
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            Inline::Strong(c)
+            | Inline::Emphasis(c)
+            | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c) => {
                 inlines(c, language, f)
             }
             Inline::Link { text, .. } => inlines(text, language, f),

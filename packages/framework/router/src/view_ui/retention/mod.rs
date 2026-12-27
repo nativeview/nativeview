@@ -1,8 +1,9 @@
-//! Route retention policies (`Unmount`, `KeepStack`, `KeepTabs`, `KeepAlive`) and the
+//! Route retention policies and the
 //! [`RetainedOutlet`] built on `nativeview_view`'s shared [`RetainSet`](nativeview_view::RetainSet).
 
 mod nested;
 mod outlet;
+mod slide;
 
 use std::rc::Rc;
 
@@ -80,10 +81,14 @@ pub(crate) use screen_builders;
 pub const DEFAULT_KEEP_STACK_MAX_ALIVE: usize = 8;
 
 /// Controls whether route entries the user navigates away from stay mounted (hidden with
-/// `display: none`, suspended scope, `aria-hidden`) or are disposed with their `StateSlab` state
+/// `display: none`, `aria-hidden`, effects paused except for `Keep`) or are disposed with their `StateSlab` state
 /// saved for Back/Forward.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetentionPolicy {
+    /// Keep recently visited screens mounted with effects running, even while hidden.
+    Keep,
+    /// Keep recently visited screens mounted and coalesce effect updates until they return.
+    Pause,
     /// Dispose inactive route entries immediately, saving their state so Back/Forward resumes
     /// state and scroll position.
     Unmount,
@@ -128,6 +133,7 @@ impl RetentionPolicy {
     pub(crate) const fn retain_policy(self) -> RetainPolicy {
         match self {
             Self::Unmount => RetainPolicy::new(0).memory_pressure(MemoryPressurePolicy::Ignore),
+            Self::Keep | Self::Pause => RetainPolicy::new(DEFAULT_KEEP_STACK_MAX_ALIVE - 1),
             Self::KeepStack { max_alive } => {
                 RetainPolicy::new(max_alive.saturating_sub(1))
             }

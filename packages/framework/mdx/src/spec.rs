@@ -264,6 +264,16 @@ pub mod ffi {
         Emphasis(Vec<Inline>),
         /// Strikethrough inline span.
         Strikethrough(Vec<Inline>),
+        /// Sanitized HTML underline span (`<u>...</u>`).
+        Underline(Vec<Inline>),
+        /// Sanitized HTML highlight span (`<mark>...</mark>`).
+        Highlight(Vec<Inline>),
+        /// Sanitized HTML keyboard input chip (`<kbd>...</kbd>`).
+        Kbd(Vec<Inline>),
+        /// Sanitized HTML subscript span (`<sub>...</sub>`).
+        Subscript(Vec<Inline>),
+        /// Sanitized HTML superscript span (`<sup>...</sup>`).
+        Superscript(Vec<Inline>),
         /// Inline code span.
         Code(String),
         /// Inline LaTeX math span.
@@ -287,6 +297,10 @@ pub mod ffi {
             url: String,
             /// Optional title.
             title: Option<String>,
+            /// Optional explicit width in logical pixels.
+            width: Option<u32>,
+            /// Optional explicit height in logical pixels.
+            height: Option<u32>,
             /// Source location.
             pos: SourcePos,
         },
@@ -438,6 +452,17 @@ pub mod ffi {
         Directive(Box<DirectiveBlock>),
         /// Declarative MDX component invocation.
         Component(Box<ComponentNode>),
+        /// Sanitized `<details>` / `<summary>` disclosure container block.
+        Details {
+            /// Summary heading inlines.
+            summary: Vec<Inline>,
+            /// Nested body blocks.
+            blocks: Vec<Block>,
+            /// Whether initially expanded (`<details open>`).
+            open: bool,
+            /// 1-based starting line number.
+            line: u32,
+        },
     }
 
     /// Table-of-contents heading entry extracted from a compiled document.

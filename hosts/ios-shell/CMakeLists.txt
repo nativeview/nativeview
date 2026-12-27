@@ -64,6 +64,8 @@ if(NV_ENABLE_OS_MODULES)
   target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
 nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+# On iOS, `nv::updater_cabi` and `nv::ota_guest_cabi` build as STATIC libraries (zero standalone
+# embedded third-party dylibs, complying with Apple TN2435).
 option(NV_ENABLE_OTA_GUEST "Link nativeview-guest-wasm OTA guest runner when updater is enabled" ON)
 nv_module_enabled(_nv_has_updater updater)
 if(_nv_has_updater AND TARGET nv_updater_cabi)

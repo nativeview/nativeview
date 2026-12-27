@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::UpdaterError;
-use crate::native::install_root::{INSTALL_ROOT_MARKER_FILENAME, load_install_root_descriptor};
+use crate::native::install_root::{InstallRootTargetKind, resolve_install_root_entrypoint};
 use crate::native::materialize::{detect_archive_magic, has_native_executable_magic};
 use crate::native::swap::SwapTargetKind;
 
@@ -435,13 +435,9 @@ pub fn is_shared_library_filename(path: &Path) -> bool {
     bytes.windows(4).any(|w| w.eq_ignore_ascii_case(b".so."))
 }
 
-/// Validates that a Linux multi-file installation directory is non-empty and has a valid
-/// executable entrypoint.
-///
-/// When `.nv-install-root` is present, parses its [`InstallRootDescriptor`](crate::native::InstallRootDescriptor)
-/// and verifies the EXACT declared `executable` is a valid `\x7fELF` or `#!` executable (never a
-/// shared library). When `.nv-install-root` is absent, recursively scans while excluding shared
-/// libraries (`.so`, `.so.*`, `.dylib`, `.dll`).
+/// Validates that a Linux multi-file installation directory declares a typed `.nv-install-root`
+/// descriptor (`InstallRootTargetKind::LinuxInstallDir`) and that its single resolved entrypoint
+/// is an executable `\x7fELF` or `#!` file (never a shared library and never descriptor-free).
 pub fn verify_linux_install_dir(staged_path: &Path) -> Result<(), UpdaterError> {
     if !staged_path.is_dir() {
         return Err(UpdaterError::InvalidArg(format!(
@@ -449,62 +445,14 @@ pub fn verify_linux_install_dir(staged_path: &Path) -> Result<(), UpdaterError> 
             staged_path.display()
         )));
     }
-    if staged_path.join(INSTALL_ROOT_MARKER_FILENAME).is_file() {
-        let desc = load_install_root_descriptor(staged_path)?;
-        let declared_exe = staged_path.join(&desc.executable);
-        return verify_linux_executable_file(&declared_exe);
-    }
-    let mut file_count = 0usize;
-    let mut found_exec = false;
-    scan_linux_install_dir(staged_path, 0, &mut file_count, &mut found_exec)?;
-    if file_count == 0 {
-        return Err(UpdaterError::InvalidArg(format!(
-            "Linux install directory `{}` is empty",
-            staged_path.display()
-        )));
-    }
-    if !found_exec {
-        return Err(UpdaterError::InvalidArg(format!(
-            "Linux install directory `{}` contains no valid ELF (`\\x7fELF`) or `#!` executable",
-            staged_path.display()
-        )));
-    }
-    Ok(())
+    let (_desc, declared_exe) =
+        resolve_install_root_entrypoint(staged_path, InstallRootTargetKind::LinuxInstallDir)?;
+    verify_linux_executable_file(&declared_exe)
 }
 
-fn scan_linux_install_dir(
-    dir: &Path,
-    depth: usize,
-    file_count: &mut usize,
-    found_exec: &mut bool,
-) -> Result<(), UpdaterError> {
-    if depth > 16 {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            scan_linux_install_dir(&path, depth + 1, file_count, found_exec)?;
-        } else if meta.is_file() {
-            *file_count = file_count.saturating_add(1);
-            if !*found_exec
-                && !is_shared_library_filename(&path)
-                && verify_linux_executable_file(&path).is_ok()
-            {
-                *found_exec = true;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Validates that a Linux staged artifact is a regular ELF (`\x7fELF`) executable or `#!` script,
-/// excluding shared libraries (`.so`, `.so.*`, `.dylib`, `.dll`) and compressed archives.
+/// Validates that a Linux staged artifact is a regular executable ELF (`\x7fELF`) binary or `#!`
+/// script (with Unix execute permissions on Unix hosts), excluding shared libraries (`.so`,
+/// `.so.*`, `.dylib`, `.dll`) and compressed archives.
 pub fn verify_linux_executable_file(staged_path: &Path) -> Result<(), UpdaterError> {
     if !staged_path.is_file() {
         return Err(UpdaterError::InvalidArg(format!(
@@ -517,6 +465,18 @@ pub fn verify_linux_executable_file(staged_path: &Path) -> Result<(), UpdaterErr
             "Linux preflight rejected shared library `{}` as an executable entrypoint",
             staged_path.display()
         )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(staged_path)?.permissions().mode();
+        if (mode & 0o111) == 0 {
+            return Err(UpdaterError::InvalidArg(format!(
+                "Linux staged executable `{}` lacks executable permission bits (mode {:o})",
+                staged_path.display(),
+                mode & 0o777
+            )));
+        }
     }
     let head = read_file_head(staged_path)?;
     if let Some(kind) = detect_archive_magic(&head) {

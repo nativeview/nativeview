@@ -205,6 +205,14 @@ pub use components::{
     StageBoardHandle, StageBoardState, StageCard, StageCardRenderContext, StageColumn, StageCoord,
     StageTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary,
 };
+pub use components::{
+    parse_iso_date, use_document_reader, use_facet_rail, use_pagination, use_version_timeline,
+    ActiveFilterChip, DocumentReader, DocumentReaderAction, DocumentReaderHandle,
+    DocumentReaderState, FacetGroup, FacetOption, FacetRail, FacetRailHandle, FacetRailState,
+    OutlineItem, PageSlot, Pagination, PaginationHandle, PaginationState, ReaderBadge, ReaderBlock,
+    ReaderBlockRenderContext, RevisionStatus, RevisionStop, VersionTimeline, VersionTimelineAction,
+    VersionTimelineHandle, VersionTimelineMode, VersionTimelineState,
+};
 
 pub use components::{
     use_infinite_canvas, CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction,
@@ -334,9 +342,10 @@ pub use nativeview_glass::{
 pub use components::{
     AutoResizeTextarea, AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
     ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
-    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
-    TextInputTable, TextInputValue, TextSelection,
+    NativeTextInput, OtpInput, PinInput, PinInputStatus, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
+pub use parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
 #[cfg(feature = "checkbox")]
 pub use components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
@@ -484,7 +493,8 @@ pub use recipes::{
     DialogRecipeSlots, DialogSlots, GaugeRecipe, GaugeRecipeProps, GaugeRecipeResolved,
     GaugeRecipeSlots, GaugeSlots, InputRecipe, InputRecipeProps, InputRecipeResolved,
     InputRecipeSlots, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarRecipeResolved,
-    NavbarRecipeSlots, NavbarSlots, ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved,
+    NavbarRecipeSlots, NavbarSlots, PinInputRecipe, PinInputRecipeProps, PinInputRecipeResolved,
+    PinInputRecipeSlots, PinInputSlots, ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved,
     ProgressRecipeSlots, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupRecipeResolved, RadioGroupRecipeSlots, RadioGroupSlots, RecipeResolver, RecipeTheme,
     RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeResolved,

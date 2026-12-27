@@ -62,6 +62,7 @@ mod access;
 mod arith;
 mod cast;
 mod runs;
+mod storage;
 mod text;
 
 pub(crate) use access::*;

@@ -153,7 +153,7 @@ impl ReleasePublicationPlan {
                     entry.relative_path, existing.object_key, entry.object_key
                 ));
             }
-            if existing.sha256 != entry.sha256 && entry.immutable {
+            if existing.sha256 != entry.sha256 && (existing.immutable || entry.immutable) {
                 return Err(format!(
                     "conflicting SHA-256 for immutable release plan entry '{}' ({} vs {})",
                     entry.relative_path, existing.sha256, entry.sha256
@@ -163,11 +163,7 @@ impl ReleasePublicationPlan {
         } else {
             self.files.push(entry);
         }
-        self.files.sort_by(|a, b| {
-            a.object_key
-                .cmp(&b.object_key)
-                .then_with(|| a.relative_path.cmp(&b.relative_path))
-        });
+        self.files.sort_by(|a, b| a.object_key.cmp(&b.object_key).then_with(|| a.relative_path.cmp(&b.relative_path)));
         Ok(())
     }
 
@@ -246,29 +242,18 @@ impl ReleasePublicationPlan {
                 || prev.version != version
             {
                 return Err(format!(
-                    "conflicting existing {RELEASE_PLAN_FILENAME} in '{}': \
-                     existing=(app_id='{}', channel='{}', version='{}') vs \
-                     incoming=(app_id='{}', channel='{}', version='{}'); \
-                     refusing to overwrite stale release directory — use a clean output directory",
-                    dir.display(),
-                    prev.app_id,
-                    prev.channel,
-                    prev.version,
-                    app_id,
-                    channel,
-                    version,
+                    "conflicting existing {RELEASE_PLAN_FILENAME} in '{}': existing=(app_id='{}', channel='{}', version='{}') vs incoming=(app_id='{}', channel='{}', version='{}'); refusing to overwrite stale release directory — use a clean output directory",
+                    dir.display(), prev.app_id, prev.channel, prev.version, app_id, channel, version,
                 ));
             }
         }
         Ok(())
     }
 
-    /// Merges with an existing `<dir>/release-plan.json` ONLY when non-empty `(app_id, channel,
-    /// version)` match exactly; strictly rejects conflicting existing plans or empty `app_id`.
-    pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
+    /// Merges with an existing `<dir>/release-plan.json` in memory without modifying disk,
+    /// rejecting incompatible `(app_id, channel, version)` or conflicting entries.
+    pub fn merge_for_dir(&self, dir: &Path) -> Result<Self, String> {
         Self::validate_dir_compatible(dir, &self.app_id, &self.channel, &self.version)?;
-        fs::create_dir_all(dir)
-            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
         let dest = dir.join(RELEASE_PLAN_FILENAME);
         let mut merged = if dest.is_file() {
             let mut m = Self::read_file(&dest)?;
@@ -280,11 +265,17 @@ impl ReleasePublicationPlan {
         } else {
             self.clone()
         };
-        merged.files.sort_by(|a, b| {
-            a.object_key
-                .cmp(&b.object_key)
-                .then_with(|| a.relative_path.cmp(&b.relative_path))
-        });
+        merged.files.sort_by(|a, b| a.object_key.cmp(&b.object_key).then_with(|| a.relative_path.cmp(&b.relative_path)));
+        Ok(merged)
+    }
+
+    /// Merges with an existing `<dir>/release-plan.json` ONLY when non-empty `(app_id, channel,
+    /// version)` match exactly; strictly rejects conflicting existing plans or empty `app_id`.
+    pub fn upsert_and_write(&self, dir: &Path) -> Result<PathBuf, String> {
+        let merged = self.merge_for_dir(dir)?;
+        fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create '{}': {e}", dir.display()))?;
+        let dest = dir.join(RELEASE_PLAN_FILENAME);
         let mut json = serde_json::to_string_pretty(&merged)
             .map_err(|e| format!("failed to serialize {RELEASE_PLAN_FILENAME}: {e}"))?;
         json.push('\n');

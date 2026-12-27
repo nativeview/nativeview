@@ -51,7 +51,7 @@ struct MountedShaderNode {
 
 /// `authored`, held paused while the reader prefers reduced motion.
 fn motion_flags(authored: ShaderFlags) -> ShaderFlags {
-    authored.with_paused(authored.paused() || (authored.animate() && prefers_reduced_motion()))
+    authored.with_reduced_motion(prefers_reduced_motion())
 }
 
 impl MountedShaderNode {

@@ -161,6 +161,17 @@ pub(crate) fn query_refs_into<'a>(
     scratch: &mut SearchQueryScratch,
     out: &mut Vec<SearchHitRef<'a>>,
 ) {
+    query_refs_filtered_into(index, text, limit, scratch, out, |_| true);
+}
+
+pub(crate) fn query_refs_filtered_into<'a>(
+    index: &'a SearchIndex,
+    text: &str,
+    limit: usize,
+    scratch: &mut SearchQueryScratch,
+    out: &mut Vec<SearchHitRef<'a>>,
+    accept_doc: impl Fn(u32) -> bool,
+) {
     out.clear();
     if limit == 0 || index.docs.is_empty() {
         return;
@@ -288,6 +299,9 @@ pub(crate) fn query_refs_into<'a>(
 
     scratch.ranked.clear();
     for &doc_id in &scratch.touched_query_docs {
+        if !accept_doc(doc_id) {
+            continue;
+        }
         let q_slot = scratch.query_slots[doc_id as usize];
         let bonus = if num_terms > 1 && (q_slot.hits as usize) == num_terms {
             1.25

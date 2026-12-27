@@ -12,11 +12,17 @@ use crate::inline::{LinkDefMap, inline_plain_text, parse_inlines_with_defs};
 use crate::tag::starts_with_component_tag;
 
 mod blocks;
-mod fence;
 mod containers;
+mod details;
+mod fence;
 mod link_defs;
 mod math;
 mod plain_text;
+
+use self::details::{
+    parse_details_block, starts_with_dangerous_html_block, starts_with_details_open,
+    strip_dangerous_html_block,
+};
 
 pub(crate) use self::blocks::{
     dedent_common_indent, is_table_header_and_sep, is_thematic_break, leading_indent_cols,
@@ -149,6 +155,9 @@ pub(crate) fn rehighlight_blocks(
             Block::Component(comp) => {
                 touched |= rehighlight_blocks(&mut comp.children, highlighter);
             }
+            Block::Details { blocks, .. } => {
+                touched |= rehighlight_blocks(blocks, highlighter);
+            }
             Block::Heading { .. }
             | Block::Paragraph { .. }
             | Block::Math { .. }
@@ -255,6 +264,23 @@ impl<'a> ParseCtx<'a> {
             {
                 let (block, next_i) = self.parse_table(lines, i, base_line, alignments);
                 blocks.push(block);
+                i = next_i;
+                continue;
+            }
+
+            if starts_with_details_open(trimmed)
+                && let Some((block, trailing, next_i)) =
+                    parse_details_block(lines, i, base_line, self, depth)
+            {
+                blocks.push(block);
+                blocks.extend(trailing);
+                i = next_i;
+                continue;
+            }
+
+            if starts_with_dangerous_html_block(trimmed)
+                && let Some(next_i) = strip_dangerous_html_block(lines, i)
+            {
                 i = next_i;
                 continue;
             }
@@ -594,14 +620,7 @@ pub(super) fn is_paragraph_interrupter(line: &str) -> bool {
     if leading_indent_cols(line) >= 4 {
         return false;
     }
-    parse_code_fence_open(line).is_some()
-        || parse_math_block_open(line).is_some()
-        || parse_directive_open(trimmed, 3).is_some()
-        || parse_atx_heading(line).is_some()
-        || is_thematic_break(line)
-        || strip_blockquote_prefix(line).is_some()
-        || starts_with_component_tag(trimmed)
-        || parse_list_marker(line).is_some_and(|m| m.can_interrupt_paragraph)
+    is_table_body_interrupter(line)
 }
 
 pub(super) fn is_non_para_quote_line(line: &str) -> bool {
@@ -623,5 +642,7 @@ fn is_table_body_interrupter(line: &str) -> bool {
         || is_thematic_break(line)
         || strip_blockquote_prefix(line).is_some()
         || starts_with_component_tag(trimmed)
+        || starts_with_details_open(trimmed)
+        || starts_with_dangerous_html_block(trimmed)
         || parse_list_marker(line).is_some_and(|m| m.can_interrupt_paragraph)
 }

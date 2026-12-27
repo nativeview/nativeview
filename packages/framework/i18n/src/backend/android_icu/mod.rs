@@ -12,8 +12,9 @@
 //! calls degrade cleanly to [`crate::BuiltinI18nBackend`].
 
 use std::ffi::c_void;
+use std::ops::Deref;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 use crate::format::{
     CalendarDate, CalendarTime, DateStyle, LocaleMetadata, MeasurementSystem, NumberFormatOptions,
@@ -27,7 +28,7 @@ use super::icu_common::{
 };
 
 #[inline]
-fn canonical_tag_key(locale: &LocaleId) -> Option<IcuLocaleKey> {
+pub(super) fn canonical_tag_key(locale: &LocaleId) -> Option<IcuLocaleKey> {
     let mut key = IcuLocaleKey::empty();
     locale.write_canonical_tag(&mut key).ok()?;
     Some(key)
@@ -186,22 +187,50 @@ unsafe impl Send for AndroidIcuOps {}
 unsafe impl Sync for AndroidIcuOps {}
 
 static ANDROID_OPS: AtomicPtr<AndroidIcuOps> = AtomicPtr::new(ptr::null_mut());
+static ACTIVE_BASE_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+struct BaseOpsGuard {
+    ops: &'static AndroidIcuOps,
+}
+
+impl Deref for BaseOpsGuard {
+    type Target = AndroidIcuOps;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.ops
+    }
+}
+
+impl Drop for BaseOpsGuard {
+    #[inline]
+    fn drop(&mut self) {
+        ACTIVE_BASE_CALLS.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn drain_active_base_calls() {
+    while ACTIVE_BASE_CALLS.load(Ordering::SeqCst) != 0 {
+        std::hint::spin_loop();
+    }
+}
 
 /// Registers (or clears when `None`) the process-wide Android `android.icu` bridge ops table.
 ///
 /// Rejects tables whose [`AndroidIcuOps::abi_version`] does not match
-/// [`ANDROID_ICU_OPS_ABI_VERSION`], returning `false`.
+/// [`ANDROID_ICU_OPS_ABI_VERSION`], returning `false`. Clearing drains in-flight calls before returning.
 pub fn register_android_icu_ops(ops: Option<&'static AndroidIcuOps>) -> bool {
     match ops {
         Some(table) => {
             if table.abi_version != ANDROID_ICU_OPS_ABI_VERSION {
                 return false;
             }
-            ANDROID_OPS.store(ptr::from_ref(table).cast_mut(), Ordering::Release);
+            ANDROID_OPS.store(ptr::from_ref(table).cast_mut(), Ordering::SeqCst);
             true
         }
         None => {
-            ANDROID_OPS.store(ptr::null_mut(), Ordering::Release);
+            ANDROID_OPS.store(ptr::null_mut(), Ordering::SeqCst);
+            drain_active_base_calls();
             true
         }
     }
@@ -215,7 +244,8 @@ pub fn register_android_icu_ops(ops: Option<&'static AndroidIcuOps>) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_i18n_register_android_ops(ops: *const AndroidIcuOps) -> i32 {
     if ops.is_null() {
-        ANDROID_OPS.store(ptr::null_mut(), Ordering::Release);
+        ANDROID_OPS.store(ptr::null_mut(), Ordering::SeqCst);
+        drain_active_base_calls();
         return 0;
     }
     // SAFETY: Caller upholds lifetime and alignment contract of `ops`.
@@ -223,22 +253,24 @@ pub unsafe extern "C" fn nv_i18n_register_android_ops(ops: *const AndroidIcuOps)
     if table.abi_version != ANDROID_ICU_OPS_ABI_VERSION {
         return -1;
     }
-    ANDROID_OPS.store(ops.cast_mut(), Ordering::Release);
+    ANDROID_OPS.store(ops.cast_mut(), Ordering::SeqCst);
     0
 }
 
 #[inline]
-fn active_ops() -> Option<&'static AndroidIcuOps> {
-    let ptr = ANDROID_OPS.load(Ordering::Acquire);
+fn active_ops() -> Option<BaseOpsGuard> {
+    ACTIVE_BASE_CALLS.fetch_add(1, Ordering::SeqCst);
+    let ptr = ANDROID_OPS.load(Ordering::SeqCst);
     if ptr.is_null() {
+        ACTIVE_BASE_CALLS.fetch_sub(1, Ordering::Release);
         return None;
     }
-    // SAFETY: Only valid `'static` pointers matching `ANDROID_ICU_OPS_ABI_VERSION` are stored.
-    Some(unsafe { &*ptr })
+    // SAFETY: Non-null pointer remains valid while `ACTIVE_BASE_CALLS > 0` because unregister drains.
+    Some(BaseOpsGuard { ops: unsafe { &*ptr } })
 }
 
 #[inline]
-fn call_utf8_into(out: &mut String, mut f: impl FnMut(*mut u8, usize) -> isize) -> bool {
+pub(super) fn call_utf8_into(out: &mut String, mut f: impl FnMut(*mut u8, usize) -> isize) -> bool {
     let mut stack = [0u8; STACK_BUF_CAP];
     let n = f(stack.as_mut_ptr(), stack.len());
     if n < 0 {
@@ -520,3 +552,14 @@ pub(crate) fn locale_metadata(locale: &LocaleId) -> Option<LocaleMetadata> {
 
 #[cfg(test)]
 mod tests;
+mod tz;
+
+#[allow(unused_imports)]
+pub use tz::{
+    ANDROID_ICU_EXT_OPS_ABI_VERSION, AndroidIcuExtOps, register_android_icu_ext_ops,
+};
+#[allow(unused_imports)]
+pub(crate) use tz::{
+    compare_localized, format_date_time_skeleton_into, format_zoned_date_time_into,
+    list_time_zones, system_time_zone, time_zone_offset_at, time_zone_offset_seconds_at,
+};

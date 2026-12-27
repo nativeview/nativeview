@@ -56,6 +56,17 @@ impl SyncDoc {
         self.says.stand(self.slot_name(key), op)
     }
 
+    /// Operation ids of the currently standing [`Say`] statements about `(key, op)`.
+    pub fn standing_says(&self, key: StateKey, op: OpId) -> Vec<OpId> {
+        if self.says.is_empty() {
+            return Vec::new();
+        }
+        self.says
+            .standing(self.slot_name(key), op)
+            .map(|say| say.op)
+            .collect()
+    }
+
     /// What a [`CrdtRecord::Say`] or [`CrdtRecord::Unsay`] is about: every slot with the operations
     /// in it, whose peers are their authors. A room policy decides by it who may switch what. `None`
     /// for other records, and for a statement this document does not have.

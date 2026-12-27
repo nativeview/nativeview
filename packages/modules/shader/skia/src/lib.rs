@@ -40,9 +40,23 @@ struct NodeAnimClock {
     base_time_s: f32,
     accumulated_s: f64,
     started_at: Option<Instant>,
+    authored: ShaderFlags,
+}
+
+impl NodeAnimClock {
+    fn sync(&mut self, now: Instant, reduced: bool) -> f32 {
+        if self.authored.with_reduced_motion(reduced).is_running() {
+            self.started_at.get_or_insert(now);
+        } else if let Some(start) = self.started_at.take() {
+            self.accumulated_s += now.saturating_duration_since(start).as_secs_f64();
+        }
+        let live = self.started_at.map_or(0.0, |start| now.saturating_duration_since(start).as_secs_f64());
+        sanitize_f32(self.base_time_s + (self.accumulated_s + live) as f32)
+    }
 }
 
 struct ShaderAnimState {
+    reduced: AtomicBool,
     clocks: Mutex<HashMap<NodeId, NodeAnimClock>>,
     has_clocks: AtomicBool,
     wake: CoalescedWake,
@@ -53,6 +67,7 @@ struct ShaderAnimState {
 impl Default for ShaderAnimState {
     fn default() -> Self {
         Self {
+            reduced: AtomicBool::new(false),
             clocks: Mutex::new(HashMap::new()),
             has_clocks: AtomicBool::new(false),
             wake: CoalescedWake::default(),
@@ -82,73 +97,50 @@ impl ShaderAnimState {
             .fetch_add(delta.as_nanos() as u64, Ordering::Relaxed);
     }
 
-    fn sync_node(&self, node: NodeId, base_time_s: f32, flags: ShaderFlags) {
-        let base_time_s = sanitize_f32(base_time_s);
-        if !flags.animate() {
-            if self.has_clocks.load(Ordering::Acquire) {
-                let mut clocks = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
-                clocks.remove(&node);
-                if clocks.is_empty() {
-                    self.has_clocks.store(false, Ordering::Release);
-                }
-            }
+    fn running(&self, flags: ShaderFlags) -> bool {
+        flags.with_reduced_motion(self.reduced.load(Ordering::Acquire)).is_running()
+    }
+
+    fn set_reduced_motion(&self, reduced: bool) {
+        let mut clocks = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
+        if self.reduced.swap(reduced, Ordering::AcqRel) == reduced {
             return;
         }
         let now = self.now();
+        let mut running = false;
+        for clock in clocks.values_mut() {
+            clock.sync(now, reduced);
+            running |= clock.started_at.is_some();
+        }
+        drop(clocks);
+        if running {
+            self.wake.notify();
+        } else {
+            self.wake.clear_pending();
+        }
+    }
+
+    fn sync_node(&self, node: NodeId, base_time_s: f32, flags: ShaderFlags) -> f32 {
+        let base_time_s = sanitize_f32(base_time_s);
+        if !flags.animate() {
+            self.remove_node(node);
+            return base_time_s;
+        }
         let mut clocks = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
         let entry = clocks.entry(node).or_insert(NodeAnimClock {
             base_time_s,
             accumulated_s: 0.0,
-            started_at: (!flags.paused()).then_some(now),
+            started_at: None,
+            authored: flags,
         });
         if entry.base_time_s.to_bits() != base_time_s.to_bits() {
             entry.base_time_s = base_time_s;
             entry.accumulated_s = 0.0;
-            entry.started_at = (!flags.paused()).then_some(now);
-        } else if flags.paused() {
-            if let Some(started) = entry.started_at.take() {
-                entry.accumulated_s += now.saturating_duration_since(started).as_secs_f64();
-            }
-        } else if entry.started_at.is_none() {
-            entry.started_at = Some(now);
+            entry.started_at = None;
         }
+        entry.authored = flags;
         self.has_clocks.store(true, Ordering::Release);
-    }
-
-    fn resolve_time_s(&self, node: NodeId, row_time_s: f32, flags: ShaderFlags) -> f32 {
-        let base_time_s = sanitize_f32(row_time_s);
-        if !flags.animate() {
-            return base_time_s;
-        }
-        let now = self.now();
-        let time_s = {
-            let mut clocks = self.clocks.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = clocks.entry(node).or_insert(NodeAnimClock {
-                base_time_s,
-                accumulated_s: 0.0,
-                started_at: (!flags.paused()).then_some(now),
-            });
-            if entry.base_time_s.to_bits() != base_time_s.to_bits() {
-                entry.base_time_s = base_time_s;
-                entry.accumulated_s = 0.0;
-                entry.started_at = (!flags.paused()).then_some(now);
-            }
-            self.has_clocks.store(true, Ordering::Release);
-            if flags.paused() {
-                if let Some(started) = entry.started_at.take() {
-                    entry.accumulated_s += now.saturating_duration_since(started).as_secs_f64();
-                }
-                sanitize_f32(entry.base_time_s + entry.accumulated_s as f32)
-            } else {
-                let started = *entry.started_at.get_or_insert(now);
-                let elapsed = entry.accumulated_s + now.saturating_duration_since(started).as_secs_f64();
-                sanitize_f32(entry.base_time_s + elapsed as f32)
-            }
-        };
-        if flags.is_running() {
-            self.wake.notify();
-        }
-        time_s
+        entry.sync(self.now(), self.reduced.load(Ordering::Acquire))
     }
 
     fn remove_node(&self, node: NodeId) {
@@ -217,7 +209,7 @@ impl ShaderSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for ShaderSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for ShaderSkiaSystem {
     fn slot(&self) -> TableSlot {
         Shader::slot()
     }
@@ -230,16 +222,6 @@ impl SkiaTableSystem for ShaderSkiaSystem {
         TableSet(Visual::slot().bit())
     }
 
-    fn may_be_time_varying(&self) -> bool {
-        true
-    }
-
-    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
-        store
-            .try_row::<Shader>(node)
-            .is_some_and(|row| ShaderFlags(row.shader_flags()).is_running())
-    }
-
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
         for &node in detached {
             self.anim.remove_node(node);
@@ -249,7 +231,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
             if let Some(row) = store.try_row::<Shader>(node) {
                 let flags = ShaderFlags(row.shader_flags());
                 self.anim.sync_node(node, row.time_s(), flags);
-                if flags.is_running() {
+                if self.anim.running(flags) {
                     any_running = true;
                 }
             } else {
@@ -271,6 +253,22 @@ impl SkiaTableSystem for ShaderSkiaSystem {
 
     fn reset(&self) {
         self.anim.clear();
+    }
+}
+
+impl SkiaTableSystem for ShaderSkiaSystem {
+    fn set_reduced_motion(&self, reduced: bool) {
+        self.anim.set_reduced_motion(reduced);
+    }
+
+    fn may_be_time_varying(&self) -> bool {
+        true
+    }
+
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        store
+            .try_row::<Shader>(node)
+            .is_some_and(|row| self.anim.running(ShaderFlags(row.shader_flags())))
     }
 
     fn set_wake_sink(&self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
@@ -310,7 +308,10 @@ impl SkiaTableSystem for ShaderSkiaSystem {
             return false;
         };
         let flags = ShaderFlags(row.shader_flags());
-        let time_s = self.anim.resolve_time_s(node, row.time_s(), flags);
+        let time_s = self.anim.sync_node(node, row.time_s(), flags);
+        if self.anim.running(flags) {
+            self.anim.wake.notify();
+        }
         let uniforms = store.resource::<ShaderUniforms>(row.uniforms());
         let mut stack_buf = [0u8; MAX_PACKED_UNIFORM_BYTES];
         let Some(packed_len) = compiled.pack_uniforms(w, h, time_s, uniforms, &mut stack_buf)

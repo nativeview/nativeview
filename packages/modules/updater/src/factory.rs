@@ -22,12 +22,10 @@ use crate::direct::{DirectUpdaterEngine, NativeReleaseIdentity};
 use crate::error::UpdaterError;
 use crate::native::applier::DesktopSwapApplier;
 use crate::native::bridge::PlatformBridgeApplier;
+use crate::native::launch::resolve_target_executable;
 use crate::native::origin::{SystemOriginProbe, detect_install_origin};
 use crate::native::stager::DefaultPayloadStager;
-use crate::native::state::{
-    INSTALLED_ARCHIVE_FILENAME, NATIVE_BASE_SUBDIR, is_verified_app_owned_install_root,
-    load_native_state,
-};
+use crate::native::state::{is_verified_app_owned_install_root, load_native_state};
 use crate::native::swap::{DesktopSwapper, OsSwapVerifier, SwapReconcileResult, SwapTargetKind};
 #[cfg(feature = "ota")]
 use crate::ota::applier::OtaSlotApplier;
@@ -268,33 +266,117 @@ fn find_enclosing_macos_app_bundle(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Resolves the `.nvdelta` base file path for [`DefaultPayloadStager`]:
-/// 1. `<data_dir>/native_base/installed.archive` when present (matches archived `.tar.zst` / `.zip`
-///    releases across `.app`, `LinuxInstallDir`, and `WindowsStagedDir`).
-/// 2. Live target file (or `current_exe()`) ONLY for single-file layouts (`SingleBinary`,
-///    `LinuxAppImage`, `LinuxAppImageOrBinary`).
-/// 3. `None` for directory/bundle layouts lacking an `installed.archive` yet.
+/// Resolves the fallback `.nvdelta` base file path for [`DefaultPayloadStager`]:
+/// returns ONLY genuine single-file live executable targets (`SingleBinary`, `LinuxAppImage`,
+/// `LinuxAppImageOrBinary`). Preserved `native_base/installed.archive` is resolved and verified
+/// dynamically by `DefaultPayloadStager::with_data_dir` and is NEVER returned here so a rejected
+/// archive cannot re-enter through the fallback path (`P1.1`).
 #[must_use]
 pub fn resolve_delta_base_path(
-    data_dir: &Path,
+    _data_dir: &Path,
     resolved_target: Option<&(PathBuf, SwapTargetKind)>,
 ) -> Option<PathBuf> {
-    let installed_archive = data_dir
-        .join(NATIVE_BASE_SUBDIR)
-        .join(INSTALLED_ARCHIVE_FILENAME);
-    if installed_archive.is_file() {
-        return Some(installed_archive);
-    }
     match resolved_target {
         Some((
             path,
             SwapTargetKind::SingleBinary
             | SwapTargetKind::LinuxAppImage
             | SwapTargetKind::LinuxAppImageOrBinary,
-        )) => Some(path.clone()),
+        )) if path.is_file() => Some(path.clone()),
         Some(_) => None,
         None => std::env::current_exe().ok().filter(|p| p.is_file()),
     }
+}
+
+/// Typed outcome of [`reconcile_native_boot_before_ota`], carrying the complete rebuilt
+/// [`UpdaterRuntimeConfig`] and optional restored relaunch entrypoint after rollback.
+#[derive(Debug, Clone)]
+pub struct NativeBootRecovery {
+    /// Result of reconciling the native swap journal.
+    pub outcome: SwapReconcileResult,
+    /// Effective [`UpdaterRuntimeConfig`] rebuilt in full from the restored installation on
+    /// rollback (or the original config when no rollback occurred).
+    pub effective_config: UpdaterRuntimeConfig,
+    /// Resolved live installation target path and layout kind, if applicable.
+    pub resolved_target: Option<(PathBuf, SwapTargetKind)>,
+    /// Restored installation's executable entrypoint path when a rollback occurred.
+    pub relaunch_executable: Option<PathBuf>,
+}
+
+/// Single canonical native startup recovery entry point invoked BEFORE OTA slot resolution and
+/// engine construction (`P0.3`).
+///
+/// Reconciles any pending native swap journal idempotently for this process. When rollback
+/// restores the previous installation, rebuilds the ENTIRE [`UpdaterRuntimeConfig`] (endpoints,
+/// `ota_endpoints`, channel, `ota_channel`, pubkeys, `host_modules`, store hints, fingerprint,
+/// etc.) from the restored installation's `nv_updater_config.json` before OTA slots are opened.
+pub fn reconcile_native_boot_before_ota(
+    mut config: UpdaterRuntimeConfig,
+) -> Result<NativeBootRecovery, UpdaterError> {
+    let data_dir = config.resolved_data_dir()?;
+    fs::create_dir_all(&data_dir)?;
+    let swap_state_dir = data_dir.join("swap");
+    let resolved_target =
+        resolve_installed_target_for_app(config.target_path.as_deref(), Some(&config.app_id));
+
+    let mut relaunch_executable = None;
+    let outcome = if let Some((ref target_path, target_kind)) = resolved_target {
+        let swapper = DesktopSwapper::new(&swap_state_dir, Box::new(OsSwapVerifier));
+        let desktop_applier = DesktopSwapApplier::new(
+            swapper,
+            target_path,
+            target_kind,
+            config.native_version.clone(),
+        )
+        .with_data_dir(&data_dir)
+        .with_expected_app_id(&config.app_id);
+
+        let res = desktop_applier.reconcile_startup()?;
+        match &res {
+            SwapReconcileResult::RolledBack {
+                restored_version, ..
+            } => {
+                relaunch_executable = resolve_target_executable(target_path, target_kind);
+                if let Some(mut restored_cfg) =
+                    load_restored_install_config(target_path, target_kind)
+                {
+                    if restored_cfg.data_dir.is_none() {
+                        restored_cfg.data_dir = config.data_dir.clone();
+                    }
+                    if restored_cfg.target_path.is_none() {
+                        restored_cfg.target_path = config.target_path.clone();
+                    }
+                    config = restored_cfg;
+                } else {
+                    config.native_version = restored_version.clone();
+                    config.native_sequence = 0;
+                    config.native_artifact_sha256 = None;
+                    config.native_build_fingerprint = None;
+                }
+            }
+            SwapReconcileResult::ConfirmedHealthy { version } => {
+                config.native_version = version.clone();
+            }
+            SwapReconcileResult::Clean
+            | SwapReconcileResult::NotReplacementProcess
+            | SwapReconcileResult::AwaitingHealth { .. } => {}
+        }
+        res
+    } else {
+        SwapReconcileResult::Clean
+    };
+
+    publish_runtime_store_hints(
+        config.app_store_id.as_deref(),
+        config.msix_appinstaller_uri.as_deref(),
+    );
+
+    Ok(NativeBootRecovery {
+        outcome,
+        effective_config: config,
+        resolved_target,
+        relaunch_executable,
+    })
 }
 
 /// Shared production factory used by BOTH `runtime_service.rs` and `cdylib_exports.rs`.
@@ -333,6 +415,10 @@ pub fn build_production_engine_for_origin(
     fetcher: Arc<dyn FeedFetcher>,
     origin: InstallOrigin,
 ) -> Result<Arc<DirectUpdaterEngine>, UpdaterError> {
+    // 1. Reconcile any pending native swap BEFORE resolving OTA scope, store hints, or providers
+    //    so a rolled-back v3 rebuilds the ENTIRE restored v2 configuration cleanly (P0.3)!
+    let recovery = reconcile_native_boot_before_ota(config)?;
+    let config = recovery.effective_config;
     config.validate_for_origin(origin)?;
     publish_runtime_store_hints(
         config.app_store_id.as_deref(),
@@ -344,54 +430,13 @@ pub fn build_production_engine_for_origin(
     let staging_dir = scope.data_dir.join("staging");
     let swap_state_dir = scope.data_dir.join("swap");
 
-    let mut effective_native_version = config.native_version.clone();
+    let effective_native_version = config.native_version.clone();
     let mut effective_native_sequence = config.native_sequence;
     let mut effective_native_sha = config.native_artifact_sha256.clone();
 
-    let resolved_target =
-        resolve_installed_target_for_app(config.target_path.as_deref(), Some(&config.app_id));
-
-    let mut desktop_applier_opt = None;
-    if let Some((ref target_path, target_kind)) = resolved_target {
-        let swapper = DesktopSwapper::new(&swap_state_dir, Box::new(OsSwapVerifier));
-        let desktop_applier = DesktopSwapApplier::new(
-            swapper,
-            target_path,
-            target_kind,
-            effective_native_version.clone(),
-        )
-        .with_data_dir(&scope.data_dir)
-        .with_expected_app_id(&config.app_id);
-
-        // Reconcile any pending native swap journal BEFORE initializing OTA slots or engine
-        // identity, and reload config from the restored installation on rollback!
-        match desktop_applier.reconcile_startup()? {
-            SwapReconcileResult::RolledBack {
-                restored_version, ..
-            } => {
-                if let Some(restored_cfg) =
-                    load_restored_install_config(target_path, target_kind)
-                {
-                    effective_native_version = restored_cfg.native_version;
-                    effective_native_sequence = restored_cfg.native_sequence;
-                    effective_native_sha = restored_cfg.native_artifact_sha256;
-                } else {
-                    effective_native_version = restored_version;
-                    effective_native_sequence = 0;
-                    effective_native_sha = None;
-                }
-                desktop_applier.set_current_version(&effective_native_version);
-            }
-            SwapReconcileResult::ConfirmedHealthy { version } => {
-                effective_native_version = version;
-                desktop_applier.set_current_version(&effective_native_version);
-            }
-            SwapReconcileResult::Clean
-            | SwapReconcileResult::NotReplacementProcess
-            | SwapReconcileResult::AwaitingHealth { .. } => {}
-        }
-        desktop_applier_opt = Some(Arc::new(desktop_applier));
-    }
+    let resolved_target = recovery
+        .resolved_target
+        .or_else(|| resolve_installed_target_for_app(config.target_path.as_deref(), Some(&config.app_id)));
 
     if let Some(saved) = load_native_state(&scope.data_dir)?
         && saved.native_version == effective_native_version
@@ -403,6 +448,20 @@ pub fn build_production_engine_for_origin(
             effective_native_sha = saved.native_artifact_sha256;
         }
     }
+
+    let desktop_applier_opt = resolved_target.as_ref().map(|(target_path, target_kind)| {
+        let swapper = DesktopSwapper::new(&swap_state_dir, Box::new(OsSwapVerifier));
+        Arc::new(
+            DesktopSwapApplier::new(
+                swapper,
+                target_path,
+                *target_kind,
+                effective_native_version.clone(),
+            )
+            .with_data_dir(&scope.data_dir)
+            .with_expected_app_id(&config.app_id),
+        )
+    });
 
     let install_id = load_or_create_install_id(&scope.data_dir)?;
     let abi_info = production_host_abi_info(config.effective_host_modules());

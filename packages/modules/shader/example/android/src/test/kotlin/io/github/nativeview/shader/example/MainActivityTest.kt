@@ -25,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -54,6 +55,44 @@ class MainActivityTest {
             }
         }
         return count
+    }
+
+    @Test
+    fun standaloneViewFollowsLiveMotionPreferenceAndKeepsManualPause() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val resolver = activity.contentResolver
+        val key = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val initial = android.provider.Settings.Global.getFloat(resolver, key, 1f)
+        fun scale(value: Float) {
+            android.provider.Settings.Global.putFloat(resolver, key, value)
+            resolver.notifyChange(android.provider.Settings.Global.getUriFor(key), null)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        // Deliver settings callbacks without implicitly draining a perpetual
+        // postOnAnimation loop. Vsync is independent of the settings observer.
+        val paused = ShadowChoreographer.isPaused()
+        try {
+            scale(0f)
+            val view = io.github.nativeview.modules.shader.NvShaderView(activity)
+            view.setAnimate(true)
+            activity.setContentView(view)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("motion observer should be attached", view.isAttachedToWindow)
+            ShadowChoreographer.setPaused(true)
+            assertFalse(view.isRunning)
+            scale(1f)
+            assertTrue(view.isRunning)
+            scale(0f)
+            assertFalse(view.isRunning)
+            view.setPaused(true)
+            scale(1f)
+            assertFalse(view.isRunning)
+        } finally {
+            controller.pause().stop().destroy()
+            scale(initial)
+            ShadowChoreographer.setPaused(paused)
+        }
     }
 
     @Test
@@ -118,8 +157,10 @@ class MainActivityTest {
             for (palette in ShowcasePalette.entries) {
                 activity.requireByTag<Button>(palette.tag).performClick()
                 assertEquals(palette, activity.config.palette)
-                val uniforms = activity.requireByTag<TextView>(MainActivity.TAG_UNIFORMS).text.toString()
-                assertTrue("uniform readout lists uColorA: $uniforms", uniforms.contains("uColorA=#"))
+                val status = activity.requireByTag<TextView>(MainActivity.TAG_STATUS).text.toString()
+                assertTrue(status.contains(palette.label))
+                assertFalse(status.contains("Cache"))
+                assertNotNull(ShaderUniforms.View.tryDecode(activity.stageHost.lastUniformBytes()))
 
                 val bmp = activity.stageHost.renderSnapshot(96, 64)
                 assertEquals(255, Color.alpha(bmp.getPixel(48, 32)))
@@ -155,6 +196,25 @@ class MainActivityTest {
             assertTrue(activity.config.animate)
             assertTrue(activity.config.isRunning)
             assertTrue(activity.stageHost.component.hasLiveNodes())
+            assertTrue(activity.stageHost.component.isTickScheduled())
+
+            val resolver = activity.contentResolver
+            val key = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+            val uri = android.provider.Settings.Global.getUriFor(key)
+            fun scale(value: Float) {
+                android.provider.Settings.Global.putFloat(resolver, key, value)
+                resolver.notifyChange(uri, null)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            try {
+                scale(0f)
+                assertFalse(activity.stageHost.component.isTickScheduled())
+                assertTrue(activity.config.animate)
+                val status = activity.requireByTag<TextView>(MainActivity.TAG_STATUS)
+                assertTrue(status.text.contains("Reduced motion"))
+            } finally {
+                scale(1f)
+            }
             assertTrue(activity.stageHost.component.isTickScheduled())
 
             // Pause on -> stops live node ticker while keeping animate flag

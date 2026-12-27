@@ -200,6 +200,19 @@ macro_rules! __nv_define_routes_parse_variants {
                 }
             }
 
+            fn is_query_default(&self, name: &str, value: &str) -> bool {
+                let _ = (name, value);
+                match *self {
+                    $(
+                        $(#[cfg($($cfg)*)])*
+                        $name::$variant $($pat_tail)* => {
+                            $crate::__nv_query_default!(self, $name, $variant, name, value, [ $($raw_fields)* ]);
+                            false
+                        }
+                    )*
+                }
+            }
+
             fn view_paths(&self) -> ::std::vec::Vec<::std::string::String> {
                 $(
                     $(#[cfg($($cfg)*)])*

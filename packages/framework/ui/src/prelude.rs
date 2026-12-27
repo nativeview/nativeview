@@ -143,9 +143,10 @@ pub use crate::components::{
 pub use crate::components::{
     AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
     ConversationParticipant, FormField, FormHiddenField, Input, InputKind, InputMode,
-    NativeTextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans,
-    TextInputTable, TextInputValue, TextSelection,
+    NativeTextInput, OtpInput, PinInput, PinInputStatus, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
+pub use crate::parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
 #[cfg(feature = "checkbox")]
 pub use crate::components::{Checkbox, CheckboxState, CheckboxValue, NativeCheckbox};
 #[cfg(feature = "toggle")]
@@ -174,6 +175,14 @@ pub use crate::components::{
 pub use crate::components::{SegmentedControl, Stepper, TimePicker};
 #[cfg(feature = "charts")]
 pub use crate::components::{ChartSelection, ChartView};
+pub use crate::components::{
+    parse_iso_date, use_document_reader, use_facet_rail, use_pagination, use_version_timeline,
+    ActiveFilterChip, DocumentReader, DocumentReaderAction, DocumentReaderHandle,
+    DocumentReaderState, FacetGroup, FacetOption, FacetRail, FacetRailHandle, FacetRailState,
+    OutlineItem, PageSlot, Pagination, PaginationHandle, PaginationState, ReaderBadge, ReaderBlock,
+    ReaderBlockRenderContext, RevisionStatus, RevisionStop, VersionTimeline, VersionTimelineAction,
+    VersionTimelineHandle, VersionTimelineMode, VersionTimelineState,
+};
 #[cfg(feature = "date-text")]
 pub use crate::components::{DateText, DateTextMode};
 #[cfg(feature = "gauge")]
@@ -267,7 +276,8 @@ pub use crate::recipes::{
     CheckboxRecipeProps, CheckboxSlots, CollapsibleRecipe, CollapsibleRecipeProps,
     CollapsibleSlots, DatePickerRecipe, DatePickerRecipeProps, DatePickerSlots, DialogRecipe,
     DialogRecipeProps, DialogSlots, GaugeRecipe, GaugeRecipeProps, GaugeSlots, InputRecipe,
-    InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, ProgressRecipe,
+    InputRecipeProps, InputSlots, NavbarRecipe, NavbarRecipeProps, NavbarSlots, PinInputRecipe,
+    PinInputRecipeProps, PinInputRecipeSlots, PinInputSlots, ProgressRecipe,
     ProgressRecipeProps, ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps,
     RadioGroupSlots, RecipeTheme, RecipeThemeProvider, SeparatorRecipe, SeparatorRecipeProps,
     SeparatorSlots, SliderRecipe, SliderRecipeProps, SliderSlots, SwitchRecipe,

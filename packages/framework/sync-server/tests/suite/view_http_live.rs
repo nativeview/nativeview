@@ -88,7 +88,7 @@ fn make_live_app_factory() -> UiHostAppFactory {
 async fn sync_live_http_service_streams_dsd_handles_204_and_303_and_reclaims_permits() {
     let room_id = RoomId::of("test.view.http_live_service");
     let room_registry = RoomRegistry::new();
-    room_registry.create_room(RoomConfig::new(room_id), AllowAllPolicy);
+    room_registry.create_room(RoomConfig::new(room_id), AllowAllPolicy).expect("create room");
 
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,

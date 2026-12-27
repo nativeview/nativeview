@@ -21,10 +21,12 @@ default = ["web-dom"]
 web-dom = ["nativeview-timer/web-dom", "dep:wasm-bindgen", "dep:js-sys", "dep:base64"]
 
 [dependencies]
+nativeview-abi = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-query = { workspace = true }
 nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false }
 nativeview-reactive = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
@@ -39,9 +41,7 @@ wasm-bindgen = { workspace = true, optional = true }
 [dev-dependencies]
 nativeview-test-support = { workspace = true, features = ["text"] }
 minicbor = { workspace = true }
-nativeview-abi = { workspace = true }
-nativeview-backend-web = { workspace = true }
-nativeview-tables = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

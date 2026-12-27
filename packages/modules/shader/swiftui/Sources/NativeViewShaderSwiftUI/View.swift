@@ -23,7 +23,13 @@ public struct NvShader: View {
     public let renderer: NvShaderMetalRenderer
 
     @Environment(\.displayScale) private var displayScale
-    @State private var startDate: Date = Date()
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @State private var clock = ShaderAnimationClock()
+
+    private struct Playback: Equatable {
+        let time: Float
+        let animate, paused, reduced: Bool
+    }
 
     /// Creates a standalone shader view rendering a built-in preset or custom MSL source.
     public init(
@@ -52,19 +58,29 @@ public struct NvShader: View {
         self.renderer = renderer
     }
 
-    /// `true` when this view schedules live animation ticks.
+    /// Authored playback intent, before applying accessibility settings.
     public var isRunning: Bool { animate && !paused }
 
     public var body: some View {
-        if isRunning {
-            TimelineView(.animation) { timeline in
-                let elapsed = Float(max(0.0, timeline.date.timeIntervalSince(startDate)))
-                canvasView(resolvedTimeS: NvShaderUniformValue.sanitizeFloat(timeS + elapsed))
-            }
-            .onAppear { startDate = Date() }
-        } else {
-            canvasView(resolvedTimeS: timeS)
+        let playback = Playback(time: timeS, animate: animate, paused: paused, reduced: reducedMotion)
+        TimelineView(.animation(paused: !isRunning || reducedMotion)) { _ in
+            let now = ProcessInfo.processInfo.systemUptime
+            canvasView(resolvedTimeS: sample(playback, at: now))
         }
+        .onAppear { sync(playback) }
+        .onChange(of: playback) { sync($0) }
+    }
+
+    private func sample(_ playback: Playback, at now: TimeInterval) -> Float {
+        var frame = clock
+        frame.sync(time: playback.time, animate: playback.animate, paused: playback.paused,
+                   reduced: playback.reduced, now: now)
+        return frame.value(at: now)
+    }
+
+    private func sync(_ playback: Playback) {
+        clock.sync(time: playback.time, animate: playback.animate, paused: playback.paused,
+                   reduced: playback.reduced, now: ProcessInfo.processInfo.systemUptime)
     }
 
     @ViewBuilder

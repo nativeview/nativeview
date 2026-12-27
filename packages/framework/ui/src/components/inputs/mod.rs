@@ -12,6 +12,13 @@ pub mod forms;
 pub mod auto_resize;
 #[cfg(feature = "text-input")]
 pub mod input;
+#[cfg(feature = "text-input")]
+pub mod pin_input;
+#[cfg(feature = "text-input")]
+pub use pin_input::{OtpInput, PinInput};
+pub use crate::parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
+#[cfg(feature = "text-input")]
+pub use crate::parts::pin_input::PinInputStatus;
 pub mod native;
 #[cfg(feature = "checkbox")]
 pub use native::checkbox as native_checkbox;

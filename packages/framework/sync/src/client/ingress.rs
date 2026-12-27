@@ -4,9 +4,11 @@ use nativeview_crdt::OpId;
 use nativeview_crdt::text::{IdSpan, TextError};
 
 use crate::error::SyncError;
-use crate::wire::{PresenceFrameView, PresenceOp, SyncBody, SyncFrame, SyncRejectReason};
+use crate::wire::{
+    PresenceFrameView, PresenceOp, SnapshotReassembler, SyncBody, SyncFrame, SyncRejectReason,
+};
 
-use super::{RejectedOp, RoomStatus, SyncClient};
+use super::{OrphanedText, RejectedOp, RoomStatus, SyncClient};
 
 impl SyncClient {
     /// The room does not take this client, or not any more. What it wrote and the room has not
@@ -14,6 +16,7 @@ impl SyncClient {
     fn refuse_join(&mut self, reason: SyncRejectReason, detail: String, now_ms: u64) {
         self.status = RoomStatus::Refused;
         self.behind = None;
+        self.pending_snapshot = None;
         self.presence.clear();
         self.pending_records.clear();
         self.sync_outbox.clear();
@@ -85,6 +88,7 @@ impl SyncClient {
                 self.throttler.reset_for_join();
                 self.join_refusal = None;
                 self.retry = None;
+                self.pending_snapshot = None;
                 self.confirm_ops_through(acked);
                 if behind.is_empty() && !takes_over {
                     self.behind = None;
@@ -135,6 +139,18 @@ impl SyncClient {
                         actual: room_epoch,
                     });
                 }
+                for proof in frame.proofs {
+                    self.op_proofs.insert(proof.ops, proof);
+                }
+                if !self.op_proofs.is_empty() {
+                    for rec in &delta.records {
+                        let ops = rec.op_ids();
+                        if let Some(&proof) = self.op_proofs.get(&ops) {
+                            self.signed_records
+                                .insert((ops.id.peer.0, ops.id.seq, ops.len), (rec.clone(), proof));
+                        }
+                    }
+                }
                 if is_whole && self.behind.as_ref().is_some_and(|b| b.is_settled) {
                     return self.adopt_room_state(&delta, now_ms);
                 }
@@ -169,9 +185,39 @@ impl SyncClient {
                     }
                 }
             }
+            SyncBody::SnapshotChunk {
+                room_epoch,
+                transfer_id,
+                chunk_index,
+                total_chunks,
+                total_bytes,
+                payload,
+            } => {
+                if self.room_epoch != 0 && room_epoch != self.room_epoch {
+                    return Err(SyncError::EpochMismatch {
+                        expected: self.room_epoch,
+                        actual: room_epoch,
+                    });
+                }
+                if let Some(combined) = SnapshotReassembler::push_chunk(
+                    &mut self.pending_snapshot,
+                    room_epoch,
+                    transfer_id,
+                    chunk_index,
+                    total_chunks,
+                    total_bytes,
+                    payload,
+                    self.max_snapshot_bytes,
+                )? {
+                    let inner = SyncFrame::decode_snapshot(&combined, self.max_snapshot_bytes)?;
+                    return self.handle_sync_frame(inner, now_ms);
+                }
+            }
             SyncBody::SyncAck { peer_id, acked_seq } => {
                 if peer_id == self.peer_id {
                     self.confirm_ops_through(acked_seq);
+                    self.watched_block_texts
+                        .retain(|op, _| op.seq > acked_seq);
                 }
             }
             SyncBody::SyncReject {
@@ -202,11 +248,36 @@ impl SyncClient {
                 if self.is_retracted(rejected) {
                     return Ok(());
                 }
+                // Capture recoverable text of any watched optimistic block BEFORE rollback
+                // retracts the unit's text/block records.
+                let widened = self.doc.units.widen(rejected);
+                let pre_rollback_orphans: Vec<(OpId, crate::handles::StateKey, String)> = self
+                    .watched_block_texts
+                    .iter()
+                    .filter(|(op, _)| widened.contains(**op))
+                    .map(|(&op, &key)| {
+                        let text = self
+                            .doc
+                            .read_text(key)
+                            .map_or_else(String::new, |t| t.as_str().to_owned());
+                        (op, key, text)
+                    })
+                    .collect();
                 for key in self.rollback_rejected(rejected, now_ms) {
                     self.key_rejections.insert(key, reason);
                     if let Some(slot) = self.doc.slot_for_key(key) {
                         self.doc.mark_slot_dirty(slot);
                     }
+                }
+                for (block_op, text_key, text) in pre_rollback_orphans {
+                    self.watched_block_texts.remove(&block_op);
+                    self.rejected_block_texts.insert(text_key, (block_op, reason));
+                    self.orphaned_texts.push(OrphanedText {
+                        block_op,
+                        text_key,
+                        text,
+                        reason,
+                    });
                 }
                 self.rejections.push(RejectedOp {
                     ops: rejected,

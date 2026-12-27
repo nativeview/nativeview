@@ -8,29 +8,21 @@ use std::path::{Path, PathBuf};
 use crate::release::crypto::{sha256_bytes_hex, sha256_file_hex};
 use crate::release::emitters::{
     build_sw_manifest_from_dir, is_immutable_pwa_asset, normalize_msix_arch,
-    render_appinstaller_xml, semver_to_msix_version, AppInstallerXmlOptions, DEFAULT_SW_STRATEGY,
+    render_appinstaller_xml, resolve_sw_cache_prefix, semver_to_msix_version,
+    AppInstallerXmlOptions, SwManifest, DEFAULT_SW_STRATEGY, SW_MANIFEST_FILENAME,
+    SW_SCRIPT_FILENAME,
 };
 use crate::release::layout::{
     ReleaseArtifactRole, ReleasePublicationEntry, ReleasePublicationLayout, ReleasePublicationPlan,
 };
 use crate::release::sign::{sig_path_for, sign_artifact_file_base64};
-use crate::release::sparkle::{write_appcast_xml, SparkleAppcastOptions, SparkleReleaseItem};
+use crate::release::sparkle::{render_appcast_xml, SparkleAppcastOptions, SparkleReleaseItem};
+use crate::release::staging::{PublishTier, StagedFileSource, StagedPublicationFile};
 
 use super::discover::{canonical_target_platform, sparkle_format_priority};
 use super::types::{
     AppInstallerEmitConfig, ManifestOptions, ReleasePackageArtifact, SwManifestEmitConfig,
 };
-
-pub(super) fn write_text_file(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    fs::write(path, content.as_bytes())
-        .map_err(|e| format!("failed to write '{}': {e}", path.display()))
-}
 
 fn resolve_sparkle_build_version(
     build_number: Option<&str>,
@@ -84,6 +76,7 @@ pub(super) fn emit_sparkle_feed(
     all_artifacts: &[ReleasePackageArtifact],
     layout: &ReleasePublicationLayout,
     plan: &mut ReleasePublicationPlan,
+    staged: &mut Vec<StagedPublicationFile>,
     app_name: Option<&str>,
     version: &str,
     published_at: u64,
@@ -165,31 +158,36 @@ pub(super) fn emit_sparkle_feed(
         .title
         .clone()
         .unwrap_or_else(|| format!("{} Releases", app_name.unwrap_or("NativeView App")));
-    let report = write_appcast_xml(
-        &SparkleAppcastOptions {
-            title,
-            link: sp.link.clone(),
-            description: None,
-            language: Some("en".to_owned()),
-            items,
-        },
-        &sp.out,
-        opts.dry_run,
-    )?;
+    let xml = render_appcast_xml(&SparkleAppcastOptions {
+        title,
+        link: sp.link.clone(),
+        description: None,
+        language: Some("en".to_owned()),
+        items,
+    })?;
     let sp_name = sp.out.file_name().and_then(|n| n.to_str()).unwrap_or("appcast.xml");
+    let xml_sha = sha256_bytes_hex(xml.as_bytes());
+    let xml_size = xml.len() as u64;
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: sp_name.to_owned(),
         local_path: Some(sp_name.to_owned()),
         object_key: layout.plan_feed_object_key(sp_name),
         public_url: layout.feed_url(sp_name),
-        sha256: sha256_bytes_hex(report.xml.as_bytes()),
-        size_bytes: report.xml.len() as u64,
+        sha256: xml_sha.clone(),
+        size_bytes: xml_size,
         immutable: false,
         target: Some("macos".to_owned()),
         arch: None,
         role: ReleaseArtifactRole::ReleaseAsset,
     })?;
-    Ok(Some(report.path))
+    staged.push(StagedPublicationFile {
+        dest_path: sp.out.clone(),
+        source: StagedFileSource::Bytes(xml.into_bytes()),
+        expected_sha: xml_sha,
+        expected_size: xml_size,
+        tier: PublishTier::Feed,
+    });
+    Ok(Some(sp.out.clone()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -198,6 +196,7 @@ pub(super) fn emit_appinstaller_feed(
     all_artifacts: &[ReleasePackageArtifact],
     layout: &ReleasePublicationLayout,
     plan: &mut ReleasePublicationPlan,
+    staged: &mut Vec<StagedPublicationFile>,
     app_id: Option<&str>,
     version: &str,
 ) -> Result<Option<PathBuf>, String> {
@@ -277,29 +276,110 @@ pub(super) fn emit_appinstaller_feed(
             role: ReleaseArtifactRole::ReleaseAsset,
         })?;
     }
+    let xml_sha = sha256_bytes_hex(xml.as_bytes());
+    let xml_size = xml.len() as u64;
     plan.upsert_entry(ReleasePublicationEntry {
         relative_path: ai_filename.to_owned(),
         local_path: Some(ai_filename.to_owned()),
         object_key: layout.plan_feed_object_key(ai_filename),
         public_url: appinstaller_uri,
-        sha256: sha256_bytes_hex(xml.as_bytes()),
-        size_bytes: xml.len() as u64,
+        sha256: xml_sha.clone(),
+        size_bytes: xml_size,
         immutable: false,
         target: Some("windows".to_owned()),
         arch: None,
         role: ReleaseArtifactRole::ReleaseAsset,
     })?;
-    if !opts.dry_run {
-        write_text_file(&ai.out, &xml)?;
-    }
+    staged.push(StagedPublicationFile {
+        dest_path: ai.out.clone(),
+        source: StagedFileSource::Bytes(xml.into_bytes()),
+        expected_sha: xml_sha,
+        expected_size: xml_size,
+        tier: PublishTier::Feed,
+    });
     Ok(Some(ai.out.clone()))
 }
 
+fn extract_js_const_string(js: &str, const_name: &str) -> Option<String> {
+    let needle = format!("const {const_name}");
+    for line in js.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(&needle) else {
+            continue;
+        };
+        let Some((_, rhs)) = rest.split_once('=') else {
+            continue;
+        };
+        let literal = rhs.trim().trim_end_matches(';').trim();
+        if let Ok(parsed) = serde_json::from_str::<String>(literal)
+            && !parsed.trim().is_empty()
+        {
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+fn resolve_aligned_sw_metadata(
+    sw: &SwManifestEmitConfig,
+    app_id: &str,
+) -> Result<(String, String), String> {
+    let sw_js_path = sw.web_dir.join(SW_SCRIPT_FILENAME);
+    let (embedded_prefix, embedded_strategy) = if sw_js_path.is_file() {
+        let js = fs::read_to_string(&sw_js_path)
+            .map_err(|e| format!("failed to read '{}': {e}", sw_js_path.display()))?;
+        (
+            extract_js_const_string(&js, "NV_CACHE_PREFIX"),
+            extract_js_const_string(&js, "NV_SW_STRATEGY"),
+        )
+    } else {
+        (None, None)
+    };
+
+    let existing_manifest_path = sw.web_dir.join(SW_MANIFEST_FILENAME);
+    let existing_doc = if existing_manifest_path.is_file() {
+        fs::read_to_string(&existing_manifest_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<SwManifest>(&raw).ok())
+    } else {
+        None
+    };
+
+    let cache_prefix = if let Some(explicit) =
+        sw.cache_prefix.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        if let Some(ref emb) = embedded_prefix
+            && emb != explicit
+        {
+            return Err(format!(
+                "Service Worker cache prefix mismatch: configured '{explicit}' contradicts NV_CACHE_PREFIX='{emb}' embedded in '{}'",
+                sw_js_path.display()
+            ));
+        }
+        explicit.to_owned()
+    } else if let Some(emb) = embedded_prefix {
+        emb
+    } else if let Some(ref doc) = existing_doc {
+        doc.cache_prefix().to_owned()
+    } else {
+        resolve_sw_cache_prefix(None, Some(app_id))
+    };
+
+    let strategy = embedded_strategy
+        .or_else(|| existing_doc.map(|d| d.strategy))
+        .unwrap_or_else(|| DEFAULT_SW_STRATEGY.to_owned());
+
+    Ok((cache_prefix, strategy))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_sw_manifest_feed(
     opts: &ManifestOptions,
     sw: &SwManifestEmitConfig,
     layout: &ReleasePublicationLayout,
     plan: &mut ReleasePublicationPlan,
+    staged: &mut Vec<StagedPublicationFile>,
+    app_id: &str,
     channel: &str,
     version: &str,
 ) -> Result<PathBuf, String> {
@@ -319,12 +399,13 @@ pub(super) fn emit_sw_manifest_feed(
         None if has_pwa_files => layout.feed_url("pwa"),
         None => layout.base_url.clone(),
     };
+    let (cache_prefix, strategy) = resolve_aligned_sw_metadata(sw, app_id)?;
     let sw_doc = build_sw_manifest_from_dir(
         &sw.web_dir,
         version,
-        DEFAULT_SW_STRATEGY,
+        &strategy,
         &sw_base_owned,
-        sw.cache_prefix.as_deref().unwrap_or("nv-sw"),
+        &cache_prefix,
     )?;
     let mut json = serde_json::to_string_pretty(&sw_doc)
         .map_err(|e| format!("failed to serialize sw-manifest.json: {e}"))?;
@@ -333,13 +414,8 @@ pub(super) fn emit_sw_manifest_feed(
         .out
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("sw-manifest.json");
+        .unwrap_or(SW_MANIFEST_FILENAME);
 
-    // Register every operational PWA asset from `sw.web_dir` (content-addressed/hashed files
-    // immutable; mutable web entrypoints like `index.html`, unhashed `*.js`/`*.wasm`, `sw.js`,
-    // and `sw-manifest.json` strictly `immutable = false`) so closed `release-plan.json` S3
-    // deploys match `sw-manifest.json` precache URLs 1:1 without duplicate `sw-manifest.json`
-    // collisions in GitHub's flat namespace.
     let plan_dir = opts
         .out
         .parent()
@@ -351,39 +427,38 @@ pub(super) fn emit_sw_manifest_feed(
         }
         let (sha, size) = sha256_file_hex(&src_path).map_err(|e| e.to_string())?;
         let local_rel = format!("pwa/{rel}");
+        let immutable = is_immutable_pwa_asset(&rel);
         plan.upsert_entry(ReleasePublicationEntry {
             relative_path: local_rel.clone(),
             local_path: Some(local_rel.clone()),
             object_key: layout.plan_feed_object_key(&local_rel),
             public_url: layout.feed_url(&local_rel),
-            sha256: sha,
+            sha256: sha.clone(),
             size_bytes: size,
-            immutable: is_immutable_pwa_asset(&rel),
+            immutable,
             target: Some("web".to_owned()),
             arch: Some("wasm32".to_owned()),
             role: ReleaseArtifactRole::PwaAsset,
         })?;
-        if !opts.dry_run {
-            let dst = plan_dir.join(&local_rel);
-            let same = matches!(
-                (fs::canonicalize(&src_path), fs::canonicalize(&dst)),
-                (Ok(a), Ok(b)) if a == b
-            );
-            if !same {
-                if let Some(parent) = dst.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-                }
-                fs::copy(&src_path, &dst).map_err(|e| {
-                    format!(
-                        "failed staging PWA asset '{}' -> '{}': {e}",
-                        src_path.display(),
-                        dst.display()
-                    )
-                })?;
-            }
-        }
+        let tier = if immutable {
+            PublishTier::Immutable
+        } else if rel.eq_ignore_ascii_case(SW_SCRIPT_FILENAME)
+            || rel.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(SW_SCRIPT_FILENAME))
+        {
+            PublishTier::ServiceWorker
+        } else {
+            PublishTier::MutableAsset
+        };
+        staged.push(StagedPublicationFile {
+            dest_path: plan_dir.join(&local_rel),
+            source: StagedFileSource::CopyFrom(src_path),
+            expected_sha: sha,
+            expected_size: size,
+            tier,
+        });
     }
+    let sw_json_sha = sha256_bytes_hex(json.as_bytes());
+    let sw_json_size = json.len() as u64;
     if has_pwa_files {
         let pwa_sw_rel = format!("pwa/{sw_name}");
         plan.upsert_entry(ReleasePublicationEntry {
@@ -391,24 +466,28 @@ pub(super) fn emit_sw_manifest_feed(
             local_path: Some(pwa_sw_rel.clone()),
             object_key: layout.plan_feed_object_key(&pwa_sw_rel),
             public_url: layout.feed_url(&pwa_sw_rel),
-            sha256: sha256_bytes_hex(json.as_bytes()),
-            size_bytes: json.len() as u64,
+            sha256: sw_json_sha.clone(),
+            size_bytes: sw_json_size,
             immutable: false,
             target: Some("web".to_owned()),
             arch: Some("wasm32".to_owned()),
             role: ReleaseArtifactRole::PwaAsset,
         })?;
-        if !opts.dry_run {
-            write_text_file(&plan_dir.join(&pwa_sw_rel), &json)?;
-        }
+        staged.push(StagedPublicationFile {
+            dest_path: plan_dir.join(&pwa_sw_rel),
+            source: StagedFileSource::Bytes(json.as_bytes().to_vec()),
+            expected_sha: sw_json_sha.clone(),
+            expected_size: sw_json_size,
+            tier: PublishTier::Feed,
+        });
     } else {
         plan.upsert_entry(ReleasePublicationEntry {
             relative_path: sw_name.to_owned(),
             local_path: Some(sw_name.to_owned()),
             object_key: layout.plan_feed_object_key(sw_name),
             public_url: layout.feed_url(sw_name),
-            sha256: sha256_bytes_hex(json.as_bytes()),
-            size_bytes: json.len() as u64,
+            sha256: sw_json_sha.clone(),
+            size_bytes: sw_json_size,
             immutable: false,
             target: Some("web".to_owned()),
             arch: Some("wasm32".to_owned()),
@@ -416,9 +495,13 @@ pub(super) fn emit_sw_manifest_feed(
         })?;
     }
 
-    if !opts.dry_run {
-        write_text_file(&sw.out, &json)?;
-    }
+    staged.push(StagedPublicationFile {
+        dest_path: sw.out.clone(),
+        source: StagedFileSource::Bytes(json.into_bytes()),
+        expected_sha: sw_json_sha,
+        expected_size: sw_json_size,
+        tier: PublishTier::Feed,
+    });
     Ok(sw.out.clone())
 }
 

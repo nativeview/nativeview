@@ -2,11 +2,14 @@
 //! connection pooling, dead-socket auto-retry, credit-gated streaming, RFC 9111 caching,
 //! RFC 6265 cookies, W3C trace propagation, and per-phase [`HttpTransactionMetrics`].
 
+mod auth;
+pub(crate) use auth::Auth;
+pub use auth::AuthResponse;
 mod dial;
 mod execute;
 pub(crate) mod hop;
 #[cfg(feature = "https")]
-mod tls;
+pub(crate) mod tls;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -142,6 +145,9 @@ impl Default for HttpClientConfig {
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     pub(super) config: HttpClientConfig,
+    pub(crate) auth: Auth,
+    #[cfg(feature = "https")]
+    pub(crate) pins: Arc<crate::platform::config::HostPins>,
     pub(super) pool: Arc<ConnectionPool>,
     pub(super) cache: Option<Arc<HttpCacheStore>>,
     pub(super) cookies: Option<Arc<CookieJar>>,
@@ -178,6 +184,9 @@ impl HttpClient {
             cache,
             cookies,
             platform: None,
+            auth: Auth::None,
+            #[cfg(feature = "https")]
+            pins: Arc::default(),
         }
     }
 

@@ -165,10 +165,10 @@ fn guest_prepare_replacement(
             "OTA replacement guest trapped during restore_state".into(),
         ));
     }
-    let _ = candidate.render_frame(FrameId(1));
+    candidate.prime_initial_frame(None);
     if candidate.is_trapped() {
         return Err(UpdaterError::StateError(
-            "OTA replacement guest trapped during initial render_frame validation".into(),
+            "OTA replacement guest trapped during initial frame priming".into(),
         ));
     }
     Ok(candidate)

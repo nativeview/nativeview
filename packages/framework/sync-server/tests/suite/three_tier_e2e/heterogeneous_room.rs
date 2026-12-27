@@ -4,7 +4,7 @@ use super::*;
 async fn three_tier_heterogeneous_room_e2e_quic_nv02_and_http2_dsd() {
     let room_id = RoomId::of("collab-board-3tier");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32)).expect("create room");
 
     let ui_pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 2,

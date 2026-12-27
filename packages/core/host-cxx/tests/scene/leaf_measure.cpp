@@ -553,6 +553,15 @@ void test_leaf_measure_native() {
   EXPECT_NEAR(native_h, 24.0f);
   EXPECT_NEAR(fallback_h, -1.0f);
 
+  for (const uint32_t flag : {NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT, NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT}) {
+    in.flags = flag;
+    probe_h = 60.5f;
+    EXPECT_TRUE(measure());
+    EXPECT_NEAR(native_h, 61.0f);
+    EXPECT_NEAR(last.or_default(32.0f), 24.0f);
+  }
+  in.flags = 0u;
+
   // Off the UI thread again: the last native height, not the default.
   on_ui_thread = false;
   EXPECT_TRUE(measure());

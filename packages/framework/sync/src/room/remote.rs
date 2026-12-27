@@ -11,8 +11,29 @@ use super::{OutboundChannel, Room, RoomPolicy};
 use crate::error::SyncError;
 use crate::presence::{PresenceIngestOutcome, seq_is_newer};
 use crate::wire::{
-    PresenceFrameView, PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SyncBody, SyncFrame,
+    PresenceFrameView, PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_HAS_PROOFS,
+    SnapshotReassembler, SyncBody, SyncFrame,
 };
+
+/// Maximum concurrent in-flight broker chunked snapshot transfers tracked per room.
+const MAX_CONCURRENT_BROKER_SNAPSHOTS: usize = 16;
+
+/// Borrowed or owned wire payload so reassembled broker snapshots restamp epoch in place.
+enum FrameBytes<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+}
+
+impl FrameBytes<'_> {
+    fn into_restamped(self, room_epoch: u32) -> Bytes {
+        let mut buf = match self {
+            Self::Borrowed(slice) => slice.to_vec(),
+            Self::Owned(vec) => vec,
+        };
+        SyncFrame::restamp_epoch(&mut buf, room_epoch);
+        Bytes::from(buf)
+    }
+}
 
 impl<P: RoomPolicy> Room<P> {
     /// Merges a CRDT `SyncDelta` or `StateSnapshot` [`SyncFrame`] received from a peer server node
@@ -26,6 +47,15 @@ impl<P: RoomPolicy> Room<P> {
         encoded: &[u8],
         now_ms: u64,
     ) -> Result<Option<Bytes>, SyncError> {
+        self.apply_remote_sync_frame_inner(frame, FrameBytes::Borrowed(encoded), now_ms)
+    }
+
+    fn apply_remote_sync_frame_inner(
+        &mut self,
+        frame: SyncFrame,
+        encoded: FrameBytes<'_>,
+        now_ms: u64,
+    ) -> Result<Option<Bytes>, SyncError> {
         if frame.room_id != self.config.room_id {
             return Err(SyncError::RoomMismatch {
                 expected: self.config.room_id,
@@ -35,8 +65,44 @@ impl<P: RoomPolicy> Room<P> {
         let flags = frame.flags;
         let is_catchup = frame.completes(self.doc.version_vector());
         let since = frame.since.clone();
-        let SyncBody::SyncDelta { delta, .. } = frame.body else {
-            return Ok(None);
+        let delta = match frame.body {
+            SyncBody::SyncDelta { delta, .. } => delta,
+            SyncBody::SnapshotChunk {
+                room_epoch,
+                transfer_id,
+                chunk_index,
+                total_chunks,
+                total_bytes,
+                payload,
+            } => {
+                let key = (room_epoch, transfer_id);
+                if !self.remote_pending_snapshots.contains_key(&key)
+                    && self.remote_pending_snapshots.len() >= MAX_CONCURRENT_BROKER_SNAPSHOTS
+                    && let Some(&evict) = self.remote_pending_snapshots.keys().next()
+                {
+                    self.remote_pending_snapshots.remove(&evict);
+                }
+                let mut slot = self.remote_pending_snapshots.remove(&key);
+                let result = SnapshotReassembler::push_chunk(
+                    &mut slot,
+                    room_epoch,
+                    transfer_id,
+                    chunk_index,
+                    total_chunks,
+                    total_bytes,
+                    payload,
+                    self.config.max_snapshot_bytes,
+                );
+                if let Some(pending) = slot {
+                    self.remote_pending_snapshots.insert(key, pending);
+                }
+                let Some(combined) = result? else {
+                    return Ok(None);
+                };
+                let inner = SyncFrame::decode_snapshot(&combined, self.config.max_snapshot_bytes)?;
+                return self.apply_remote_sync_frame_inner(inner, FrameBytes::Owned(combined), now_ms);
+            }
+            _ => return Ok(None),
         };
         self.announce_new(delta.records.iter().map(|rec| rec.op_ids().id.peer));
         // The origin node names operations it did not pass on (`CrdtRecord::Skipped`), so a gap here
@@ -48,31 +114,71 @@ impl<P: RoomPolicy> Room<P> {
             return Ok(None);
         }
         // Every node has an epoch of its own, and everyone here goes by this one's.
-        let mut own = encoded.to_vec();
-        SyncFrame::restamp_epoch(&mut own, self.room_epoch);
-        let own = Bytes::from(own);
+        let own = encoded.into_restamped(self.room_epoch);
         // Between servers, deleted text travels along. Participants get it when it returns.
         let mut bytes = own.clone();
         let returned = self.doc.take_returned_text();
-        if let Some(records) = self.outgoing(&delta.records, returned) {
+        let rewritten = self.outgoing(&delta.records, returned);
+        let needs_proofs = self.config.signing_key.is_some()
+            && (flags & SYNC_FLAG_HAS_PROOFS) == 0
+            && !delta.records.is_empty();
+        if rewritten.is_some() || needs_proofs {
+            let records = rewritten.unwrap_or(delta.records);
+            let (out_flags, proofs) = if let Some(key) = self.config.signing_key {
+                let mut signed = Vec::with_capacity(records.len());
+                for rec in &records {
+                    signed.push(super::auth::sign_record(&key, self.config.room_id, rec)?);
+                }
+                let f = if signed.is_empty() {
+                    flags & !SYNC_FLAG_HAS_PROOFS
+                } else {
+                    flags | SYNC_FLAG_HAS_PROOFS
+                };
+                (f, signed)
+            } else {
+                (flags & !SYNC_FLAG_HAS_PROOFS, Vec::new())
+            };
             let outgoing = SyncFrame {
-                flags,
+                flags: out_flags,
                 room_id: self.config.room_id,
                 since,
+                proofs,
                 body: SyncBody::SyncDelta {
                     room_epoch: self.room_epoch,
                     delta: NvCrdtDelta { records, ..delta },
                 },
             };
-            bytes = outgoing.encode_bytes()?;
+            bytes = Bytes::from(outgoing.encode_snapshot(self.config.max_snapshot_bytes)?);
         }
+        let chunk_limit = self
+            .config
+            .snapshot_chunk_bytes
+            .min(self.config.max_delta_bytes)
+            .max(256);
         let is_override = (flags & SYNC_FLAG_AUTHORITATIVE_OVERRIDE) != 0;
         let cap = self.config.per_peer_outbox_cap;
-        for session in self.peers.values_mut() {
-            if is_override {
-                session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
-            } else {
-                session.push_reliable_delta(bytes.clone(), cap);
+        if bytes.len() > chunk_limit {
+            let transfer_id = self.next_transfer_id;
+            self.next_transfer_id = self.next_transfer_id.wrapping_add(1).max(1);
+            let chunks = SyncFrame::chunk_snapshot_bytes(
+                self.config.room_id,
+                self.room_epoch,
+                transfer_id,
+                &bytes,
+                chunk_limit,
+                self.config.max_snapshot_bytes,
+            )?;
+            let max_snap = self.config.max_snapshot_bytes;
+            for session in self.peers.values_mut() {
+                session.enqueue_snapshot_chunks(chunks.clone(), max_snap);
+            }
+        } else {
+            for session in self.peers.values_mut() {
+                if is_override {
+                    session.push_reliable_control(OutboundChannel::ReliableSync, bytes.clone());
+                } else {
+                    session.push_reliable_delta(bytes.clone(), cap);
+                }
             }
         }
         Ok(Some(own))

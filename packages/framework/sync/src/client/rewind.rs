@@ -119,7 +119,18 @@ impl SyncClient {
             return Ok(());
         };
         self.seal_unsent();
-        let mut kept = Kept(state.records.iter().map(CrdtRecord::op_ids).collect());
+        // `kept` tracks only records actually materialized in `state` slots (for `find_home`
+        // reference resolution), while `judged` also includes `CrdtRecord::Skipped` above-gap
+        // ranges so already-judged refused above-gap ops never survive an overflow takeover.
+        let mut kept = Kept(
+            state
+                .records
+                .iter()
+                .filter(|r| !matches!(r, CrdtRecord::Skipped { .. }))
+                .map(CrdtRecord::op_ids)
+                .collect(),
+        );
+        let judged: IdSet = state.records.iter().map(CrdtRecord::op_ids).collect();
         let room: BTreeMap<PeerId, u64> = behind.peers.iter().copied().collect();
         let mut known = VersionVector::new();
         for (peer, seq) in self.doc.version_vector().iter() {
@@ -137,7 +148,19 @@ impl SyncClient {
             .filter(|rec| !is_placeholder(rec))
         {
             if record.op_ids().id.peer == self.peer_id {
-                own.push(record);
+                let ids = record.op_ids();
+                let unseen = judged.outside(ids);
+                if unseen.is_empty() {
+                    continue;
+                }
+                if unseen == [ids] {
+                    own.push(record);
+                } else {
+                    let first = ids.id.seq;
+                    for part in unseen {
+                        own.push(text_part(&record, (part.id.seq - first) as u32, part.len));
+                    }
+                }
             } else {
                 let missing = kept.0.outside(record.op_ids());
                 let first = record.op_ids().id.seq;
@@ -186,6 +209,7 @@ impl SyncClient {
         self.optimistic_backups.clear();
         self.pending_records.clear();
         self.doc.apply_delta_with_frontier(state, now_ms, true)?;
+        let adopted_vv = self.doc.version_vector().clone();
         self.unacked_records.clear();
         for home in homes {
             let record = match home {
@@ -210,6 +234,7 @@ impl SyncClient {
         self.doc.close_own_gaps();
         self.state_epoch = self.room_epoch;
         self.status = RoomStatus::Connected;
+        self.enqueue_takeover_adopted_digest(adopted_vv);
         self.push_own_since(behind.own);
         Ok(())
     }
@@ -331,11 +356,68 @@ impl SyncClient {
         if self.status != RoomStatus::Connected || self.set_aside.is_empty() {
             return false;
         }
-        let records = self.take_set_aside();
+        let raw_records = self.take_set_aside();
         let units = core::mem::take(&mut self.set_aside_units);
+        let mut records = Vec::with_capacity(raw_records.len());
+        let mut proofs = Vec::new();
+        for rec in raw_records {
+            let ops = rec.op_ids();
+            if let Some(&proof) = self.op_proofs.get(&ops) {
+                records.push(rec);
+                proofs.push(proof);
+                continue;
+            }
+            // Iterative predecessor DP over sorted candidate spans (`sub_seq < next`) finds an
+            // exact contiguous non-overlapping partition of `start_seq..end_excl` without
+            // recursion so long histories cannot overflow the thread stack.
+            let peer = ops.id.peer.0;
+            let start_seq = ops.id.seq;
+            let end_excl = ops.last().seq.saturating_add(1);
+            let candidates: Vec<(u64, u64, &(CrdtRecord, crate::room::OpProof))> = self
+                .signed_records
+                .range((peer, start_seq, 0)..)
+                .take_while(|(k, _)| k.0 == peer && k.1 < end_excl)
+                .filter_map(|(k, val)| {
+                    let next = k.1.checked_add(u64::from(k.2))?;
+                    (next <= end_excl).then_some((k.1, next, val))
+                })
+                .collect();
+            let mut prev_edge: std::collections::BTreeMap<u64, (u64, usize)> =
+                std::collections::BTreeMap::new();
+            let mut reachable: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
+            reachable.insert(start_seq);
+            for (idx, &(sub_seq, next, _)) in candidates.iter().enumerate() {
+                if reachable.contains(&sub_seq) && !reachable.contains(&next) {
+                    reachable.insert(next);
+                    prev_edge.insert(next, (sub_seq, idx));
+                    if next == end_excl {
+                        break;
+                    }
+                }
+            }
+            if reachable.contains(&end_excl) {
+                let mut chosen = Vec::new();
+                let mut cur = end_excl;
+                while cur != start_seq {
+                    let Some(&(prev, idx)) = prev_edge.get(&cur) else {
+                        break;
+                    };
+                    chosen.push(idx);
+                    cur = prev;
+                }
+                chosen.reverse();
+                for idx in chosen {
+                    let (sub_rec, sub_proof) = candidates[idx].2;
+                    records.push(sub_rec.clone());
+                    proofs.push(*sub_proof);
+                }
+            } else {
+                records.push(rec);
+            }
+        }
         let offer = NvCrdtDelta::new(self.peer_id, VersionVector::new(), records).with_units(units);
-        self.sync_outbox
-            .push_back(SyncFrame::new(self.room_id, SyncBody::Offer(offer)));
+        let frame = SyncFrame::new(self.room_id, SyncBody::Offer(offer)).with_proofs(proofs);
+        self.sync_outbox.push_back(frame);
         true
     }
 }

@@ -8,6 +8,14 @@
 
 mod cache;
 mod ffi;
+#[cfg(target_os = "windows")]
+mod tz;
+
+#[cfg(target_os = "windows")]
+pub(crate) use tz::{
+    compare_localized, format_date_time_skeleton_into, format_zoned_date_time_into,
+    list_time_zones, system_time_zone, time_zone_offset_at, time_zone_offset_seconds_at,
+};
 
 use std::ffi::{CStr, CString};
 use std::ptr;

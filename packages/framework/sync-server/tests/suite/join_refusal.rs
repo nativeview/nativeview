@@ -31,7 +31,7 @@ fn answered(registry: &RoomRegistry, mut client: SyncClient, frame: &[u8]) -> Sy
 #[test]
 fn an_older_and_a_newer_client_learn_that_they_do_not_fit() {
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(ROOM));
+    registry.create_default_room(RoomConfig::new(ROOM)).expect("create room");
     for version in [SYNC_FRAME_VERSION - 1, SYNC_FRAME_VERSION + 1] {
         let (client, mut frame) = join();
         frame[0] = version;

@@ -4,19 +4,68 @@
 //! regional metadata (`CFLocaleCopyCurrent` / `CFLocaleGetValue`), and a
 //! 10,000-iteration cache/eviction stress loop.
 
+#[cfg(any(
+    feature = "builtin-fallback",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
+use nativeview_i18n::{MeasurementSystem, NumberStyle, RoundingMode, locale_metadata};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use nativeview_i18n::system_locale;
 use nativeview_i18n::{
-    CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, LocaleId, MeasurementSystem,
-    NativeI18nBackend, NumberFormatOptions, NumberStyle, RoundingMode, TimeStyle, Weekday,
-    first_day_of_week, format_currency, format_date, format_decimal, format_integer, format_number,
-    format_time, locale_metadata,
+    CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, LocaleId, NativeI18nBackend,
+    NumberFormatOptions, TimeStyle, Weekday, first_day_of_week, format_currency, format_date,
+    format_decimal, format_integer, format_number, format_time,
 };
 
 fn loc(tag: &str) -> LocaleId {
     LocaleId::parse(tag).expect("valid test locale")
 }
 
+#[cfg(not(any(
+    feature = "builtin-fallback",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+)))]
+#[test]
+fn native_backend_minimal_invariant_fallback_contracts() {
+    let us = loc("en-US");
+    let d = CalendarDate::new(2026, 3, 5).unwrap();
+    let t = CalendarTime::new(14, 30, 5).unwrap();
+
+    assert_eq!(first_day_of_week(&loc("sv-SE")), Weekday::Monday);
+    assert_eq!(first_day_of_week(&loc("en-US-u-fw-mon")), Weekday::Monday);
+    assert_eq!(first_day_of_week(&loc("en-US-u-fw-fri")), Weekday::Friday);
+    assert_eq!(first_day_of_week(&loc("de-DE-u-fw-sun")), Weekday::Sunday);
+
+    assert_eq!(format_integer(&us, i64::MIN), "-9223372036854775808");
+    assert_eq!(format_decimal(&us, -0.0), "0");
+    assert_eq!(format_decimal(&us, f64::NAN), "NaN");
+    assert!(format_decimal(&us, f64::INFINITY).contains('∞'));
+    assert!(format_decimal(&us, f64::NEG_INFINITY).contains("-∞"));
+    assert_eq!(
+        format_number(
+            &us,
+            123456.7,
+            NumberFormatOptions::default()
+                .with_grouping(false)
+                .with_fraction_digits(Some(2), Some(2)),
+        ),
+        "123456.70"
+    );
+    assert_eq!(format_date(&us, d, DateStyle::Long), "2026-03-05");
+    assert!(format_time(&us, t, TimeStyle::Medium).contains("14:30:05"));
+    assert!(format_currency(&us, 1234.5, Currency::Usd).contains("1234.50"));
+}
+
+#[cfg(any(
+    feature = "builtin-fallback",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 #[test]
 fn native_backend_formats_diverse_locales_and_unicode_extensions() {
     let d = CalendarDate::new(2026, 3, 5).unwrap();
@@ -24,21 +73,45 @@ fn native_backend_formats_diverse_locales_and_unicode_extensions() {
 
     // First day of week across territories + explicit `-u-fw-*` overrides
     assert_eq!(first_day_of_week(&loc("sv-SE")), Weekday::Monday);
-    assert_eq!(first_day_of_week(&loc("th-TH")), Weekday::Sunday);
-    assert_eq!(first_day_of_week(&loc("he-IL")), Weekday::Sunday);
     assert_eq!(first_day_of_week(&loc("uk-UA")), Weekday::Monday);
-    assert_eq!(first_day_of_week(&loc("hi-IN")), Weekday::Sunday);
     assert_eq!(first_day_of_week(&loc("cs-CZ")), Weekday::Monday);
-    assert_eq!(first_day_of_week(&loc("ar-EG")), Weekday::Saturday);
-    assert_eq!(first_day_of_week(&loc("en-US")), Weekday::Sunday);
     assert_eq!(first_day_of_week(&loc("en-US-u-fw-mon")), Weekday::Monday);
     assert_eq!(first_day_of_week(&loc("en-US-u-fw-fri")), Weekday::Friday);
     assert_eq!(first_day_of_week(&loc("de-DE-u-fw-sun")), Weekday::Sunday);
+    #[cfg(any(
+        feature = "builtin-fallback",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    ))]
+    {
+        assert_eq!(first_day_of_week(&loc("th-TH")), Weekday::Sunday);
+        assert_eq!(first_day_of_week(&loc("he-IL")), Weekday::Sunday);
+        assert_eq!(first_day_of_week(&loc("hi-IN")), Weekday::Sunday);
+        assert_eq!(first_day_of_week(&loc("ar-EG")), Weekday::Saturday);
+        assert_eq!(first_day_of_week(&loc("en-US")), Weekday::Sunday);
+    }
 
     // Exact 64-bit integer precision + special floats
+    #[cfg(any(
+        feature = "builtin-fallback",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    ))]
     assert_eq!(
         format_integer(&loc("en-US"), i64::MIN),
         "-9,223,372,036,854,775,808"
+    );
+    #[cfg(not(any(
+        feature = "builtin-fallback",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows"
+    )))]
+    assert_eq!(
+        format_integer(&loc("en-US"), i64::MIN),
+        "-9223372036854775808"
     );
     assert_eq!(format_decimal(&loc("en-US"), -0.0), "0");
     assert_eq!(format_decimal(&loc("en-US"), f64::NAN), "NaN");
@@ -121,6 +194,12 @@ fn native_backend_formats_diverse_locales_and_unicode_extensions() {
     assert!(jpy.contains("1,234") && !jpy.contains('.'), "expected 0-decimal JPY, got: {jpy}");
 }
 
+#[cfg(any(
+    feature = "builtin-fallback",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 #[test]
 fn native_backend_percent_fraction_min_max_currency_and_rounding_contracts() {
     let us = loc("en-US");
@@ -192,6 +271,12 @@ fn native_backend_percent_fraction_min_max_currency_and_rounding_contracts() {
     assert_eq!(format_number(&us, -1.9, trunc), "-1");
 }
 
+#[cfg(any(
+    feature = "builtin-fallback",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows"
+))]
 #[test]
 fn native_backend_dates_times_long_strings_uncached_locale_and_worker_thread_tls() {
     let us = loc("en-US");

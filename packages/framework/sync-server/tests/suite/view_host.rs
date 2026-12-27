@@ -84,7 +84,7 @@ fn make_view_board_factory() -> UiHostAppFactory {
 async fn view_html_dsd_stream_updates_live_slot_and_preserves_input_slot() {
     let room_id = RoomId::of("test.view_host.dsd");
     let registry = RoomRegistry::new();
-    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy);
+    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy).expect("create room");
     let mut outbound = Vec::new();
     let _ = registry
         .mutate_room_doc(
@@ -181,7 +181,7 @@ async fn view_html_dsd_stream_updates_live_slot_and_preserves_input_slot() {
 async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_server() {
     let room_id = RoomId::of("test.view_host.wire");
     let registry = RoomRegistry::new();
-    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy);
+    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy).expect("create room");
 
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,
@@ -499,7 +499,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
 async fn non_visual_reactive_wake_flushes_host_records_immediately() {
     let room_id = RoomId::of("test.view_host.non_visual_flush");
     let registry = RoomRegistry::new();
-    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy);
+    registry.create_room(RoomConfig::new(room_id), AllowAllPolicy).expect("create room");
 
     let pool = UiHostPool::with_config(UiHostPoolConfig {
         worker_count: 1,

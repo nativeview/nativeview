@@ -53,28 +53,13 @@ pub(crate) fn web_extension_zip_path(out_dir: &Path, stem: &str, version: &str) 
 }
 
 /// Resolves the Service Worker cache prefix from `[package.web].sw_cache_prefix` or derives a
-/// deterministic slug from `[app].id`.
+/// deterministic slug from `[app].id` via the shared `release::resolve_sw_cache_prefix` root.
 pub(crate) fn resolved_sw_cache_prefix(manifest: &NvManifest, info: &ManifestAppInfo) -> String {
-    if let Some(prefix) = manifest.package.web.sw_cache_prefix.as_deref() {
-        return prefix.to_owned();
-    }
     let id = manifest.resolved_id(info);
-    let slug: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = slug.trim_matches('-');
-    if trimmed.is_empty() {
-        "nv-pwa".to_owned()
-    } else {
-        format!("nv-{trimmed}")
-    }
+    nativeview_cli::release::resolve_sw_cache_prefix(
+        manifest.package.web.sw_cache_prefix.as_deref(),
+        Some(&id),
+    )
 }
 
 fn should_exclude_from_precache(rel_path: &str) -> bool {

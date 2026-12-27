@@ -3,6 +3,7 @@
 mod commands;
 mod foreign;
 mod fragments;
+mod hardening_6c;
 mod harness;
 mod html;
 mod random;

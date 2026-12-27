@@ -56,6 +56,16 @@ impl<'tcx> FnCx<'_, 'tcx> {
     ) -> Vec<Stmt> {
         let tcx = self.tcx;
         let func_ty = self.monomorphize(func.ty(&self.mir.local_decls, tcx));
+        // At low MIR optimization levels pointer::cast remains a call into core.
+        // Diagnose it here so the error points at the application, not core's generic body.
+        if let ty::FnDef(id, _) = func_ty.kind()
+            && tcx.crate_name(id.krate) == rustc_span::sym::core
+            && tcx.opt_item_name(id).is_some_and(|name| name.as_str() == "cast")
+            && let [src] = args
+        {
+            let target = self.monomorphize(destination.ty(&self.mir.local_decls, tcx).ty);
+            self.check_word_cast(&src.node, target);
+        }
         let fn_sig = func_ty.fn_sig(tcx);
         let is_rust_call = fn_sig.abi() == ExternAbi::RustCall;
         // Set below, once the callee resolves: a `#[track_caller]` callee takes the caller's

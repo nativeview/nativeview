@@ -103,6 +103,19 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         P: Procedure<Effect = Query>,
         C: RpcCodec<P::Output> + RpcCodec<P::Error>,
     {
+        self.fetch_handle_outcome::<P>(handle).await.map(|o| o.data)
+    }
+
+    /// Executes one network fetch attempt for `handle` and returns [`crate::FetchHandleOutcome`]
+    /// including the exact `committed_version` iff this completion actually committed the slot.
+    pub async fn fetch_handle_outcome<P>(
+        &self,
+        handle: QueryHandle,
+    ) -> Result<crate::FetchHandleOutcome<P::Output>, Shared<RpcError<P::Error>>>
+    where
+        P: Procedure<Effect = Query>,
+        C: RpcCodec<P::Output> + RpcCodec<P::Error>,
+    {
         const MAX_TAKEOVERS: usize = 8;
         let mut ticket_and_call = None;
         for _ in 0..MAX_TAKEOVERS {
@@ -112,53 +125,34 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         ticket_and_call = Some((ticket, call));
                         break;
                     }
-                    FetchStart::Wait {
-                        completed_seq,
-                        inv_ver,
-                    } => (completed_seq, inv_ver),
+                    FetchStart::Wait { completed_seq, inv_ver } => (completed_seq, inv_ver),
                     FetchStart::Unavailable => {
                         let snap = self.read::<P>(handle);
-                        if let Some(err) = snap.error {
-                            return Err(err);
-                        }
-                        return Ok(snap.data);
+                        if let Some(err) = snap.error { return Err(err); }
+                        return Ok(crate::FetchHandleOutcome { data: snap.data, committed_version: None });
                     }
                 };
             self.wait_for_settled(handle).await;
             let settled_by_leader = self.inner.state.with(|s| {
-                if !s.is_live(handle) {
-                    return true;
-                }
+                if !s.is_live(handle) { return true; }
                 let idx = handle.slot.index();
                 let meta = s.metas[idx];
-                if meta.proc_id != P::ID {
-                    return true;
-                }
-                let cur_completed_seq = s.payloads[idx].completed_seq;
-                if cur_completed_seq == pre_completed_seq {
-                    return false;
-                }
+                if meta.proc_id != P::ID { return true; }
+                if s.payloads[idx].completed_seq == pre_completed_seq { return false; }
                 let cur_inv_ver = pack_invalidation_version(s.wildcard_epoch, meta.fetch_gen);
-                // A leader (or a hydrated stream chunk) that committed data OR an error for the
-                // current epoch settled this key; never fire a duplicate RPC behind it.
                 cur_inv_ver == pre_inv_ver
-                    || (!meta.is_invalidated(s.wildcard_epoch)
-                        && (meta.has_data() || meta.has_error()))
+                    || (!meta.is_invalidated(s.wildcard_epoch) && (meta.has_data() || meta.has_error()))
             });
             if settled_by_leader {
                 let snap = self.read::<P>(handle);
-                if let Some(err) = snap.error {
-                    return Err(err);
-                }
-                return Ok(snap.data);
+                if let Some(err) = snap.error { return Err(err); }
+                return Ok(crate::FetchHandleOutcome { data: snap.data, committed_version: None });
             }
         }
         let Some((ticket, raw_call)) = ticket_and_call else {
             let snap = self.read::<P>(handle);
-            if let Some(err) = snap.error {
-                return Err(err);
-            }
-            return Ok(snap.data);
+            if let Some(err) = snap.error { return Err(err); }
+            return Ok(crate::FetchHandleOutcome { data: snap.data, committed_version: None });
         };
         let mut cancel_guard = FetchCancelGuard {
             client: self,
@@ -190,8 +184,12 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         cancel_guard.ticket = None;
         match decoded {
             Ok(reply) => {
-                self.complete_fetch_shared::<P>(ticket, Ok(reply), None);
-                Ok(self.read::<P>(handle).data)
+                let (_, committed_version) =
+                    self.complete_fetch_shared_with_version::<P>(ticket, Ok(reply), None);
+                Ok(crate::FetchHandleOutcome {
+                    data: self.read::<P>(handle).data,
+                    committed_version,
+                })
             }
             Err(err) => {
                 let shared_err = Shared::new(err);
@@ -206,7 +204,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     pub async fn fetch_handle_with_retry<P, SleepFn, SleepFut>(
         &self,
         handle: QueryHandle,
-        mut sleep_ms: SleepFn,
+        sleep_ms: SleepFn,
     ) -> Result<Option<Shared<P::Output>>, Shared<RpcError<P::Error>>>
     where
         P: Procedure<Effect = Query>,
@@ -214,18 +212,32 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         SleepFn: FnMut(u32) -> SleepFut,
         SleepFut: Future<Output = ()>,
     {
-        let options = self.inner.state.with(|s| {
-            if s.is_live(handle) {
-                s.payloads[handle.slot.index()].options
-            } else {
-                self.inner.config.default_options
-            }
-        });
+        self.fetch_handle_outcome_with_retry::<P, _, _>(handle, sleep_ms)
+            .await
+            .map(|o| o.data)
+    }
 
+    /// Executes a query with retries and returns [`crate::FetchHandleOutcome`] carrying the exact
+    /// `committed_version` iff this fetch completion actually committed to the slot.
+    pub async fn fetch_handle_outcome_with_retry<P, SleepFn, SleepFut>(
+        &self,
+        handle: QueryHandle,
+        mut sleep_ms: SleepFn,
+    ) -> Result<crate::FetchHandleOutcome<P::Output>, Shared<RpcError<P::Error>>>
+    where
+        P: Procedure<Effect = Query>,
+        C: RpcCodec<P::Output> + RpcCodec<P::Error>,
+        SleepFn: FnMut(u32) -> SleepFut,
+        SleepFut: Future<Output = ()>,
+    {
+        let options = self.inner.state.with(|s| {
+            if s.is_live(handle) { s.payloads[handle.slot.index()].options }
+            else { self.inner.config.default_options }
+        });
         let mut attempt = 0u8;
         loop {
-            match self.fetch_handle::<P>(handle).await {
-                Ok(val) => return Ok(val),
+            match self.fetch_handle_outcome::<P>(handle).await {
+                Ok(outcome) => return Ok(outcome),
                 Err(err) if err.is_retryable() && attempt < options.max_retries => {
                     let delay = options.retry_delay_ms(attempt);
                     attempt = attempt.saturating_add(1);
@@ -233,6 +245,23 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 }
                 Err(err) => return Err(err),
             }
+        }
+    }
+
+    /// Build a handler for `Link::prefetch` or another source of user intent.
+    /// The destination supplies typed arguments. Cancelling the handler releases
+    /// its subscription, and the next reader sees any completed result.
+    pub fn prefetch_on_intent<P, R>(
+        self,
+        arguments: impl Fn(R) -> P::Args + 'static,
+    ) -> impl AsyncFn(R) + 'static
+    where
+        P: Procedure<Effect = Query> + 'static,
+        C: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+        R: 'static,
+    {
+        async move |route| {
+            let _ = self.prefetch::<P>(&arguments(route)).await;
         }
     }
 

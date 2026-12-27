@@ -145,6 +145,11 @@ impl VirtualGrid2DController {
         {
             ctrl.scroll_to_offset(restored.0, restored.1);
         }
+        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), move || {
+            let max_x = ctrl.total_width().get() - f64::from(ctrl.viewport_width().get());
+            let max_y = ctrl.total_height().get() - f64::from(ctrl.viewport_height().get());
+            ((ctrl.scroll_x().get(), ctrl.scroll_y().get()), (max_x, max_y))
+        }, move |x, y| ctrl.scroll_to_offset(x, y));
         ctrl
     }
 

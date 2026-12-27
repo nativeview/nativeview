@@ -89,6 +89,17 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
         }],
     },
     ComponentSource {
+        name: "pin_input",
+        description: "Styled PIN / OTP input (PinInput / OtpInput) with Boxes and GroupedPills variants, rolling digits, and gliding focus ring.",
+        recipe_name: Some("PinInputRecipe"),
+        item_filter: None,
+        files: &[SourceFile {
+            rel_path: "pin_input.rs",
+            origin_path: "components/inputs/pin_input/mod.rs",
+            content: include_str!("components/inputs/pin_input/mod.rs"),
+        }],
+    },
+    ComponentSource {
         name: "separator",
         description: "Horizontal or vertical visual Separator with ARIA separator semantics.",
         recipe_name: Some("SeparatorRecipe"),

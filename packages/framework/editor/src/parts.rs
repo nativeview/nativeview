@@ -4,37 +4,12 @@
 use core::ops::Range;
 use std::collections::{HashMap, HashSet};
 
-use nativeview_crdt::text::{IdSpan, PassageState, TextAnchor, TextPosition, TextSeq};
+use nativeview_crdt::text::{IdSpan, PassageState, TextAnchor, TextSeq};
 use nativeview_sync::{StateKey, SyncDoc};
 
-use crate::SEPARATOR;
-use crate::log::{Behind, Change, Edge, Effect, Id, SegmentId, Stretch, text_of_entry};
+use crate::log::{Behind, Change, Effect, Id, SegmentId, Stretch, text_of_entry};
+use crate::parts_cut::{Begin, Key, deletes_of, points, unsplit};
 use crate::replace::{OpenPassage, Replacement, Version, VersionPart, holds, joined, without};
-
-/// What a segment begins with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Begin {
-    Text,
-    Separator,
-    /// The stretch `.1` of the replacement `.0`: the passage itself, or what follows it.
-    Passage(usize, usize),
-    Behind(usize),
-}
-
-/// Place of a point among the characters of a text: class (0 = start, 1 = at a character, 2 = end),
-/// the character, and the side (0 = in front of it, 1 = the character itself, 2 = behind it).
-type Key = (u8, Option<TextPosition>, u8);
-
-/// Where a segment begins and the one before it ends.
-#[derive(Debug, Clone)]
-struct Point {
-    key: Key,
-    ends: TextAnchor,
-    begins: TextAnchor,
-    bytes: Range<usize>,
-    id: SegmentId,
-    begin: Begin,
-}
 
 pub(crate) struct Part {
     pub(crate) id: SegmentId,
@@ -101,7 +76,7 @@ pub(crate) struct Source<'a> {
 impl Source<'_> {
     /// A text nobody has typed in is an empty one. Whether this replica has made it yet depends on
     /// what it did itself, and nothing may depend on that.
-    fn text(&self, text: u64) -> &TextSeq {
+    pub(super) fn text(&self, text: u64) -> &TextSeq {
         self.doc.read_text(StateKey(text)).unwrap_or(&self.empty)
     }
 
@@ -125,6 +100,15 @@ impl Parts {
                     .extend(segment.separator);
             }
         }
+        let mut replacements_by_text: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
+        for (r, replacement) in source.replacements.iter().enumerate() {
+            for (k, stretch) in replacement.stretches.iter().enumerate() {
+                replacements_by_text
+                    .entry(stretch.text)
+                    .or_default()
+                    .push((r, k));
+            }
+        }
         let mut out = Self {
             unsplit: unsplit(effects),
             ..Self::default()
@@ -133,14 +117,19 @@ impl Parts {
         for effect in effects {
             if let Change::New { .. } = effect.change {
                 roots.push(out.flow.len());
-                out.add_text(source, &named, text_of_entry(source.key, effect.order.1));
+                out.add_text(
+                    source,
+                    &named,
+                    &replacements_by_text,
+                    text_of_entry(source.key, effect.order.1),
+                );
             }
         }
         // A replacement whose passage is nowhere keeps its text as a block.
         for ix in 0..source.replacements.len() {
             if source.replacements[ix].stands() {
                 roots.push(out.flow.len());
-                out.add_text(source, &named, source.text_of(ix));
+                out.add_text(source, &named, &replacements_by_text, source.text_of(ix));
             }
         }
         out.settle(source, &is_joined);
@@ -148,11 +137,22 @@ impl Parts {
         out
     }
 
-    fn add_text(&mut self, source: &Source<'_>, named: &HashMap<u64, Vec<Id>>, text: u64) {
+    fn add_text(
+        &mut self,
+        source: &Source<'_>,
+        named: &HashMap<u64, Vec<Id>>,
+        replacements_by_text: &HashMap<u64, Vec<(usize, usize)>>,
+        text: u64,
+    ) {
         if self.texts.contains_key(&text) {
             return;
         }
-        let points = points(source, named.get(&text).map_or(&[], Vec::as_slice), text);
+        let points = points(
+            source,
+            named.get(&text).map_or(&[], Vec::as_slice),
+            replacements_by_text.get(&text).map_or(&[], Vec::as_slice),
+            text,
+        );
         let len = source.text(text).len();
         let first = self.all.len();
         for (ix, point) in points.iter().enumerate() {
@@ -183,7 +183,12 @@ impl Parts {
                 {
                     let from = self.flow.len();
                     if stretch == 0 {
-                        self.add_text(source, named, source.text_of(r));
+                        self.add_text(
+                            source,
+                            named,
+                            replacements_by_text,
+                            source.text_of(r),
+                        );
                         if let Some(&start) = self.flow.get(from) {
                             self.all[start].replaces = true;
                             self.brought.insert(r, from..self.flow.len());
@@ -197,7 +202,12 @@ impl Parts {
                     let last = 2 * own.stretches.len() as u32;
                     if own.stands() && own.is_beside && self.all[ix].id.cut == last {
                         let from = self.flow.len();
-                        self.add_text(source, named, source.text_of(r));
+                        self.add_text(
+                            source,
+                            named,
+                            replacements_by_text,
+                            source.text_of(r),
+                        );
                         if let Some(&start) = self.flow.get(from) {
                             self.all[start].follows = true;
                         }
@@ -291,13 +301,22 @@ impl Parts {
         for &ix in &covered {
             self.all[ix].dropped = true;
         }
+        // Index covered flow positions by replacement in one O(flow) pass instead of scanning
+        // `self.flow` for every group (avoids O(groups * flow)).
+        let mut flow_by_rep: Vec<Vec<(usize, usize)>> = vec![Vec::new(); source.replacements.len()];
+        for (pos, &ix) in self.flow.iter().enumerate() {
+            for &r in &self.all[ix].covers {
+                flow_by_rep[r].push((pos, ix));
+            }
+        }
         for group in self.groups(source, &covered, &chars) {
-            let passage: Vec<usize> = self
-                .flow
+            let mut passage_pairs: Vec<(usize, usize)> = group
                 .iter()
-                .copied()
-                .filter(|ix| self.all[*ix].covers.iter().any(|r| group.contains(r)))
+                .flat_map(|&r| flow_by_rep[r].iter().copied())
                 .collect();
+            passage_pairs.sort_unstable_by_key(|&(pos, _)| pos);
+            passage_pairs.dedup_by_key(|&mut (pos, _)| pos);
+            let passage: Vec<usize> = passage_pairs.into_iter().map(|(_, ix)| ix).collect();
             let left = group.iter().all(|&r| source.replacements[r].is_left);
             let changed = left || self.is_changed(source, &group, &passage, is_joined);
             let first = &source.replacements[group[0]];
@@ -460,8 +479,12 @@ impl Parts {
     /// Finds out what is read before each segment.
     fn connect(&mut self, roots: &[usize]) {
         let mut before = None;
+        let mut root_ix = 0usize;
         for (at, &ix) in self.flow.iter().enumerate() {
-            if roots.contains(&at) {
+            while root_ix < roots.len() && roots[root_ix] < at {
+                root_ix += 1;
+            }
+            if roots.get(root_ix) == Some(&at) {
                 before = None;
             }
             self.all[ix].before = before;
@@ -494,158 +517,4 @@ impl Parts {
         };
         Some(self.shown(ix?))
     }
-}
-
-/// The delete operations that belong to the replacements `group`.
-fn deletes_of(source: &Source<'_>, group: &[usize]) -> Vec<IdSpan> {
-    let voices = group.iter().flat_map(|&r| &source.replacements[r].voices);
-    voices.flat_map(|(_, ops)| ops.iter().copied()).collect()
-}
-
-/// Segments that were given a place once and have none now: whoever split them off took it back. A
-/// separator that somebody merely deleted still separates.
-fn unsplit(effects: &[Effect<'_>]) -> HashSet<SegmentId> {
-    let puts = |is_on: bool| {
-        let of = effects.iter().filter(move |effect| effect.is_on == is_on);
-        of.filter_map(|effect| match effect.change {
-            Change::Put { segment, .. } => Some(*segment),
-            _ => None,
-        })
-    };
-    let mut out: HashSet<SegmentId> = puts(false).collect();
-    for segment in puts(true) {
-        out.remove(&segment);
-    }
-    out
-}
-
-/// Where the text is cut, in order. A deleted separator still separates; an entry names it, because
-/// what it was is not known to everybody any more.
-fn points(source: &Source<'_>, named: &[Id], text: u64) -> Vec<Point> {
-    let start = Point {
-        key: (0, None, 0),
-        ends: TextAnchor::START,
-        begins: TextAnchor::START,
-        bytes: 0..0,
-        id: SegmentId::start(text),
-        begin: Begin::Text,
-    };
-    let seq = source.text(text);
-    let mut found = seq.occurrences(SEPARATOR);
-    let named = named.iter().filter_map(|&id| seq.occurrence(id.into()));
-    found.extend(named.filter(|o| o.bytes.is_empty()));
-    found.sort_unstable_by_key(|o| o.position);
-    found.dedup_by_key(|o| o.id);
-    let mut points = vec![start];
-    points.extend(found.into_iter().map(|o| Point {
-        key: (1, Some(o.position), 1),
-        ends: TextAnchor::before(o.id),
-        begins: TextAnchor::after(o.id),
-        bytes: o.bytes,
-        id: SegmentId {
-            separator: Some(o.id.into()),
-            ..SegmentId::start(text)
-        },
-        begin: Begin::Separator,
-    }));
-    for (r, replacement) in source.replacements.iter().enumerate() {
-        for (k, stretch) in replacement.stretches.iter().enumerate() {
-            if stretch.text == text {
-                cut(&mut points, seq, (r, replacement.id), k, stretch);
-            }
-        }
-    }
-    points
-}
-
-/// Adds the points of one stretch of a replaced passage.
-fn cut(
-    points: &mut Vec<Point>,
-    seq: &TextSeq,
-    (r, entry): (usize, Id),
-    k: usize,
-    stretch: &Stretch,
-) {
-    let chars = stretch.chars();
-    // An edge that has been refused falls back to the characters of the passage.
-    let place = |points: &[Point], edge: &Edge, front: bool| -> Option<(usize, Point)> {
-        let named = |id: &SegmentId| points.iter().position(|p| p.id == *id);
-        let at_char = |anchor: TextAnchor, side: u8| {
-            let found = seq.occurrence(anchor.id)?;
-            let key: Key = (1, Some(found.position), side);
-            let byte = if side == 0 {
-                found.bytes.start
-            } else {
-                found.bytes.end
-            };
-            let at = if side == 0 {
-                points.partition_point(|p| p.key < key)
-            } else {
-                points.partition_point(|p| p.key <= key)
-            };
-            Some((at, key, anchor, byte))
-        };
-        let (at, key, anchor, byte) = match edge {
-            Edge::Segment(id) if front => {
-                let ix = named(id)?;
-                let p = &points[ix];
-                (ix + 1, p.key, p.begins, p.bytes.end)
-            }
-            Edge::Segment(id) => {
-                let ix = named(id)?;
-                let p = &points[ix];
-                (ix, p.key, p.ends, p.bytes.start)
-            }
-            Edge::Char(id) if front => at_char(TextAnchor::after((*id).into()), 2)?,
-            Edge::Char(id) => at_char(TextAnchor::before((*id).into()), 0)?,
-            Edge::End => (points.len(), (2, None, 0), TextAnchor::END, seq.len()),
-        };
-        let point = Point {
-            key,
-            ends: anchor,
-            begins: anchor,
-            bytes: byte..byte,
-            id: SegmentId {
-                text: stretch.text,
-                separator: Some(entry),
-                cut: 2 * k as u32 + if front { 1 } else { 2 },
-            },
-            begin: if front {
-                Begin::Passage(r, k)
-            } else {
-                Begin::Behind(r)
-            },
-        };
-        Some((at, point))
-    };
-    let first = chars.first().map(|c| Edge::Char(c.id.into()));
-    let last = chars.last().map(|c| Edge::Char(c.last().into()));
-    let front = place(points, &stretch.from, true).or_else(|| {
-        // In front of the first character that is left.
-        let (at, mut point) = place(points, &first?, false)?;
-        point.id.cut = 2 * k as u32 + 1;
-        point.begin = Begin::Passage(r, k);
-        Some((at, point))
-    });
-    let Some((at, point)) = front else {
-        return;
-    };
-    points.insert(at, point.clone());
-    let rear = place(points, &stretch.to, false).or_else(|| {
-        let (at, mut point) = place(points, &last?, true)?;
-        point.id.cut = 2 * k as u32 + 2;
-        point.begin = Begin::Behind(r);
-        Some((at, point))
-    });
-    let (end, rear) = match rear {
-        Some((end, rear)) if end > at => (end, rear),
-        // The edges have changed places, or nothing is left: an empty passage.
-        _ => {
-            let mut rear = point;
-            rear.id.cut += 1;
-            rear.begin = Begin::Behind(r);
-            (at + 1, rear)
-        }
-    };
-    points.insert(end, rear);
 }

@@ -1,9 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  CdpClient,
+  capturePng,
+  collectPageErrors,
+  connectBrowser,
+  evalJs,
+  findChromeBinary,
+  launchHeadlessChrome,
+  pollUntil,
+  setViewport,
+  sleep,
+  stopChrome,
+  waitForTarget,
+} from "../../../../scripts/e2e/chrome_cdp.mjs";
+
+export { CdpClient, evalJs, findChromeBinary, sleep };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,10 +35,6 @@ export function assert(cond, msg) {
   if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
 
-export function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
 export function parseArgs(argv) {
   let rebuild = false;
   let screenshotDir = null;
@@ -34,29 +45,6 @@ export function parseArgs(argv) {
     }
   }
   return { rebuild, screenshotDir };
-}
-
-export function findChromeBinary() {
-  const candidates = [
-    process.env.NV_CHROME_BIN,
-    process.env.CHROME_BIN,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) return bin;
-  }
-  for (const name of ["google-chrome", "chromium", "chromium-browser"]) {
-    const res = spawnSync("which", [name], { encoding: "utf8" });
-    if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
-  }
-  throw new Error("Headless Chrome/Chromium binary not found (set NV_CHROME_BIN).");
 }
 
 export function ensureBuilt(rebuild) {
@@ -86,71 +74,6 @@ export function ensureBuilt(rebuild) {
   }
 }
 
-export class CdpClient {
-  constructor(wsUrl) {
-    this.wsUrl = wsUrl;
-    this.nextId = 1;
-    this.pending = new Map();
-    this.listeners = new Map();
-    this.ws = null;
-  }
-
-  async connect() {
-    this.ws = new WebSocket(this.wsUrl);
-    await new Promise((resolve, reject) => {
-      this.ws.addEventListener("open", () => resolve(), { once: true });
-      this.ws.addEventListener("error", (e) => reject(new Error(`CDP WS error: ${e.message || e}`)), {
-        once: true,
-      });
-    });
-    this.ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id) {
-        const entry = this.pending.get(msg.id);
-        if (entry) {
-          clearTimeout(entry.timer);
-          this.pending.delete(msg.id);
-          if (msg.error) entry.reject(new Error(`CDP ${entry.method}: ${JSON.stringify(msg.error)}`));
-          else entry.resolve(msg.result);
-        }
-      } else if (msg.method) {
-        const cbs = this.listeners.get(msg.method);
-        if (cbs) {
-          for (const cb of cbs) cb(msg.params || {});
-        }
-      }
-    });
-  }
-
-  on(method, cb) {
-    if (!this.listeners.has(method)) this.listeners.set(method, []);
-    this.listeners.get(method).push(cb);
-  }
-
-  send(method, params = {}, timeoutMs = 15_000) {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`CDP timeout (${timeoutMs} ms) waiting for ${method}`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve, reject, method, timer });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-
-  close() {
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error(`CDP closed while waiting for ${entry.method}`));
-    }
-    this.pending.clear();
-    try {
-      this.ws?.close();
-    } catch {}
-  }
-}
-
 export function computeSpkiPinFromCertHex(derHex) {
   if (!derHex) return null;
   const x509 = new crypto.X509Certificate(Buffer.from(derHex, "hex"));
@@ -159,74 +82,34 @@ export function computeSpkiPinFromCertHex(derHex) {
 }
 
 export async function launchChrome(chromeBin, spkiPins = []) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-studio-sync-cdp-"));
-  const chromeArgs = [
-    "--headless=new",
-    "--remote-debugging-port=0",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-gpu",
+  const extraArgs = [
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows",
-    "--window-size=1280,860",
-    `--user-data-dir=${userDataDir}`,
   ];
   const validPins = spkiPins.filter(Boolean);
   if (validPins.length > 0) {
-    chromeArgs.push(`--ignore-certificate-errors-spki-list=${validPins.join(",")}`);
+    extraArgs.push(`--ignore-certificate-errors-spki-list=${validPins.join(",")}`);
   } else {
-    chromeArgs.push("--ignore-certificate-errors", "--allow-insecure-localhost");
+    extraArgs.push("--ignore-certificate-errors", "--allow-insecure-localhost");
   }
   if (process.env.NV_CHROME_NETLOG) {
-    chromeArgs.push(`--log-net-log=${process.env.NV_CHROME_NETLOG}`);
+    extraArgs.push(`--log-net-log=${process.env.NV_CHROME_NETLOG}`);
   }
-  chromeArgs.push("about:blank");
-  const proc = spawn(chromeBin, chromeArgs, { stdio: ["ignore", "pipe", "pipe"] });
 
-  let stderrBuf = "";
-  const debugPort = await new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Chrome startup timed out. stderr:\n${stderrBuf}`)),
-      15_000,
-    );
-    const onData = (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//);
-      if (m) {
-        clearTimeout(timer);
-        resolve(Number(m[1]));
-      }
-    };
-    proc.stderr.on("data", onData);
-    proc.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}). stderr:\n${stderrBuf}`));
-    });
+  const chrome = await launchHeadlessChrome(chromeBin, {
+    profilePrefix: "nv-studio-sync-cdp-",
+    windowSize: "1280,860",
+    disableGpu: true,
+    extraArgs,
   });
-
-  const versionRes = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
-  const versionInfo = await versionRes.json();
-  const browserCdp = new CdpClient(versionInfo.webSocketDebuggerUrl);
-  await browserCdp.connect();
-
-  return {
-    proc,
-    debugPort,
-    userDataDir,
+  const browserCdp = await connectBrowser(chrome, { defaultTimeoutMs: 15_000 });
+  const handle = {
+    ...chrome,
     browserCdp,
-    async stop() {
-      browserCdp.close();
-      try {
-        proc.kill("SIGTERM");
-      } catch {}
-      await sleep(150);
-      try {
-        proc.kill("SIGKILL");
-      } catch {}
-      fs.rmSync(userDataDir, { recursive: true, force: true });
-    },
+    stop: () => stopChrome(handle),
   };
+  return handle;
 }
 
 export async function openTab(debugPort, browserCdp, label) {
@@ -236,31 +119,20 @@ export async function openTab(debugPort, browserCdp, label) {
     newWindow: true,
     browserContextId,
   });
-  const deadline = Date.now() + 8_000;
-  let wsUrl = null;
-  while (Date.now() < deadline && !wsUrl) {
-    const listRes = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
-    const targets = await listRes.json();
-    const match = targets.find((t) => t.id === targetId && t.webSocketDebuggerUrl);
-    if (match) wsUrl = match.webSocketDebuggerUrl;
-    else await sleep(50);
-  }
-  assert(wsUrl, `Failed to discover WS debugger URL for tab ${label}`);
-  const cdp = new CdpClient(wsUrl);
+  const match = await waitForTarget(debugPort, targetId, 8_000, 50);
+  assert(match?.webSocketDebuggerUrl, `Failed to discover WS debugger URL for tab ${label}`);
+  const cdp = new CdpClient(match.webSocketDebuggerUrl, { defaultTimeoutMs: 15_000 });
   await cdp.connect();
   const errors = [];
   await cdp.send("Page.enable");
   await cdp.send("DOM.enable");
   await cdp.send("Network.enable");
   await cdp.send("Runtime.enable");
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 860,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  cdp.on("Runtime.exceptionThrown", (p) => {
-    errors.push(`exception(${label}): ${JSON.stringify(p.exceptionDetails?.text || p)}`);
+  await setViewport(cdp, 1280, 860, false, 1);
+
+  collectPageErrors(cdp, {
+    onConsoleError: (txt) => errors.push(`console.error(${label}): ${txt}`),
+    onPageError: (_txt, p) => errors.push(`exception(${label}): ${JSON.stringify(p.exceptionDetails?.text || p)}`),
   });
   const reqUrls = new Map();
   const reqStatus = new Map();
@@ -270,12 +142,6 @@ export async function openTab(debugPort, browserCdp, label) {
   cdp.on("Network.responseReceived", (p) => {
     if (p.requestId && p.response) {
       reqStatus.set(p.requestId, `${p.response.status}/${p.response.protocol}`);
-    }
-  });
-  cdp.on("Runtime.consoleAPICalled", (p) => {
-    if (p.type === "error") {
-      const txt = (p.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
-      errors.push(`console.error(${label}): ${txt}`);
     }
   });
   cdp.on("Network.loadingFailed", (p) => {
@@ -290,31 +156,8 @@ export async function openTab(debugPort, browserCdp, label) {
   return { targetId, cdp, errors };
 }
 
-export async function evalJs(cdp, expr) {
-  const res = await cdp.send("Runtime.evaluate", {
-    expression: expr,
-    returnByValue: true,
-    awaitPromise: true,
-  });
-  if (res.exceptionDetails) {
-    throw new Error(`JS error: ${JSON.stringify(res.exceptionDetails)}`);
-  }
-  return res.result?.value;
-}
-
-export async function waitFor(label, fn, timeoutMs = 12_000, intervalMs = 60) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = null;
-  while (Date.now() < deadline) {
-    try {
-      const val = await fn();
-      if (val) return val;
-    } catch (e) {
-      lastErr = e;
-    }
-    await sleep(intervalMs);
-  }
-  throw new Error(`Timed out waiting for: ${label}${lastErr ? ` (last error: ${lastErr.message})` : ""}`);
+export function waitFor(label, fn, timeoutMs = 12_000, intervalMs = 60) {
+  return pollUntil(label, fn, { timeoutMs, intervalMs, swallowErrors: true });
 }
 
 export async function clickTestId(cdp, testId) {
@@ -380,12 +223,7 @@ export async function saveScreenshot(cdp, dir, name) {
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
-  const { data } = await cdp.send("Page.captureScreenshot", {
-    format: "png",
-    fromSurface: true,
-    optimizeForSpeed: true,
-  });
   const outPath = path.join(dir, name);
-  fs.writeFileSync(outPath, Buffer.from(data, "base64"));
+  await capturePng(cdp, outPath, { fromSurface: true, optimizeForSpeed: true });
   console.log(`    [screenshot] ${outPath} (${Date.now() - t0} ms)`);
 }

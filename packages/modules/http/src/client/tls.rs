@@ -222,3 +222,77 @@ fn android_roots_prefer_conscrypt_and_fail_closed_when_it_has_no_usable_roots() 
         conscrypt_roots
     );
 }
+
+pub(super) fn check_pins(
+    pins: &crate::platform::config::HostPins,
+    host: &str,
+    chain: &[rustls::pki_types::CertificateDer<'_>],
+) -> Result<(), HttpError> {
+    use sha2::{Digest, Sha256};
+    let allowed = pins.digests(host);
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    // Only the verified end entity is guaranteed to belong to the validated
+    // path. Additional peer-supplied certificates are not evidence of trust.
+    if let Some(leaf) = chain.first()
+        && let Ok(cert) = rustls::server::ParsedCertificate::try_from(leaf)
+    {
+        let hash = Sha256::digest(cert.subject_public_key_info().as_ref());
+        if allowed.chunks_exact(hash.len()).any(|pin| pin == &hash[..]) {
+            return Ok(());
+        }
+    }
+    Err(HttpError::Io("TLS certificate pin mismatch".into()))
+}
+
+pub(crate) fn with_identity(
+    config: &mut super::HttpClientConfig,
+    identity: &crate::spec::HttpClientIdentity,
+) -> Result<(), nativeview_abi::NvModStatus> {
+    use crate::platform::config::Identity;
+    use nativeview_abi::NvModStatus;
+    use rustls::sign::{CertifiedKey, SingleCertAndKey};
+    let Identity::Key { key, chain } = Identity::new(identity)? else {
+        return Err(NvModStatus::Unsupported);
+    };
+    let base = match &config.tls_config {
+        Some(custom) => custom.clone(),
+        None => default_tls_config().map_err(|_| NvModStatus::IoError)?,
+    };
+    let mut tls = (*base).clone();
+    let key = CertifiedKey::from_der(
+        chain.into_iter().map(Into::into).collect(),
+        rustls::pki_types::PrivatePkcs8KeyDer::from(key).into(),
+        tls.crypto_provider(),
+    )
+    .map_err(|_| NvModStatus::InvalidArg)?;
+    key.keys_match().map_err(|_| NvModStatus::InvalidArg)?;
+    tls.client_auth_cert_resolver = Arc::new(SingleCertAndKey::from(key));
+    // A resumed session must never reuse another client's identity.
+    tls.resumption = rustls::client::Resumption::disabled();
+    config.tls_config = Some(Arc::new(tls));
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn pins_only_match_the_verified_leaf() {
+    use crate::platform::config::HostPins;
+    use crate::spec::HttpHostPin;
+    use rcgen::PublicKeyData;
+    use sha2::{Digest, Sha256};
+    let leaf = rcgen::generate_simple_self_signed(vec!["example.org".into()]).unwrap();
+    let other = rcgen::generate_simple_self_signed(vec!["example.org".into()]).unwrap();
+    let pins = HostPins::new(&[HttpHostPin {
+        host: "example.org".into(),
+        include_subdomains: true,
+        spki_sha256_pins: vec![Sha256::digest(leaf.signing_key.subject_public_key_info()).to_vec()],
+    }])
+    .unwrap();
+    let good = leaf.cert.der().clone();
+    assert!(check_pins(&pins, "a.example.org", std::slice::from_ref(&good)).is_ok());
+    assert!(check_pins(&pins, "example.org", &[other.cert.der().clone(), good]).is_err());
+    assert!(check_pins(&pins, "example.org", &[]).is_err());
+    assert!(check_pins(&pins, "other.org", &[]).is_ok());
+}

@@ -239,6 +239,19 @@ impl SearchIndex {
     ) {
         self::query::query_refs_into(self, text, limit, scratch, out);
     }
+
+    /// Like [`Self::query_refs_into`], filtering candidate document IDs with `accept_doc` before
+    /// ranking and taking the top `limit` results with zero heap allocations.
+    pub fn query_refs_filtered_into<'a>(
+        &'a self,
+        text: &str,
+        limit: usize,
+        scratch: &mut SearchQueryScratch,
+        out: &mut Vec<SearchHitRef<'a>>,
+        accept_doc: impl Fn(u32) -> bool,
+    ) {
+        self::query::query_refs_filtered_into(self, text, limit, scratch, out, accept_doc);
+    }
 }
 
 struct SectionAcc {
@@ -343,6 +356,14 @@ fn extract_block_fields(block: &Block, body: &mut String, code: &mut String) {
                 extract_block_fields(b, body, code);
             }
         }
+        Block::Details {
+            summary, blocks, ..
+        } => {
+            extract_inline_fields(summary, body, code);
+            for b in blocks {
+                extract_block_fields(b, body, code);
+            }
+        }
         Block::ThematicBreak { .. } => {}
     }
 }
@@ -357,6 +378,11 @@ fn extract_inline_fields(inlines: &[Inline], body: &mut String, code: &mut Strin
             Inline::Strong(c)
             | Inline::Emphasis(c)
             | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c)
             | Inline::Link { text: c, .. } => extract_inline_fields(c, body, code),
             _ => append_inline_plain_text(std::slice::from_ref(node), body),
         }

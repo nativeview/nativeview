@@ -111,6 +111,16 @@ impl NvCrdtDelta {
 
     /// Encodes this delta directly into an existing [`ByteWriter`] without an intermediate buffer.
     pub fn encode_into_writer(&self, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
+        self.encode_into_writer_with_limit(w, MAX_WIRE_BYTES)
+    }
+
+    /// Encodes this delta into `w`, enforcing an explicit `max_wire_bytes` cap (used by chunked
+    /// snapshot transfers that span multiple 16 MiB frames).
+    pub fn encode_into_writer_with_limit(
+        &self,
+        w: &mut ByteWriter,
+        max_wire_bytes: usize,
+    ) -> Result<(), CrdtWireError> {
         check_limit("version_vector", self.version_vector.len(), MAX_VV_ENTRIES)?;
         check_limit("records", self.records.len(), MAX_RECORDS)?;
 
@@ -144,7 +154,7 @@ impl NvCrdtDelta {
         }
 
         let body_total = w.len() - start;
-        check_limit("wire_bytes", body_total + 8, MAX_WIRE_BYTES)?;
+        check_limit("wire_bytes", body_total + 8, max_wire_bytes)?;
         let checksum = crdt_xxh64(&w.as_slice()[start..]);
         w.write_u64(checksum);
         Ok(())
@@ -152,7 +162,13 @@ impl NvCrdtDelta {
 
     /// Validates magic, version, bounds, and `XXH64` checksum, decoding a binary `NvCrdtDelta` frame.
     pub fn decode(bytes: &[u8]) -> Result<Self, CrdtWireError> {
-        check_limit("wire_bytes", bytes.len(), MAX_WIRE_BYTES)?;
+        Self::decode_with_limit(bytes, MAX_WIRE_BYTES)
+    }
+
+    /// Validates magic, version, bounds, and `XXH64` checksum with an explicit `max_wire_bytes` cap
+    /// (used by chunked snapshot transfers larger than `MAX_WIRE_BYTES`).
+    pub fn decode_with_limit(bytes: &[u8], max_wire_bytes: usize) -> Result<Self, CrdtWireError> {
+        check_limit("wire_bytes", bytes.len(), max_wire_bytes)?;
         if bytes.len() < NV_CRDT_DELTA_MIN_LEN {
             return Err(CrdtWireError::Truncated {
                 expected: NV_CRDT_DELTA_MIN_LEN,
@@ -304,6 +320,11 @@ pub(crate) fn read_bounded_string(r: &mut ByteReader<'_>) -> Result<String, Crdt
     std::str::from_utf8(slice)
         .map(str::to_owned)
         .map_err(|_| CrdtWireError::InvalidUtf8)
+}
+
+/// Encodes a single borrowed [`CrdtRecord`] into `w` without cloning.
+pub fn encode_record_into(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireError> {
+    encode_record(rec, w)
 }
 
 fn encode_record(rec: &CrdtRecord, w: &mut ByteWriter) -> Result<(), CrdtWireError> {

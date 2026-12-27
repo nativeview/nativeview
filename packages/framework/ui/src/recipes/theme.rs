@@ -29,7 +29,8 @@ use super::data::{
     TableRecipe, TableRecipeProps, TableRecipeSlots,
 };
 use super::forms::{
-    GaugeRecipe, GaugeRecipeProps, GaugeRecipeSlots, ProgressRecipe, ProgressRecipeProps,
+    GaugeRecipe, GaugeRecipeProps, GaugeRecipeSlots, PinInputRecipe, PinInputRecipeProps,
+    PinInputRecipeSlots, ProgressRecipe, ProgressRecipeProps,
     ProgressRecipeSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeSlots,
     SliderRecipe, SliderRecipeProps, SliderRecipeSlots,
 };
@@ -388,6 +389,15 @@ define_recipe_theme_slots! {
         GaugeRecipeProps,
         GaugeRecipeSlots,
         "`Gauge`"
+    ),
+    pin_input => (
+        with_pin_input_recipe,
+        extend_pin_input,
+        resolve_pin_input,
+        |props: &PinInputRecipeProps| PinInputRecipe.resolve_slots(props),
+        PinInputRecipeProps,
+        PinInputRecipeSlots,
+        "`PinInput`"
     ),
     accordion => (
         with_accordion_recipe,

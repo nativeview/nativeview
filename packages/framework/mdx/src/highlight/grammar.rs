@@ -1,6 +1,6 @@
 //! `limn-hl` grammar resolution and token-kind mapping tables for [`super`].
 
-#[cfg(feature = "highlight-core")]
+#[cfg(all(feature = "highlight-core", not(feature = "highlight-full")))]
 use std::sync::OnceLock;
 
 #[cfg(feature = "highlight-core")]

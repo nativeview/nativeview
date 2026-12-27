@@ -68,6 +68,68 @@ impl ScrollMemory {
         }
     }
 
+    /// Connect a controller that owns its scroll commands and persisted state to
+    /// the enclosing history. `read` returns the current offset and maximum offset.
+    /// A delayed data source can grow to a pending offset before the seek is issued.
+    pub fn bind(
+        key: Option<u64>,
+        read: impl Fn() -> ((f64, f64), (f64, f64)) + 'static,
+        seek: impl Fn(f64, f64) + 'static,
+    ) {
+        use nativeview_reactive::{LocalSignal, create_effect, on_cleanup, try_use_context, untrack};
+        let Some(container) = key else { return };
+        let Some(memory) = try_use_context::<Self>() else { return };
+        let read = Rc::new(read);
+        let seek = Rc::new(seek);
+        let pending = LocalSignal::new(None::<((f64, f64), (f64, f64))>);
+        let ((x, y), _) = untrack(|| read());
+        let initial = ScrollPosition { container, x: x as f32, y: y as f32 };
+        let start = read.clone();
+        let request = Rc::new(move |x: f32, y: f32| {
+            pending.set(Some((untrack(|| start().0), (f64::from(x), f64::from(y)))));
+        });
+        if let Some(position) = memory.enter(initial, request.clone()) {
+            request(position.x, position.y);
+        }
+        let cleanup = memory.clone();
+        on_cleanup(move || cleanup.leave(container));
+
+        // A layout pass can grow a list across multiple frames. Once two consecutive
+        // layouts agree, clamp to the available range instead of holding a stale seek.
+        let bounds = read.clone();
+        let clamp = seek.clone();
+        let mut last = None;
+        let settle = crate::use_frame_loop(move |_| {
+            let Some((origin, target)) = pending.peek() else { return false };
+            let (now, limit) = bounds();
+            if now != origin {
+                pending.set(None);
+                last = None;
+                return false;
+            }
+            if last.replace((origin, target, limit)) != Some((origin, target, limit)) { return true; }
+            last = None;
+            pending.set(None);
+            clamp(target.0.min(limit.0.max(0.0)), target.1.min(limit.1.max(0.0)));
+            false
+        });
+        create_effect(move || {
+            let (now @ (x, y), (max_x, max_y)) = read();
+            if let Some((origin, (tx, ty))) = pending.get() {
+                if now != origin {
+                    pending.set(None);
+                } else if tx <= max_x.max(0.0) && ty <= max_y.max(0.0) {
+                    pending.set(None);
+                    untrack(|| seek(tx, ty));
+                } else {
+                    settle.start();
+                }
+            } else if x.is_finite() && y.is_finite() {
+                memory.moved(ScrollPosition { container, x: x as f32, y: y as f32 });
+            }
+        });
+    }
+
     /// Adds a container, returning the offset it was waited for with.
     pub(crate) fn enter(
         &self,

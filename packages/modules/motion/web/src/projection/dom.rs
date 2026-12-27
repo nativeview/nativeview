@@ -55,7 +55,10 @@ impl Entry {
             return None;
         }
         let t = self.anim.current_time()?;
-        (t.is_finite() && t >= 0.0 && t < self.duration_ms).then_some(t)
+        // A newly launched WAAPI animation whose startTime is still pending or hasn't ticked a
+        // compositor frame reports `currentTime == 0.0`. Returning `None` lets the engine advance
+        // by scaled wall time instead of stalling forever under 60fps sibling commits.
+        (t.is_finite() && t > 0.0 && t < self.duration_ms).then_some(t)
     }
 }
 
@@ -436,6 +439,7 @@ pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, change
         elapsed
     });
     proj.set_reduced_motion(prefers_reduced_motion());
+    proj.set_time_scale(nativeview_motion::MotionValues::global().time_scale());
     measure_layout(proj, store, live, |m| proj.before_commit(store, changes, performance_now_ms(), elapsed, m));
 }
 
@@ -473,6 +477,7 @@ pub(crate) fn relaunch(proj: &WebProjection, cmd: ProjectionCommand) -> bool {
     }
     let inst = proj.id();
     let elapsed = with(inst, Running::cancel_animations);
+    proj.set_time_scale(nativeview_motion::MotionValues::global().time_scale());
     let applied = proj.advance_and_apply(performance_now_ms(), elapsed, cmd);
     let animations = proj.plan();
     with(inst, |r| launch_all(inst, r, &animations));

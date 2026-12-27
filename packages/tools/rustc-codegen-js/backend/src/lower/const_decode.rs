@@ -1,6 +1,6 @@
 //! Link-time decoding of static `IrConst::RawAlloc` byte buffers into Object-model JS values.
 
-use base64::Engine as _;
+use crate::constant::bytes::{INLINE_LIMIT, encode};
 
 use crate::ir::types::{EnumByteLayout, ScalarKind};
 use crate::ir::{TypeId, TypeKind, TypeTable};
@@ -112,7 +112,7 @@ pub(super) fn decode_const_bytes(
                                 let len = u32::from_le_bytes(
                                     bytes[offset + 4..offset + 8].try_into().ok()?,
                                 ) as usize;
-                                let buf_expr = if len > 64
+                                let buf_expr = if len > INLINE_LIMIT
                                     && matches!(
                                         types.get(*elem).map(|i| &i.kind),
                                         Some(TypeKind::Scalar(ScalarKind::Int {
@@ -123,12 +123,7 @@ pub(super) fn decode_const_bytes(
                                 {
                                     let end = addend.checked_add(len)?;
                                     let raw = inner_bytes.get(addend..end)?;
-                                    jsast::rt_call(
-                                        "b64a",
-                                        vec![jsast::string(
-                                            base64::engine::general_purpose::STANDARD.encode(raw),
-                                        )],
-                                    )
+                                    encode(raw, jsast::string)
                                 } else {
                                     let stride = types.get(*elem)?.size as usize;
                                     let mut elems = Vec::with_capacity(len);
@@ -219,17 +214,14 @@ pub(super) fn decode_const_bytes(
         }
         TypeKind::Array { elem, len } => {
             let count = *len as usize;
-            if count > 64
+            if count > INLINE_LIMIT
                 && matches!(
                     types.get(*elem).map(|i| &i.kind),
                     Some(TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }))
                 )
             {
                 let raw = bytes.get(offset..offset.checked_add(count)?)?;
-                return Some(jsast::rt_call(
-                    "b64a",
-                    vec![jsast::string(base64::engine::general_purpose::STANDARD.encode(raw))],
-                ));
+                return Some(encode(raw, jsast::string));
             }
             let stride = types.get(*elem)?.size as usize;
             let mut elems = Vec::with_capacity(count);

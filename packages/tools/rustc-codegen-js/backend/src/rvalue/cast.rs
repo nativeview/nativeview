@@ -40,6 +40,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             // pointer cast to a pointer — has no row: a JavaScript function is the same value
             // whichever pointer type names it.
             CastKind::PtrToPtr | CastKind::FnPtrToPtr => {
+                self.check_word_cast(operand, to_ty);
                 let (Some(from_pointee), Some(to_pointee)) =
                     (from_ty.builtin_deref(true), to_ty.builtin_deref(true))
                 else {

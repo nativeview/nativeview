@@ -130,6 +130,11 @@ fn contains_inline_code(inlines: &[Inline]) -> bool {
         Inline::Strong(c)
         | Inline::Emphasis(c)
         | Inline::Strikethrough(c)
+        | Inline::Underline(c)
+        | Inline::Highlight(c)
+        | Inline::Kbd(c)
+        | Inline::Subscript(c)
+        | Inline::Superscript(c)
         | Inline::Link { text: c, .. } => contains_inline_code(c),
         _ => false,
     })
@@ -372,6 +377,11 @@ fn count_code_per_sentence(
             Inline::Strong(c)
             | Inline::Emphasis(c)
             | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c)
             | Inline::Link { text: c, .. } => {
                 count_code_per_sentence(c, current, on_sentence_end);
             }

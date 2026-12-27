@@ -105,7 +105,7 @@ pub mod wire;
 
 pub use presence::state as presence_state;
 
-pub use client::{MAX_UNIT_BYTES, RejectedOp, RoomStatus, SyncClient};
+pub use client::{MAX_UNIT_BYTES, OrphanedText, RejectedOp, RoomStatus, SyncClient};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub use clock::SystemSyncClock;
 pub use clock::{ManualSyncClock, SyncClock, default_sync_clock};
@@ -116,8 +116,9 @@ pub use devtools::{
 };
 pub use direct::DirectSyncEngine;
 pub use doc::{
-    DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
-    SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY, SyncDoc, SyncSlotData,
+    DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, DocCompactionStats,
+    HARD_MAX_SYNC_SLOTS, SLOT_FLAG_HAS_VALUE, SLOT_FLAG_IN_DIRTY_QUEUE, SLOT_FLAG_SCOPED_KEY,
+    SyncDoc, SyncSlotData,
     SyncSlotKind, SyncSlotMeta, SyncSlotPayload, SyncedTextChange, TextCommand, TextRevision,
     TextSlot, TextUpdate,
 };
@@ -148,11 +149,12 @@ pub use presence_state::{PeerCursor, PeerMeta, PeerPresence, PresentPerson};
 pub use random::SystemSyncRandom;
 pub use random::{ManualSyncRandom, SyncRandom};
 pub use room::{
-    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
-    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OutboundChannel,
-    OutboundPacket, PeerPrincipal, RESERVED_SERVER_NODE_PEER_MIN, RESERVED_SERVER_PEER_MIN,
-    RefusedRecord, Room, RoomConfig, RoomPolicy, RoomStorage, SaveMark, SavedRoom,
-    is_reserved_server_peer,
+    AllowAllPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_MAX_FRAME_WORK_UNITS,
+    DEFAULT_MAX_SNAPSHOT_BYTES, DEFAULT_PER_PEER_OUTBOX_CAP, DEFAULT_SNAPSHOT_CHUNK_BYTES,
+    MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX, OfferProof,
+    OpProof, OutboundChannel, OutboundPacket, PeerPrincipal, RESERVED_SERVER_NODE_PEER_MIN,
+    RESERVED_SERVER_PEER_MIN, RefusedRecord, Room, RoomConfig, RoomPolicy, RoomStorage, SaveMark,
+    SavedRoom, is_reserved_server_peer,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::service as runtime_service;
@@ -177,9 +179,11 @@ pub use wire::{
     PRESENCE_FLAGS_KNOWN_MASK, PRESENCE_FRAME_VERSION, PRESENCE_HEADER_LEN,
     PRESENCE_SINGLE_UPDATE_BUF_LEN, PeerRole, PresenceEntriesIter, PresenceEntry,
     PresenceEntryHeader, PresenceEntryRef, PresenceFrame, PresenceFrameHeader, PresenceFrameView,
-    PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAGS_KNOWN_MASK,
-    SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION, SyncBody, SyncFrame, SyncFrameHeader, SyncOp,
-    SyncRejectReason, encode_presence_frame_into, encode_single_presence_into,
+    PresenceOp, SYNC_FLAG_AUTHORITATIVE_OVERRIDE, SYNC_FLAG_FULL_SNAPSHOT, SYNC_FLAG_HAS_PROOFS,
+    SYNC_FLAG_TAKEOVER_ADOPTED, SYNC_FLAGS_KNOWN_MASK, SYNC_FRAME_HEADER_LEN, SYNC_FRAME_VERSION,
+    SyncBody, SyncFrame,
+    SyncFrameHeader, SyncOp, SyncRejectReason, encode_presence_frame_into,
+    encode_single_presence_into,
 };
 
 #[cfg(doctest)]

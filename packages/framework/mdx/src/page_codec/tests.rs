@@ -74,6 +74,8 @@ fn sample_full_page() -> CompiledPage {
                         alt: "Preview".into(),
                         url: "/assets/cam.png".into(),
                         title: None,
+                        width: Some(320),
+                        height: Some(180),
                         pos: SourcePos::new(12, 30),
                     },
                     Inline::Autolink {

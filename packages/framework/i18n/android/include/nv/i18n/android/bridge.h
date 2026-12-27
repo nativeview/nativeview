@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 #define NV_I18N_ANDROID_OPS_ABI_VERSION 1u
+#define NV_I18N_ANDROID_EXT_OPS_ABI_VERSION 1u
 
 /** C-ABI mirror of `nativeview_i18n::AndroidIcuOps`. */
 typedef struct NvI18nAndroidIcuOps {
@@ -85,8 +86,60 @@ typedef struct NvI18nAndroidIcuOps {
     );
 } NvI18nAndroidIcuOps;
 
+/** Extended C-ABI mirror of `nativeview_i18n::AndroidIcuExtOps`. */
+typedef struct NvI18nAndroidIcuExtOps {
+    uint32_t abi_version;
+    void *ctx;
+    ptrdiff_t (*system_time_zone)(void *ctx, uint8_t *out_buf, size_t out_cap);
+    ptrdiff_t (*list_time_zones)(void *ctx, uint8_t *out_buf, size_t out_cap);
+    ptrdiff_t (*time_zone_offset)(
+        void *ctx,
+        const uint8_t *tz_id,
+        size_t tz_len,
+        int64_t epoch_ms,
+        uint8_t *out_buf,
+        size_t out_cap
+    );
+    ptrdiff_t (*format_zoned_date_time)(
+        void *ctx,
+        const uint8_t *locale,
+        size_t locale_len,
+        int64_t epoch_ms,
+        const uint8_t *tz_id,
+        size_t tz_len,
+        int8_t date_style,
+        int8_t time_style,
+        uint8_t show_tz,
+        uint8_t *out_buf,
+        size_t out_cap
+    );
+    ptrdiff_t (*format_date_time_skeleton)(
+        void *ctx,
+        const uint8_t *locale,
+        size_t locale_len,
+        int64_t epoch_ms,
+        const uint8_t *tz_id,
+        size_t tz_len,
+        const uint8_t *skeleton,
+        size_t skeleton_len,
+        uint8_t *out_buf,
+        size_t out_cap
+    );
+    int32_t (*compare_localized)(
+        void *ctx,
+        const uint8_t *locale,
+        size_t locale_len,
+        const uint8_t *a,
+        size_t a_len,
+        const uint8_t *b,
+        size_t b_len,
+        uint8_t sensitivity
+    );
+} NvI18nAndroidIcuExtOps;
+
 /** Exported by `nativeview-i18n` on Android targets. */
 int32_t nv_i18n_register_android_ops(const NvI18nAndroidIcuOps *ops);
+int32_t nv_i18n_register_android_ext_ops(const NvI18nAndroidIcuExtOps *ops);
 
 /**
  * Resolves `io/github/nativeview/i18n/AndroidIcuFormatter` static methods and registers

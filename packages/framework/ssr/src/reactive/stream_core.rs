@@ -10,10 +10,10 @@ use bytes::Bytes;
 use http::StatusCode;
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{
-    pre_hydration_replay_script_tag, push_async_boot_script, push_attr_escaped,
-    push_modulepreload_link, push_query_payload_tag, PendingStreamSlot, ReplayScope,
+    push_attr_escaped,
+    push_modulepreload_link, push_query_payload_tag, PendingStreamSlot,
     SsrDocumentOptions, SsrHydrationMode, StreamSlotState, StreamingDocumentOptions,
-    StreamingError, StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
+    StreamingError, StreamingShellOutput, StreamingSsrSession, WebBackend,
 };
 use nativeview_interop::traits::reactive::provide_root_host_traits;
 use nativeview_interop::traits::PlatformOs;
@@ -156,6 +156,7 @@ pub(crate) fn render_fast_path_html(
     let nv0q_cap = dehydrated_nv0q.map_or(0, |b| b.len().saturating_mul(2));
     let mut body_scripts =
         String::with_capacity(nv0q_cap + state_snapshot.len().saturating_mul(2) + 192);
+    page.replay(&mut body_scripts);
     if let Some(dehydrated) = dehydrated_nv0q
         && nv0q_entry_count(dehydrated).unwrap_or(0) > 0
     {
@@ -167,7 +168,7 @@ pub(crate) fn render_fast_path_html(
         push_state_snapshot_tag(&b64, &mut body_scripts);
     }
     body_scripts.push_str("<template data-nv-stream-end></template>\n");
-    push_async_boot_script(page.async_boot_src.as_deref(), &mut body_scripts);
+    page.boot(&mut body_scripts);
     if let Some(extra) = page.body_scripts.as_deref().filter(|s| !s.is_empty()) {
         body_scripts.push_str(extra);
         if !extra.ends_with('\n') {
@@ -183,7 +184,7 @@ pub(crate) fn render_fast_path_html(
         stylesheet_links: page.stylesheet_links.clone(),
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
         body_scripts: Some(body_scripts),
-        enable_event_replay: page.enable_event_replay,
+        enable_event_replay: false,
         hydration_mode: to_ssr_hydration_mode(page.hydration_mode),
         style_nonce: page.style_nonce.clone(),
         ..SsrDocumentOptions::default()
@@ -218,13 +219,7 @@ fn prepare_streaming_session(
     let mut session = StreamingSsrSession::new(doc_opts, expected_slots);
 
     let mut initial = session.begin_shell_with_head_scripts(&shell_out.ssr.html, &head_scripts)?;
-    if page.enable_event_replay && page.hydration_mode == WebHydrationMode::Full {
-        initial.push_str(&pre_hydration_replay_script_tag(
-            PAGE_MOUNT_ID,
-            ReplayScope::Page,
-        ));
-        initial.push('\n');
-    }
+    page.replay(&mut initial);
 
     if let Some(b64) = seq0_b64 {
         initial.push_str(&session.emit_query_payload(0, b64)?);
@@ -235,9 +230,7 @@ fn prepare_streaming_session(
         push_state_snapshot_tag(&b64, &mut initial);
     }
 
-    if let Some(src) = page.async_boot_src.as_deref() {
-        initial.push_str(&session.emit_async_boot_script(src)?);
-    }
+    page.boot(&mut initial);
 
     Ok((session, Bytes::from(initial)))
 }
@@ -310,6 +303,9 @@ impl PreparedSsr {
     where
         F: FnOnce() -> ReactiveSurface,
     {
+        if let Some(body) = page.shell()? {
+            return Ok(Self::FastPath { status: page.status, link_header: page.early_hints_link.clone(), body });
+        }
         register_web_html_tables();
         let mut surface = build_surface();
         let suspense_registry = SuspenseRegistry::new();
@@ -377,6 +373,9 @@ impl PreparedSsr {
     where
         F: FnOnce(ErasedQueryClient) -> ReactiveSurface,
     {
+        if let Some(body) = page.shell()? {
+            return Ok(Self::FastPath { status: page.status, link_header: page.early_hints_link.clone(), body });
+        }
         register_web_html_tables();
         let registry = SsrBoundaryRegistry::new();
         let mut surface = build_surface(client.clone());

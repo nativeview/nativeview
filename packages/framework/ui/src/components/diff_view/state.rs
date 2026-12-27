@@ -1,5 +1,6 @@
 //! Headless [`DiffViewState`] and copyable reactive [`DiffViewHandle`] / [`use_diff_view`].
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use nativeview_reactive::{Signal, StoredValue};
@@ -7,6 +8,112 @@ use nativeview_reactive::{Signal, StoredValue};
 use crate::components::diff_view::engine::{
     compute_line_diff, DiffBlock, DiffDocument, DiffStats,
 };
+
+/// Localizable UI and accessibility labels for [`super::DiffView`].
+///
+/// Defaults match the standard English copy byte-for-byte. Override individual fields with
+/// `DiffViewLabels { prev: Cow::Borrowed("Back"), ..Default::default() }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffViewLabels {
+    /// Label for the previous-hunk navigation button (default `"Prev"`).
+    pub prev: Cow<'static, str>,
+    /// Accessible label for the previous-hunk navigation button (default `"Previous change hunk"`).
+    pub prev_aria: Cow<'static, str>,
+    /// Label for the next-hunk navigation button (default `"Next"`).
+    pub next: Cow<'static, str>,
+    /// Accessible label for the next-hunk navigation button (default `"Next change hunk"`).
+    pub next_aria: Cow<'static, str>,
+    /// Label for the unified-mode toggle button (default `"Unified"`).
+    pub unified: Cow<'static, str>,
+    /// Accessible label for the unified-mode toggle button (default `"Unified diff view"`).
+    pub unified_aria: Cow<'static, str>,
+    /// Label for the split-mode toggle button (default `"Split"`).
+    pub split: Cow<'static, str>,
+    /// Accessible label for the split-mode toggle button (default `"Split diff view"`).
+    pub split_aria: Cow<'static, str>,
+    /// Accessible label for the toolbar controls group (default `"Diff controls"`).
+    pub controls_aria: Cow<'static, str>,
+    /// Prefix for the hunk counter, formatted as `"{hunk} {current} / {total}"` (default `"Hunk"`).
+    pub hunk: Cow<'static, str>,
+    /// Counter text shown in the toolbar when there are zero change hunks (default `"No changes"`).
+    pub no_changes: Cow<'static, str>,
+    /// Empty-state message shown when both inputs are empty (default `"No differences"`).
+    pub empty: Cow<'static, str>,
+    /// Fallback left-column header label in split view when `old_label` is omitted (default `"Original"`).
+    pub default_old_label: Cow<'static, str>,
+    /// Fallback right-column header label in split view when `new_label` is omitted (default `"Modified"`).
+    pub default_new_label: Cow<'static, str>,
+    /// Fallback accessible label for the diff region when `aria_label` is omitted (default `"Diff view"`).
+    pub default_aria_label: Cow<'static, str>,
+    /// Expand button copy for a single collapsed unchanged line (default `"Expand 1 unchanged line"`).
+    pub expand_one: Cow<'static, str>,
+    /// Expand button template for multiple collapsed unchanged lines; `{count}` is replaced with
+    /// the line count (default `"Expand {count} unchanged lines"`).
+    pub expand_many: Cow<'static, str>,
+    /// Collapse button copy for a single expanded unchanged line (default `"Collapse 1 unchanged line"`).
+    pub collapse_one: Cow<'static, str>,
+    /// Collapse button template for multiple expanded unchanged lines; `{count}` is replaced with
+    /// the line count (default `"Collapse {count} unchanged lines"`).
+    pub collapse_many: Cow<'static, str>,
+}
+
+impl Default for DiffViewLabels {
+    fn default() -> Self {
+        Self {
+            prev: Cow::Borrowed("Prev"),
+            prev_aria: Cow::Borrowed("Previous change hunk"),
+            next: Cow::Borrowed("Next"),
+            next_aria: Cow::Borrowed("Next change hunk"),
+            unified: Cow::Borrowed("Unified"),
+            unified_aria: Cow::Borrowed("Unified diff view"),
+            split: Cow::Borrowed("Split"),
+            split_aria: Cow::Borrowed("Split diff view"),
+            controls_aria: Cow::Borrowed("Diff controls"),
+            hunk: Cow::Borrowed("Hunk"),
+            no_changes: Cow::Borrowed("No changes"),
+            empty: Cow::Borrowed("No differences"),
+            default_old_label: Cow::Borrowed("Original"),
+            default_new_label: Cow::Borrowed("Modified"),
+            default_aria_label: Cow::Borrowed("Diff view"),
+            expand_one: Cow::Borrowed("Expand 1 unchanged line"),
+            expand_many: Cow::Borrowed("Expand {count} unchanged lines"),
+            collapse_one: Cow::Borrowed("Collapse 1 unchanged line"),
+            collapse_many: Cow::Borrowed("Collapse {count} unchanged lines"),
+        }
+    }
+}
+
+impl DiffViewLabels {
+    /// Formats the toolbar hunk counter for `active_hunk` (0-based) and `total` hunks.
+    pub fn format_hunk_counter(&self, active_hunk: Option<usize>, total: usize) -> String {
+        if total == 0 {
+            self.no_changes.as_ref().to_owned()
+        } else {
+            let cur = active_hunk.map_or(1, |i| i + 1);
+            format!("{} {cur} / {total}", self.hunk)
+        }
+    }
+
+    /// Formats the toggle copy for expanding `count` collapsed unchanged lines.
+    pub fn format_expand(&self, count: usize) -> String {
+        let template = if count == 1 {
+            self.expand_one.as_ref()
+        } else {
+            self.expand_many.as_ref()
+        };
+        template.replace("{count}", &count.to_string())
+    }
+
+    /// Formats the toggle copy for collapsing `count` expanded unchanged lines.
+    pub fn format_collapse(&self, count: usize) -> String {
+        let template = if count == 1 {
+            self.collapse_one.as_ref()
+        } else {
+            self.collapse_many.as_ref()
+        };
+        template.replace("{count}", &count.to_string())
+    }
+}
 
 /// Layout presentation mode for [`super::DiffView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

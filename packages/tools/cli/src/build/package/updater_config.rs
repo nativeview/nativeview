@@ -12,35 +12,17 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
-use nativeview_cli::release::{expand_layout_template, LayoutVars};
+use nativeview_cli::release::{expand_layout_template, sha256_file_hex, LayoutVars};
 use nativeview_hash::sha256_hex;
+pub(crate) use nativeview_updater::native::{
+    InstallRootDescriptor, InstallRootTargetKind, INSTALL_ROOT_MARKER_FILENAME,
+};
 use serde::{Deserialize, Serialize};
 
 /// Canonical embedded updater configuration filename read by `UpdaterRuntimeConfig::discover()`.
 pub(crate) const UPDATER_CONFIG_FILENAME: &str = "nv_updater_config.json";
-/// Ownership marker file written inside packaged Linux `.tar.zst` and Windows portable `.zip`
-/// install roots so the runtime desktop swapper can verify app ownership before directory swap.
-pub(crate) const INSTALL_ROOT_MARKER_FILENAME: &str = ".nv-install-root";
-/// Canonical `target_kind` for packaged Linux directory install roots (`.tar.zst`).
-pub(crate) const INSTALL_ROOT_TARGET_LINUX_DIR: &str = "linux_install_dir";
-/// Canonical `target_kind` for packaged Windows directory install roots (portable `.zip`).
-pub(crate) const INSTALL_ROOT_TARGET_WINDOWS_DIR: &str = "windows_staged_dir";
 /// Environment variable overriding the embedded `native_sequence` when unset in `nativeview.toml`.
 pub(crate) const NATIVE_SEQUENCE_ENV: &str = "NV_NATIVE_SEQUENCE";
-
-/// Typed `.nv-install-root` descriptor written inside packaged Linux `.tar.zst` and Windows
-/// portable `.zip` install roots so `DesktopSwapper` verifies ownership and resolves the exact
-/// executable and optional library directory without heuristics.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct InstallRootDescriptor {
-    pub schema_version: u32,
-    pub app_id: String,
-    pub version: String,
-    pub executable: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lib_dir: Option<String>,
-    pub target_kind: String,
-}
 
 /// Sparkle 2 feed configuration inside `nv_updater_config.json`, matching
 /// `nativeview_updater::config::SparkleRuntimeConfig`.
@@ -59,6 +41,8 @@ pub(crate) struct EmbeddedUpdaterConfig {
     pub app_id: String,
     pub native_version: String,
     pub native_sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_build_fingerprint: Option<String>,
     pub channel: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ota_channel: Option<String>,
@@ -124,18 +108,79 @@ fn expand_endpoint(
     expand_layout_template(raw.trim(), &LayoutVars { channel, version, target, arch })
 }
 
+/// Computes a deterministic, path-independent `native_build_fingerprint` from canonical build
+/// identity `(app_id, native_version, native_sequence)` and the packaged binary's SHA-256 digest
+/// (never incorporating staging paths, FUSE mount paths, or filesystem mtimes).
+pub(crate) fn compute_native_build_fingerprint(
+    app_id: &str,
+    native_version: &str,
+    native_sequence: u64,
+    binary_path: &Path,
+) -> Result<String, String> {
+    let (bin_sha, _) = sha256_file_hex(binary_path).map_err(|e| {
+        format!(
+            "failed to hash packaged binary '{}' for native_build_fingerprint: {e}",
+            binary_path.display()
+        )
+    })?;
+    let material = format!(
+        "nv-native-build-v1\0{}\0{}\0{}\0{}",
+        app_id.trim(),
+        native_version.trim(),
+        native_sequence,
+        bin_sha,
+    );
+    Ok(format!("sha256:{}", sha256_hex(material.as_bytes())))
+}
+
+fn discover_staged_binary(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    target: Option<&str>,
+    dest_dir: &Path,
+) -> Option<PathBuf> {
+    let exe = manifest.resolved_executable(info);
+    match target {
+        Some("macos") => {
+            if let Some(macos_bin) = dest_dir.parent().map(|p| p.join("MacOS").join(&exe))
+                && macos_bin.is_file()
+            {
+                return Some(macos_bin);
+            }
+            let direct = dest_dir.join(&exe);
+            direct.is_file().then_some(direct)
+        }
+        Some("windows") => {
+            let has_exe = exe
+                .len()
+                .checked_sub(4)
+                .is_some_and(|s| exe.is_char_boundary(s) && exe[s..].eq_ignore_ascii_case(".exe"));
+            let exe_name = if has_exe { exe.clone() } else { format!("{exe}.exe") };
+            let with_ext = dest_dir.join(&exe_name);
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+            let direct = dest_dir.join(&exe);
+            direct.is_file().then_some(direct)
+        }
+        Some("linux") => {
+            let direct = dest_dir.join(&exe);
+            direct.is_file().then_some(direct)
+        }
+        _ => None,
+    }
+}
+
 /// Builds a strictly public [`EmbeddedUpdaterConfig`] from `manifest`, `info`, and linked
-/// `host_modules`.
-///
-/// Expands `{{channel}}`, `{{version}}`, `{{target}}`, and `{{arch}}` placeholders in endpoint
-/// templates using `ReleasePublicationLayout`'s shared template expander and strictly omits any
-/// private key env vars or secret material.
-pub(crate) fn build_embedded_updater_config(
+/// `host_modules`, optionally computing a deterministic `native_build_fingerprint` from
+/// `binary_path`.
+pub(crate) fn build_embedded_updater_config_with_binary(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     target: Option<&str>,
     arch: Option<&str>,
     host_modules: &[String],
+    binary_path: Option<&Path>,
 ) -> Result<EmbeddedUpdaterConfig, String> {
     let channel = manifest.updater.channel.clone();
     let version = info.package_version.clone();
@@ -210,12 +255,16 @@ pub(crate) fn build_embedded_updater_config(
         .then(|| manifest.android.updater.distribution.as_str().to_owned());
 
     let native_sequence = resolve_native_sequence(manifest)?;
+    let native_build_fingerprint = binary_path
+        .map(|bin| compute_native_build_fingerprint(&app_id, &version, native_sequence, bin))
+        .transpose()?;
 
     Ok(EmbeddedUpdaterConfig {
         enabled: manifest.updater.enabled,
         app_id,
         native_version: version,
         native_sequence,
+        native_build_fingerprint,
         channel,
         ota_channel: ota_channel_opt,
         endpoints,
@@ -234,55 +283,70 @@ pub(crate) fn build_embedded_updater_config(
     })
 }
 
-/// Serializes `nv_updater_config.json` bytes when [`should_embed_updater_config`] is `true`.
-pub(crate) fn render_updater_config_json_if_needed(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    target: Option<&str>,
-    arch: Option<&str>,
-    host_modules: &[String],
+/// Builds a strictly public [`EmbeddedUpdaterConfig`] without an explicit packaged binary path.
+pub(crate) fn build_embedded_updater_config(
+    manifest: &NvManifest, info: &ManifestAppInfo, target: Option<&str>, arch: Option<&str>, host_modules: &[String],
+) -> Result<EmbeddedUpdaterConfig, String> {
+    build_embedded_updater_config_with_binary(manifest, info, target, arch, host_modules, None)
+}
+
+/// Serializes `nv_updater_config.json` bytes with an optional packaged `binary_path` for
+/// deterministic `native_build_fingerprint` generation.
+pub(crate) fn render_updater_config_json_for_binary_if_needed(
+    manifest: &NvManifest, info: &ManifestAppInfo, target: Option<&str>, arch: Option<&str>,
+    host_modules: &[String], binary_path: Option<&Path>,
 ) -> Result<Option<Vec<u8>>, String> {
     if !should_embed_updater_config(manifest) {
         return Ok(None);
     }
-    let cfg = build_embedded_updater_config(manifest, info, target, arch, host_modules)?;
+    let cfg = build_embedded_updater_config_with_binary(manifest, info, target, arch, host_modules, binary_path)?;
     let mut json = serde_json::to_string_pretty(&cfg)
         .map_err(|e| format!("failed to serialize {UPDATER_CONFIG_FILENAME}: {e}"))?;
     json.push('\n');
     if json.contains("PRIVATE KEY") || json.contains("private_key") {
-        return Err(format!(
-            "internal safety check failed: {UPDATER_CONFIG_FILENAME} must never contain private keys"
-        ));
+        return Err(format!("internal safety check failed: {UPDATER_CONFIG_FILENAME} must never contain private keys"));
     }
     Ok(Some(json.into_bytes()))
 }
 
-/// Writes `<dest_dir>/nv_updater_config.json` when updater configuration is active, or removes
-/// any stale embedded config file when updater configuration is absent.
-pub(crate) fn stage_updater_config_if_needed(
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    target: Option<&str>,
-    arch: Option<&str>,
-    host_modules: &[String],
-    dest_dir: &Path,
+/// Serializes `nv_updater_config.json` bytes when [`should_embed_updater_config`] is `true`.
+pub(crate) fn render_updater_config_json_if_needed(
+    manifest: &NvManifest, info: &ManifestAppInfo, target: Option<&str>, arch: Option<&str>, host_modules: &[String],
+) -> Result<Option<Vec<u8>>, String> {
+    render_updater_config_json_for_binary_if_needed(manifest, info, target, arch, host_modules, None)
+}
+
+/// Writes `<dest_dir>/nv_updater_config.json` with a deterministic `native_build_fingerprint`
+/// computed from `binary_path` (or auto-discovered from the staged desktop bundle layout when
+/// `binary_path` is `None`), or removes any stale file when updater config is absent.
+pub(crate) fn stage_updater_config_for_binary_if_needed(
+    manifest: &NvManifest, info: &ManifestAppInfo, target: Option<&str>, arch: Option<&str>,
+    host_modules: &[String], binary_path: Option<&Path>, dest_dir: &Path,
 ) -> Result<Option<PathBuf>, String> {
     let dest = dest_dir.join(UPDATER_CONFIG_FILENAME);
-    let Some(bytes) = render_updater_config_json_if_needed(manifest, info, target, arch, host_modules)?
-    else {
+    let discovered = binary_path.is_none().then(|| discover_staged_binary(manifest, info, target, dest_dir)).flatten();
+    let Some(bytes) = render_updater_config_json_for_binary_if_needed(
+        manifest, info, target, arch, host_modules, binary_path.or(discovered.as_deref()),
+    )? else {
         if dest.is_file() {
             let _ = fs::remove_file(&dest);
         }
         return Ok(None);
     };
-    fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir).map_err(|e| format!("failed to create '{}': {e}", dest_dir.display()))?;
     let tmp = dest_dir.join(format!(".{UPDATER_CONFIG_FILENAME}.tmp"));
-    fs::write(&tmp, &bytes)
-        .map_err(|e| format!("failed to write '{}': {e}", tmp.display()))?;
-    fs::rename(&tmp, &dest)
-        .map_err(|e| format!("failed to publish '{}': {e}", dest.display()))?;
+    fs::write(&tmp, &bytes).map_err(|e| format!("failed to write '{}': {e}", tmp.display()))?;
+    fs::rename(&tmp, &dest).map_err(|e| format!("failed to publish '{}': {e}", dest.display()))?;
     Ok(Some(dest))
+}
+
+/// Writes `<dest_dir>/nv_updater_config.json` when updater configuration is active, auto-detecting
+/// the staged desktop executable for `native_build_fingerprint` when present.
+pub(crate) fn stage_updater_config_if_needed(
+    manifest: &NvManifest, info: &ManifestAppInfo, target: Option<&str>, arch: Option<&str>,
+    host_modules: &[String], dest_dir: &Path,
+) -> Result<Option<PathBuf>, String> {
+    stage_updater_config_for_binary_if_needed(manifest, info, target, arch, host_modules, None, dest_dir)
 }
 
 /// Applies an optional CLI `--sequence <N>` override onto `manifest.updater.native_sequence`.
@@ -321,53 +385,18 @@ fn resolve_native_sequence(manifest: &NvManifest) -> Result<u64, String> {
     Ok(1)
 }
 
-fn validate_install_root_rel_path(label: &str, raw: &str) -> Result<(), String> {
-    if raw.is_empty()
-        || raw.starts_with('/')
-        || raw.ends_with('/')
-        || raw.contains('\\')
-        || raw.bytes().any(|b| b == 0)
-        || raw.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
-    {
-        return Err(format!(
-            "invalid {INSTALL_ROOT_MARKER_FILENAME} {label} relative path '{raw}'"
-        ));
-    }
-    Ok(())
-}
-
-/// Writes a deterministic typed `.nv-install-root` descriptor inside a packaged directory install
-/// root (Linux `.tar.zst` / Windows portable `.zip`) so `DesktopSwapper` can verify ownership
-/// and launch the exact executable.
+/// Writes the canonical typed `.nv-install-root` descriptor from `nativeview_updater::native`
+/// inside a packaged directory install root (Linux `.tar.zst` / Windows portable `.zip`) so
+/// `DesktopSwapper` verifies ownership and launches the exact executable.
 pub(crate) fn write_install_root_marker(
     stage_dir: &Path,
     descriptor: &InstallRootDescriptor,
 ) -> Result<PathBuf, String> {
-    if descriptor.schema_version != 1 {
-        return Err(format!(
-            "unsupported {INSTALL_ROOT_MARKER_FILENAME} schema_version {}",
-            descriptor.schema_version
-        ));
-    }
-    if descriptor.app_id.trim().is_empty() {
-        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty app_id"));
-    }
-    if descriptor.version.trim().is_empty() {
-        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty version"));
-    }
-    validate_install_root_rel_path("executable", &descriptor.executable)?;
-    if let Some(ref lib_dir) = descriptor.lib_dir {
-        validate_install_root_rel_path("lib_dir", lib_dir)?;
-    }
-    if descriptor.target_kind.trim().is_empty() {
-        return Err(format!("{INSTALL_ROOT_MARKER_FILENAME} requires non-empty target_kind"));
-    }
-
+    descriptor.validate().map_err(|e| e.to_string())?;
     fs::create_dir_all(stage_dir)
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let dest = stage_dir.join(INSTALL_ROOT_MARKER_FILENAME);
-    let mut json = serde_json::to_string_pretty(descriptor)
-        .map_err(|e| format!("failed to serialize {INSTALL_ROOT_MARKER_FILENAME}: {e}"))?;
+    let mut json = descriptor.to_json();
     json.push('\n');
     fs::write(&dest, json.as_bytes())
         .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
@@ -510,59 +539,92 @@ distribution = "play"
     fn install_root_marker_emits_typed_linux_and_windows_descriptors() {
         let tmp = tempfile::tempdir().unwrap();
         let lin_dir = tmp.path().join("linux");
-        let lin_path = write_install_root_marker(
-            &lin_dir,
-            &InstallRootDescriptor {
-                schema_version: 1,
-                app_id: "com.acme.studio".to_owned(),
-                version: "2.0.0".to_owned(),
-                executable: "acme-studio".to_owned(),
-                lib_dir: Some("usr/lib".to_owned()),
-                target_kind: INSTALL_ROOT_TARGET_LINUX_DIR.to_owned(),
-            },
+        let lin_input = InstallRootDescriptor::new(
+            "com.acme.studio".to_owned(),
+            "2.0.0".to_owned(),
+            "acme-studio".to_owned(),
+            Some("usr/lib".to_owned()),
+            InstallRootTargetKind::LinuxInstallDir,
         )
         .unwrap();
-        let lin_desc: InstallRootDescriptor =
-            serde_json::from_str(&fs::read_to_string(&lin_path).unwrap()).unwrap();
-        assert_eq!(lin_desc.schema_version, 1);
+        let lin_path = write_install_root_marker(&lin_dir, &lin_input).unwrap();
+        let lin_desc =
+            InstallRootDescriptor::from_json_bytes(&fs::read(&lin_path).unwrap()).unwrap();
+        assert_eq!(lin_desc.schema_version, nativeview_updater::native::INSTALL_ROOT_SCHEMA_VERSION);
         assert_eq!(lin_desc.app_id, "com.acme.studio");
         assert_eq!(lin_desc.version, "2.0.0");
         assert_eq!(lin_desc.executable, "acme-studio");
         assert_eq!(lin_desc.lib_dir.as_deref(), Some("usr/lib"));
-        assert_eq!(lin_desc.target_kind, "linux_install_dir");
+        assert_eq!(lin_desc.target_kind, InstallRootTargetKind::LinuxInstallDir);
 
         let win_dir = tmp.path().join("windows");
-        let win_path = write_install_root_marker(
-            &win_dir,
-            &InstallRootDescriptor {
-                schema_version: 1,
-                app_id: "com.acme.studio".to_owned(),
-                version: "2.0.0".to_owned(),
-                executable: "acme-studio.exe".to_owned(),
-                lib_dir: None,
-                target_kind: INSTALL_ROOT_TARGET_WINDOWS_DIR.to_owned(),
-            },
+        let win_input = InstallRootDescriptor::new(
+            "com.acme.studio".to_owned(),
+            "2.0.0".to_owned(),
+            "acme-studio.exe".to_owned(),
+            None,
+            InstallRootTargetKind::WindowsStagedDir,
         )
         .unwrap();
+        let win_path = write_install_root_marker(&win_dir, &win_input).unwrap();
         let win_raw = fs::read_to_string(&win_path).unwrap();
         assert!(!win_raw.contains("\"lib_dir\""), "{win_raw}");
-        let win_desc: InstallRootDescriptor = serde_json::from_str(&win_raw).unwrap();
+        let win_desc = InstallRootDescriptor::from_json_bytes(win_raw.as_bytes()).unwrap();
         assert_eq!(win_desc.executable, "acme-studio.exe");
         assert_eq!(win_desc.lib_dir, None);
-        assert_eq!(win_desc.target_kind, "windows_staged_dir");
+        assert_eq!(win_desc.target_kind, InstallRootTargetKind::WindowsStagedDir);
 
-        // Traversal executable paths are rejected.
-        assert!(write_install_root_marker(
-            &win_dir,
-            &InstallRootDescriptor {
-                schema_version: 1,
-                app_id: "com.acme.studio".to_owned(),
-                version: "2.0.0".to_owned(),
-                executable: "../escape".to_owned(),
-                lib_dir: None,
-                target_kind: INSTALL_ROOT_TARGET_LINUX_DIR.to_owned(),
-            },
+        // Traversal executable paths are rejected by the canonical updater constructor.
+        assert!(InstallRootDescriptor::new(
+            "com.acme.studio".to_owned(),
+            "2.0.0".to_owned(),
+            "../escape".to_owned(),
+            None,
+            InstallRootTargetKind::LinuxInstallDir,
         )
         .is_err());
+    }
+
+    #[test]
+    fn native_build_fingerprint_is_stable_across_staging_dirs_and_changes_on_binary_edit() {
+        let toml = "[app]\nname = \"Acme Studio\"\nid = \"com.acme.studio\"\nexecutable = \"acme-studio\"\n[updater]\nenabled = true\nendpoints = [\"https://updates.acme.invalid/stable/latest.json\"]\n[updater.pubkeys]\nkey-1 = \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"\n";
+        let manifest = NvManifest::parse_toml(toml).unwrap();
+        let info = ManifestAppInfo::new("acme-studio", "1.5.0", "acme_studio");
+        let tmp = tempfile::tempdir().unwrap();
+
+        let stage_a = tmp.path().join("mount_alpha_111/usr/bin");
+        let stage_b = tmp.path().join("mount_beta_999/usr/bin");
+        let stage_c = tmp.path().join("mount_gamma_333/usr/bin");
+        for d in [&stage_a, &stage_b, &stage_c] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let (bin_a, bin_b, bin_c) =
+            (stage_a.join("acme-studio"), stage_b.join("acme-studio"), stage_c.join("acme-studio"));
+        fs::write(&bin_a, b"\x7fELF-fake-binary-v1").unwrap();
+        fs::write(&bin_b, b"\x7fELF-fake-binary-v1").unwrap();
+        fs::write(&bin_c, b"\x7fELF-fake-binary-v2").unwrap();
+
+        let cfg_a = stage_updater_config_for_binary_if_needed(&manifest, &info, Some("linux"), Some("x86_64"), &[], Some(&bin_a), &stage_a).unwrap().unwrap();
+        let cfg_b = stage_updater_config_for_binary_if_needed(&manifest, &info, Some("linux"), Some("x86_64"), &[], Some(&bin_b), &stage_b).unwrap().unwrap();
+        let cfg_c = stage_updater_config_for_binary_if_needed(&manifest, &info, Some("linux"), Some("x86_64"), &[], Some(&bin_c), &stage_c).unwrap().unwrap();
+        let pa = nativeview_updater::config::UpdaterRuntimeConfig::from_file(&cfg_a).unwrap();
+        let pb = nativeview_updater::config::UpdaterRuntimeConfig::from_file(&cfg_b).unwrap();
+        let pc = nativeview_updater::config::UpdaterRuntimeConfig::from_file(&cfg_c).unwrap();
+        assert!(pa.native_build_fingerprint.as_deref().is_some_and(|fp| fp.starts_with("sha256:")));
+        assert_eq!(pa.native_build_fingerprint, pb.native_build_fingerprint);
+        assert_ne!(pa.native_build_fingerprint, pc.native_build_fingerprint);
+
+        // macOS .app/Contents/{MacOS/<exe>,Resources} auto-discovers binary deterministically.
+        let (mac_a, mac_b) = (tmp.path().join("mac_a/Acme.app/Contents"), tmp.path().join("mac_b/Acme.app/Contents"));
+        fs::create_dir_all(mac_a.join("MacOS")).unwrap();
+        fs::create_dir_all(mac_b.join("MacOS")).unwrap();
+        fs::write(mac_a.join("MacOS/acme-studio"), b"macho-bytes-v1").unwrap();
+        fs::write(mac_b.join("MacOS/acme-studio"), b"macho-bytes-v1").unwrap();
+        let mc_a = stage_updater_config_if_needed(&manifest, &info, Some("macos"), Some("arm64"), &[], &mac_a.join("Resources")).unwrap().unwrap();
+        let mc_b = stage_updater_config_if_needed(&manifest, &info, Some("macos"), Some("arm64"), &[], &mac_b.join("Resources")).unwrap().unwrap();
+        let mp_a = nativeview_updater::config::UpdaterRuntimeConfig::from_file(&mc_a).unwrap();
+        let mp_b = nativeview_updater::config::UpdaterRuntimeConfig::from_file(&mc_b).unwrap();
+        assert!(mp_a.native_build_fingerprint.is_some());
+        assert_eq!(mp_a.native_build_fingerprint, mp_b.native_build_fingerprint);
     }
 }

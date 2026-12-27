@@ -3,6 +3,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_shader_flutter/nativeview_shader_flutter.dart';
 
 void main() {
+  testWidgets('MediaQuery holds shader time and preserves a manual pause', (tester) async {
+    final key = GlobalKey<NvShaderState>();
+    Future<void> show(bool reduced, {bool paused = false}) => tester.pumpWidget(
+      MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: NvShader(key: key, animate: true, paused: paused, width: 8, height: 8),
+      ),
+    );
+    await show(false);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await show(true);
+    final state = key.currentState!;
+    expect(state.isTickerActive, isFalse);
+    final held = state.currentTimeS;
+    expect(held, greaterThan(0));
+    await tester.pump(const Duration(seconds: 20));
+    await show(false, paused: true);
+    expect(state.isTickerActive, isFalse);
+    expect(state.currentTimeS, held);
+    await show(false);
+    expect(state.isTickerActive, isTrue);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(state.currentTimeS, closeTo(held + 0.25, 1e-4));
+  });
+
   testWidgets('standalone NvShader renders static preset at 0 Hz with zero NvCanvasController', (tester) async {
     final key = GlobalKey<NvShaderState>();
     await tester.pumpWidget(

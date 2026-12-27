@@ -28,6 +28,8 @@ class QtShaderPaintComponent final : public nv::qt::QtPaintComponent {
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SHADER_DESC.key; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  uint32_t live_paint_interval_ms() const noexcept override { return shader_cxx::kFrameIntervalMs; }
+  void set_reduced_motion(bool reduced) noexcept override { state_.set_reduced_motion(reduced); }
   [[nodiscard]] bool has_live_paint() const noexcept override { return state_.has_live_nodes(); }
   void invalidate_live_nodes(host::PaintInvalidator invalidator) noexcept override {
     state_.invalidate_live_nodes(invalidator);

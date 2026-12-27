@@ -11,8 +11,8 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
     let reg = RoomRegistry::new();
     let mut cfg_a = RoomConfig::new(room_a);
     cfg_a.presence_ttl_ms = 100;
-    reg.create_default_room(cfg_a);
-    reg.create_default_room(RoomConfig::new(room_b));
+    reg.create_default_room(cfg_a).expect("create room");
+    reg.create_default_room(RoomConfig::new(room_b)).expect("create room");
 
     let t0 = 10_000u64;
     let mut out = Vec::new();
@@ -323,7 +323,7 @@ fn p1_6_p1_8_p1_11_p1_14_registry_correctness_and_security_invariants() {
 async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
     let room_id = RoomId::of("reg-peer-left-retry");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let token = generate_bearer_token();
     let wire = Arc::new(
         NvWireServer::bind_async(
@@ -459,7 +459,7 @@ async fn p1_7_reliable_peer_left_retried_on_presence_lane_after_backpressure() {
 async fn p1_13_form_preflight_zero_body_read_and_cors_413_parity() {
     let room_id = RoomId::of("reg-preflight");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id));
+    registry.create_default_room(RoomConfig::new(room_id)).expect("create room");
     let pool = UiHostPool::with_config(UiHostPoolConfig::default()).expect("pool");
 
     let mut rpc_builder = RpcRegistry::<(), (), CborCodec>::builder();

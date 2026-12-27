@@ -25,6 +25,10 @@ pub trait RetainSlot {
     fn region(&self) -> RegionId;
     /// Presentation toggle run before suspending and after re-activating (wrapper styles).
     fn set_hidden(&self, _hidden: bool) {}
+    /// Keep a background subscription live while retaining the same nodes and LRU rules.
+    fn suspend_when_hidden(&self) -> bool {
+        true
+    }
 }
 
 /// Hidden slots of one container, keyed by `K`.
@@ -122,7 +126,9 @@ impl<K: Eq + Hash + Clone + 'static, S: RetainSlot> RetainSet<K, S> {
             return;
         }
         slot.set_hidden(true);
-        set_scope_activity(slot.scope(), ScopeActivity::Suspended);
+        if slot.suspend_when_hidden() {
+            set_scope_activity(slot.scope(), ScopeActivity::Suspended);
+        }
         self.pool_dirty |= self.pool.is_some();
         if let Some(stale) = self.hidden.insert(key, slot, keep == KeepAlive::Pin) {
             self.discard(cx, stale);
@@ -133,7 +139,9 @@ impl<K: Eq + Hash + Clone + 'static, S: RetainSlot> RetainSet<K, S> {
     pub fn show(&mut self, key: &K) -> Option<S> {
         let slot = self.hidden.remove(key)?;
         self.pool_dirty |= self.pool.is_some();
-        set_scope_activity(slot.scope(), ScopeActivity::Active);
+        if slot.suspend_when_hidden() {
+            set_scope_activity(slot.scope(), ScopeActivity::Active);
+        }
         slot.set_hidden(false);
         Some(slot)
     }

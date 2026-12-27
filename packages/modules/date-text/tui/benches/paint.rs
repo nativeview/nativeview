@@ -4,7 +4,7 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_tui::TuiBackend;
-use nativeview_date_text::{DateTextMode, DateTextValue};
+use nativeview_date_text::{DateTextMode, DateTextValue, RelativeTimestampStyle};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{FlexDirection, Layout};
@@ -33,7 +33,10 @@ fn bench_date_text_tui_paint(c: &mut Criterion) {
                 start_epoch_s: start,
                 target_epoch_s: target,
                 mode,
+                relative_style: RelativeTimestampStyle::Compact,
                 fallback: String::new(),
+                time_zone: String::new(),
+                locale: String::new(),
             }
             .write(&mut tx, id);
             ids.push(id);

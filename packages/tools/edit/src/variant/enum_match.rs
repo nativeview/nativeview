@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use nativeview_view_syntax::{is_macro_rules_at, Lex, LexTables};
 use syn::Pat;
 
+use super::extend::is_app_rust_path;
 use super::match_pats::{flatten_or_pat, pat_mentions_enum, pats_cover_new_variant};
 use crate::change::display_position;
 use crate::project::Project;
@@ -23,6 +24,9 @@ pub(crate) fn find_exhaustive_match(
 ) -> Option<(PathBuf, u32)> {
     let variant_set: BTreeSet<&str> = variants.iter().map(String::as_str).collect();
     for (path, doc) in project.documents() {
+        if !is_app_rust_path(path) {
+            continue;
+        }
         let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
         let lex = tables.lex(doc.text());
         let enum_names = collect_enum_names(&lex, enum_name);

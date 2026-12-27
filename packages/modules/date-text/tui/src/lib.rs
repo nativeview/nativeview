@@ -26,7 +26,7 @@ use nativeview_backend_tui::{
     TuiBackend, TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_compositor::CompositorTableSystem;
-use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
+use nativeview_date_text::{DateText, StackTextBuf};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{paint_watched_slots, FontStyle, Layout, TextAlign, TextDecoration, Typography, Visual};
@@ -166,12 +166,17 @@ impl TuiTableSystem for DateTextTuiSystem {
         if !row.is_time_varying() {
             return false;
         }
-        if row.mode() == DateTextMode::BoundedCountdown
-            && resolve_now_epoch_s(self.pinned_epoch_s) >= row.target_epoch_s()
-        {
-            return false;
-        }
-        true
+        let now_s = resolve_now_epoch_s(self.pinned_epoch_s);
+        nativeview_date_text::next_date_text_change_ms_with_options(
+            row.start_epoch_s(),
+            row.target_epoch_s(),
+            row.mode(),
+            row.relative_style(),
+            row.time_zone(),
+            row.fallback().is_empty(),
+            now_s.saturating_mul(1_000),
+        )
+        .is_some()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {

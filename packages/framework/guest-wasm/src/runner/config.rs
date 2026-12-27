@@ -8,7 +8,7 @@ use nativeview_interop::PlatformOs;
 use nativeview_style::PlatformKind;
 
 use crate::policy::{OriginPolicyConfig, PermissionStore};
-use crate::sanitize::Nv02SanitizerConfig;
+use crate::sanitize::{Nv02SanitizerConfig, OTA_VERIFIED_ASSET_BASE};
 
 use super::{GuestEngineKind, WasmGuestLimits};
 
@@ -82,5 +82,16 @@ impl WasmGuestConfig {
             permissions,
             cache_dir: None,
         }
+    }
+
+    /// Creates an OTA guest configuration whose sanitizer and policy preserve verified
+    /// `asset://<rel>` URIs verbatim for [`VerifiedSlotAssetSource`](crate::VerifiedSlotAssetSource)
+    /// resolution without rewriting them to a synthetic HTTPS origin (`P0.7`).
+    #[must_use]
+    pub fn for_ota(surface_id: SurfaceId, permissions: Arc<PermissionStore>) -> Self {
+        let mut cfg = Self::new(surface_id, "https://ota.nativeview.local", permissions);
+        cfg.sanitizer.asset_base = Some(OTA_VERIFIED_ASSET_BASE.to_owned());
+        cfg.policy.asset_base = Some(OTA_VERIFIED_ASSET_BASE.to_owned());
+        cfg
     }
 }

@@ -157,6 +157,22 @@ impl DirectHttpEngine {
         Self { inner }
     }
 
+    /// Bind a WebView's cookie jar before starting the engine. Only sessions
+    /// requesting SharedWithWebView read and update this jar.
+    pub fn with_webview_cookie_jar(
+        mut self,
+        jar: Arc<crate::CookieJar>,
+    ) -> Result<Self, NvModStatus> {
+        if !jar.is_enabled() {
+            return Err(NvModStatus::InvalidArg);
+        }
+        Arc::get_mut(&mut self.inner)
+            .ok_or(NvModStatus::InvalidArg)?
+            .sessions
+            .webview_jar = Some(jar);
+        Ok(self)
+    }
+
     /// Keeps the journals of background sessions below `root` instead of the per-user default.
     /// Must be called before the engine is used.
     #[must_use]

@@ -280,15 +280,25 @@ struct State {
     /// Set by `before_commit` when the current commit cannot affect any tracked projection node,
     /// so `after_commit` skips its DOM measurement pass too.
     skipped_commit: bool,
+    /// Active motion time scale synced from the browser boundary (`None` defaults to `1.0`).
+    time_scale: Option<f32>,
 }
 
 impl State {
-    /// Advances flights by the projection animations' `currentTime` (`animation_s`), or by wall
-    /// time when none ran, and the TTL clock.
+    /// Advances flights by the projection animations' `currentTime` (`animation_s`), or by scaled
+    /// wall time when none ran or WAAPI has not ticked past `0.0`, and updates the TTL clock.
     fn advance(&mut self, now_ms: f64, animation_s: Option<f32>) {
-        let wall_s = self.clock_ms.map_or(0.0, |c| ((now_ms - c) / 1000.0) as f32);
-        self.clock_ms = Some(now_ms);
-        self.engine.tick(animation_s.unwrap_or(wall_s).max(0.0));
+        let wall_s = if now_ms.is_finite() {
+            let dt = self.clock_ms.map_or(0.0, |c| ((now_ms - c) / 1000.0).max(0.0) as f32);
+            self.clock_ms = Some(now_ms);
+            dt
+        } else {
+            0.0
+        };
+        let scale = self.time_scale.unwrap_or(1.0).max(0.0);
+        let scaled_wall_s = wall_s * scale;
+        let dt = animation_s.filter(|&t| t.is_finite() && t > 0.0).unwrap_or(scaled_wall_s);
+        self.engine.tick(dt.max(0.0));
     }
 
     /// Queues `cmd` (sent at `now_ms`, before its element has a flight) for the next commit.
@@ -442,6 +452,11 @@ impl WebProjection {
     pub fn set_reduced_motion(&self, reduced: bool) {
         let pref = nativeview_motion::MotionPreference::from_reduced_motion(reduced);
         self.state().engine.set_preference(pref);
+    }
+
+    /// Sets the playback time scale used for wall-time fallback advances (`1.0` = real time).
+    pub fn set_time_scale(&self, scale: f32) {
+        self.state().time_scale = Some(if scale.is_finite() { scale.max(0.0) } else { 1.0 });
     }
 
     /// Clears all state (and, on `wasm32`, cancels this instance's animations and restores

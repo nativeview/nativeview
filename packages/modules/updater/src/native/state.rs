@@ -12,10 +12,12 @@ use std::sync::{Mutex, OnceLock};
 use nativeview_codec::json::{JsonLimits, JsonScanner, JsonValueKind, push_string};
 
 use crate::error::UpdaterError;
+use crate::native::identity::{clear_all_reconcile_outcomes, clear_reconcile_outcomes_for_dir};
 pub use crate::native::install_root::{
-    INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION, InstallRootDescriptor,
+    INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION, INSTALL_ROOT_TARGET_LINUX_DIR,
+    INSTALL_ROOT_TARGET_WINDOWS_DIR, InstallRootDescriptor, InstallRootTargetKind,
     is_shared_or_system_dir, is_verified_app_owned_install_root, load_install_root_descriptor,
-    validate_app_owned_install_root,
+    resolve_install_root_entrypoint, validate_app_owned_install_root,
 };
 use crate::native::swap::{PendingSwapRecord, SwapPhase, SwapTargetKind};
 use crate::policy::MAX_STATE_FILE_BYTES;
@@ -36,7 +38,8 @@ pub const INSTALLED_ARCHIVE_FILENAME: &str = "installed.archive";
 /// Pending release archive path inside [`NATIVE_BASE_SUBDIR`] awaiting native health confirmation.
 pub const PENDING_ARCHIVE_FILENAME: &str = "pending.archive";
 
-const SWAP_LOCK_FILENAME: &str = "swap.lock";
+/// Cross-process swap lock filename inside `<data_dir>/swap/`.
+pub const SWAP_LOCK_FILENAME: &str = "swap.lock";
 const SWAP_GEN_FILENAME: &str = "swap_gen.txt";
 
 /// Cross-process advisory lock on `<state_dir>/swap.lock` serializing swap journal updates,
@@ -69,15 +72,31 @@ pub fn next_swap_generation(state_dir: &Path) -> Result<u64, UpdaterError> {
 
 /// Allocates and durably persists the next swap generation inside `<state_dir>/swap_gen.txt`.
 ///
+/// Distinguishes `io::ErrorKind::NotFound` (initial `0`) from any read or parse failure and
+/// uses `checked_add(1)` so corrupt or overflowing counter files fail closed.
+///
 /// Caller must hold [`SwapFileLock`] for `state_dir`.
 pub(crate) fn next_swap_generation_locked(state_dir: &Path) -> Result<u64, UpdaterError> {
     fs::create_dir_all(state_dir)?;
     let path = state_dir.join(SWAP_GEN_FILENAME);
-    let prev = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    let next = prev.saturating_add(1).max(1);
+    let prev = match fs::read_to_string(&path) {
+        Ok(raw) => raw.trim().parse::<u64>().map_err(|e| {
+            UpdaterError::InvalidConfig(format!(
+                "corrupt `{SWAP_GEN_FILENAME}` at `{}`: {e}",
+                path.display()
+            ))
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => {
+            return Err(UpdaterError::Io(format!(
+                "failed reading `{SWAP_GEN_FILENAME}` at `{}`: {e}",
+                path.display()
+            )));
+        }
+    };
+    let next = prev.checked_add(1).ok_or_else(|| {
+        UpdaterError::StateError(format!("`{SWAP_GEN_FILENAME}` counter overflowed u64::MAX"))
+    })?;
     let tmp = state_dir.join(format!("{SWAP_GEN_FILENAME}.tmp"));
     write_synced(&tmp, format!("{next}\n").as_bytes())?;
     fs::rename(&tmp, &path)?;
@@ -113,21 +132,23 @@ pub fn active_native_swap_generation(state_dir: &Path) -> Option<u64> {
         .copied()
 }
 
-/// Clears this process's active native swap generation binding for `state_dir`.
+/// Clears this process's active native swap generation binding and cached reconcile outcomes for `state_dir`.
 pub fn clear_active_native_swap_generation(state_dir: &Path) {
     let key = canonical_state_key(state_dir);
     active_native_swap_registry()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&key);
+    clear_reconcile_outcomes_for_dir(state_dir);
 }
 
-/// Clears all process-bound native swap generations (intended for isolated test harnesses).
+/// Clears all process-bound native swap generations and cached reconcile outcomes (intended for tests).
 pub fn clear_all_active_native_swap_generations() {
     active_native_swap_registry()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
+    clear_all_reconcile_outcomes();
 }
 
 /// Confirmed native release identity persisted independently of OTA slots at
@@ -149,6 +170,7 @@ pub fn load_native_state(data_dir: &Path) -> Result<Option<NativeStateRecord>, U
         return Ok(None);
     }
     let raw = fs::read(&path)?;
+    let raw = raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw);
     if raw.len() > MAX_STATE_FILE_BYTES as usize {
         return Err(UpdaterError::PayloadTooLarge {
             actual: raw.len() as u64,
@@ -160,7 +182,7 @@ pub fn load_native_state(data_dir: &Path) -> Result<Option<NativeStateRecord>, U
         max_bytes: MAX_STATE_FILE_BYTES as usize,
         max_members: 64,
     };
-    let mut s = JsonScanner::from_bytes(&raw, limits)?;
+    let mut s = JsonScanner::from_bytes(raw, limits)?;
     s.begin_object()?;
     let mut native_version = None;
     let mut native_sequence = 0u64;
@@ -254,11 +276,25 @@ pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), UpdaterError
     Ok(())
 }
 
+fn push_opt_str_field(json: &mut String, key: &str, val: Option<&str>) {
+    if let Some(v) = val {
+        let _ = write!(json, ",\"{key}\":");
+        push_string(json, v);
+    }
+}
+
+fn push_opt_path_field(json: &mut String, key: &str, val: Option<&Path>) {
+    if let Some(p) = val {
+        let _ = write!(json, ",\"{key}\":");
+        push_string(json, &p.to_string_lossy());
+    }
+}
+
 pub(crate) fn write_pending_record(
     path: &Path,
     rec: &PendingSwapRecord,
 ) -> Result<(), UpdaterError> {
-    let mut json = String::with_capacity(448);
+    let mut json = String::with_capacity(640);
     json.push('{');
     json.push_str("\"target_path\":");
     push_string(&mut json, &rec.target_path.to_string_lossy());
@@ -271,14 +307,27 @@ pub(crate) fn write_pending_record(
     json.push_str(",\"target_version\":");
     push_string(&mut json, &rec.target_version);
     let _ = write!(json, ",\"to_sequence\":{}", rec.to_sequence);
-    if let Some(ref sha) = rec.to_sha256 {
-        json.push_str(",\"to_sha256\":");
-        push_string(&mut json, sha);
+    push_opt_str_field(&mut json, "to_sha256", rec.to_sha256.as_deref());
+    push_opt_str_field(&mut json, "expected_exe_sha256", rec.expected_exe_sha256.as_deref());
+    push_opt_str_field(
+        &mut json,
+        "expected_appimage_sha256",
+        rec.expected_appimage_sha256.as_deref(),
+    );
+    push_opt_str_field(
+        &mut json,
+        "expected_config_sha256",
+        rec.expected_config_sha256.as_deref(),
+    );
+    if let Some(lpid) = rec.launcher_pid {
+        let _ = write!(json, ",\"launcher_pid\":{lpid}");
     }
-    if let Some(ref exe_sha) = rec.expected_exe_sha256 {
-        json.push_str(",\"expected_exe_sha256\":");
-        push_string(&mut json, exe_sha);
+    if let Some(hpid) = rec.helper_pid {
+        let _ = write!(json, ",\"helper_pid\":{hpid}");
     }
+    push_opt_path_field(&mut json, "old_entrypoint", rec.old_entrypoint.as_deref());
+    push_opt_path_field(&mut json, "new_entrypoint", rec.new_entrypoint.as_deref());
+    push_opt_path_field(&mut json, "archive_path", rec.archive_path.as_deref());
     json.push_str(",\"kind\":");
     push_string(&mut json, rec.kind.as_str());
     json.push_str(",\"phase\":");
@@ -297,8 +346,30 @@ pub(crate) fn write_pending_record(
     Ok(())
 }
 
+fn parse_opt_json_str(s: &mut JsonScanner<'_>) -> Result<Option<String>, UpdaterError> {
+    if s.peek_kind()? == JsonValueKind::Null {
+        s.parse_null()?;
+        Ok(None)
+    } else {
+        Ok(Some(s.parse_str()?.into_owned()))
+    }
+}
+
+fn parse_opt_json_u32(s: &mut JsonScanner<'_>, field: &str) -> Result<Option<u32>, UpdaterError> {
+    if s.peek_kind()? == JsonValueKind::Null {
+        s.parse_null()?;
+        Ok(None)
+    } else {
+        let v = u32::try_from(s.parse_u64()?)
+            .map_err(|_| UpdaterError::InvalidArg(format!("{field} overflows u32")))?;
+        Ok(Some(v))
+    }
+}
+
 pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, UpdaterError> {
-    let raw = fs::read(path)?;
+    let raw_bytes = fs::read(path)?;
+    // Tolerate a leading UTF-8 BOM if written externally, while writers strictly emit BOM-less UTF-8.
+    let raw = raw_bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw_bytes);
     if raw.len() > MAX_STATE_FILE_BYTES as usize {
         return Err(UpdaterError::PayloadTooLarge {
             actual: raw.len() as u64,
@@ -310,7 +381,7 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
         max_bytes: MAX_STATE_FILE_BYTES as usize,
         max_members: 128,
     };
-    let mut s = JsonScanner::from_bytes(&raw, limits)?;
+    let mut s = JsonScanner::from_bytes(raw, limits)?;
     s.begin_object()?;
 
     let mut target_path = None;
@@ -321,6 +392,13 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
     let mut to_sequence = 0u64;
     let mut to_sha256 = None;
     let mut expected_exe_sha256 = None;
+    let mut expected_appimage_sha256 = None;
+    let mut expected_config_sha256 = None;
+    let mut launcher_pid = None;
+    let mut helper_pid = None;
+    let mut old_entrypoint = None;
+    let mut new_entrypoint = None;
+    let mut archive_path = None;
     let mut kind = None;
     let mut phase = None;
     let mut healthy_marker_path = None;
@@ -337,20 +415,15 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
             "to_version" => to_version = Some(s.parse_str()?.into_owned()),
             "target_version" => target_version = Some(s.parse_str()?.into_owned()),
             "to_sequence" => to_sequence = s.parse_u64()?,
-            "to_sha256" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    to_sha256 = Some(s.parse_str()?.into_owned());
-                }
-            }
-            "expected_exe_sha256" => {
-                if s.peek_kind()? == JsonValueKind::Null {
-                    s.parse_null()?;
-                } else {
-                    expected_exe_sha256 = Some(s.parse_str()?.into_owned());
-                }
-            }
+            "to_sha256" => to_sha256 = parse_opt_json_str(&mut s)?,
+            "expected_exe_sha256" => expected_exe_sha256 = parse_opt_json_str(&mut s)?,
+            "expected_appimage_sha256" => expected_appimage_sha256 = parse_opt_json_str(&mut s)?,
+            "expected_config_sha256" => expected_config_sha256 = parse_opt_json_str(&mut s)?,
+            "launcher_pid" => launcher_pid = parse_opt_json_u32(&mut s, "launcher_pid")?,
+            "helper_pid" => helper_pid = parse_opt_json_u32(&mut s, "helper_pid")?,
+            "old_entrypoint" => old_entrypoint = parse_opt_json_str(&mut s)?.map(PathBuf::from),
+            "new_entrypoint" => new_entrypoint = parse_opt_json_str(&mut s)?.map(PathBuf::from),
+            "archive_path" => archive_path = parse_opt_json_str(&mut s)?.map(PathBuf::from),
             "kind" => kind = Some(SwapTargetKind::parse(&s.parse_str()?)?),
             "phase" => phase = Some(SwapPhase::parse(&s.parse_str()?)?),
             "healthy_marker_path" => {
@@ -389,6 +462,13 @@ pub(crate) fn read_pending_record(path: &Path) -> Result<PendingSwapRecord, Upda
         to_sequence,
         to_sha256,
         expected_exe_sha256,
+        expected_appimage_sha256,
+        expected_config_sha256,
+        launcher_pid,
+        helper_pid,
+        old_entrypoint,
+        new_entrypoint,
+        archive_path,
         kind: kind
             .ok_or_else(|| UpdaterError::InvalidArg("pending.json missing `kind`".into()))?,
         phase: phase.unwrap_or(SwapPhase::Swapping),

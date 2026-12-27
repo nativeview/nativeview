@@ -3,6 +3,8 @@
 #[cfg(feature = "compile")]
 mod entities;
 #[cfg(feature = "compile")]
+pub(crate) mod html;
+#[cfg(feature = "compile")]
 pub(crate) mod links;
 #[cfg(feature = "compile")]
 mod math;
@@ -40,6 +42,11 @@ pub(crate) fn append_inline_plain_text(inlines: &[Inline], out: &mut String) {
             Inline::Strong(children)
             | Inline::Emphasis(children)
             | Inline::Strikethrough(children)
+            | Inline::Underline(children)
+            | Inline::Highlight(children)
+            | Inline::Kbd(children)
+            | Inline::Subscript(children)
+            | Inline::Superscript(children)
             | Inline::Link { text: children, .. } => append_inline_plain_text(children, out),
             Inline::Image { alt, .. } => out.push_str(alt),
             Inline::Autolink { url, .. } => out.push_str(url),

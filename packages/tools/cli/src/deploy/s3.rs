@@ -276,34 +276,87 @@ pub(crate) fn build_s3_object_url(
     }
 }
 
-/// Partitions artifacts into `(immutable_first, mutable_feeds_last)` in deterministic sorted
-/// order keyed by destination `object_key` (never collapsing distinct nested paths by basename).
-fn partition_s3_upload_batches(
-    artifacts: &[DeployArtifact],
-) -> (Vec<&DeployArtifact>, Vec<&DeployArtifact>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum S3UploadTier {
+    /// Tier 1: Immutable versioned binaries, `.sig`, `.nvdelta`, `SHA256SUMS.txt`, content-hashed Web assets.
+    Immutable = 0,
+    /// Tier 2: Unhashed/mutable Web dependencies (`pwa/*.wasm`, `pwa/*.js`, `pwa/index.html`, etc.).
+    MutableDependency = 1,
+    /// Tier 3a: Service Worker script (`sw.js`) — uploaded after all Web deps and before manifests.
+    ServiceWorker = 2,
+    /// Tier 3b: Mutable discovery/update feeds (`sw-manifest.json`, `latest.json`, `ota-manifest.json`, `appcast.xml`, `*.appinstaller`).
+    FeedManifest = 3,
+}
+
+fn is_discovery_feed_filename(filename: &str) -> bool {
+    filename.eq_ignore_ascii_case("latest.json")
+        || filename.eq_ignore_ascii_case("ota-manifest.json")
+        || filename.eq_ignore_ascii_case("appcast.xml")
+        || filename.eq_ignore_ascii_case("sw-manifest.json")
+        || ends_with_ignore_ascii_case(filename, ".appinstaller")
+}
+
+fn s3_upload_tier(art: &DeployArtifact) -> S3UploadTier {
+    if !art.is_mutable_feed {
+        S3UploadTier::Immutable
+    } else if art.filename.eq_ignore_ascii_case("sw.js") {
+        S3UploadTier::ServiceWorker
+    } else if is_discovery_feed_filename(&art.filename) {
+        S3UploadTier::FeedManifest
+    } else {
+        S3UploadTier::MutableDependency
+    }
+}
+
+struct S3UploadBatches<'a> {
+    immutable: Vec<&'a DeployArtifact>,
+    mutable_deps: Vec<&'a DeployArtifact>,
+    sw_and_feeds: Vec<&'a DeployArtifact>,
+}
+
+/// Partitions artifacts into strict 3-tier dependency order:
+/// 1. Immutable versioned binaries & content-hashed assets,
+/// 2. Mutable Web dependencies (`pwa/*.wasm`, `pwa/*.js`, `pwa/*.css`, `pwa/index.html`, ...),
+/// 3. Service Worker (`sw.js`) strictly before discovery/update feeds (`sw-manifest.json`,
+///    `latest.json`, `ota-manifest.json`, `appcast.xml`, `*.appinstaller`).
+fn partition_s3_upload_batches(artifacts: &[DeployArtifact]) -> S3UploadBatches<'_> {
     let cmp_artifacts = |a: &&DeployArtifact, b: &&DeployArtifact| {
         let ka = a.object_key.as_deref().unwrap_or(a.filename.as_str());
         let kb = b.object_key.as_deref().unwrap_or(b.filename.as_str());
-        ka.cmp(kb)
+        s3_upload_tier(a)
+            .cmp(&s3_upload_tier(b))
+            .then_with(|| ka.cmp(kb))
             .then_with(|| a.filename.cmp(&b.filename))
             .then_with(|| a.path.cmp(&b.path))
     };
-    let mut immutable: Vec<&DeployArtifact> =
-        artifacts.iter().filter(|a| !a.is_mutable_feed).collect();
-    let mut mutable: Vec<&DeployArtifact> =
-        artifacts.iter().filter(|a| a.is_mutable_feed).collect();
+    let mut immutable = Vec::new();
+    let mut mutable_deps = Vec::new();
+    let mut sw_and_feeds = Vec::new();
+    for art in artifacts {
+        match s3_upload_tier(art) {
+            S3UploadTier::Immutable => immutable.push(art),
+            S3UploadTier::MutableDependency => mutable_deps.push(art),
+            S3UploadTier::ServiceWorker | S3UploadTier::FeedManifest => sw_and_feeds.push(art),
+        }
+    }
     immutable.sort_by(cmp_artifacts);
-    mutable.sort_by(cmp_artifacts);
-    (immutable, mutable)
+    mutable_deps.sort_by(cmp_artifacts);
+    sw_and_feeds.sort_by(cmp_artifacts);
+    S3UploadBatches { immutable, mutable_deps, sw_and_feeds }
 }
 
 fn validate_unique_s3_keys(
     cfg: &ResolvedS3Config,
     opts: &DeployOptions,
-    batches: (&[&DeployArtifact], &[&DeployArtifact]),
+    batches: &S3UploadBatches<'_>,
 ) -> Result<(), String> {
     let mut seen = BTreeSet::new();
-    for art in batches.0.iter().chain(batches.1.iter()) {
+    for art in batches
+        .immutable
+        .iter()
+        .chain(batches.mutable_deps.iter())
+        .chain(batches.sw_and_feeds.iter())
+    {
         let key = compute_s3_object_key_with_manifest(
             cfg.prefix.as_deref(),
             &opts.channel,
@@ -431,14 +484,14 @@ where
         secret_refs.push(tok);
     }
 
-    let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
-    validate_unique_s3_keys(&cfg, opts, (&immutable_batch, &mutable_batch))?;
+    let batches = partition_s3_upload_batches(&opts.artifacts);
+    validate_unique_s3_keys(&cfg, opts, &batches)?;
 
     let mut uploaded = Vec::with_capacity(opts.artifacts.len());
     let mut notes = Vec::new();
 
-    // Phase 1: Upload all immutable payloads (binaries, .sig, .nvdelta, SHA256SUMS.txt) FIRST.
-    for art in &immutable_batch {
+    // Tier 1: Upload all immutable payloads (binaries, .sig, .nvdelta, SHA256SUMS.txt, hashed web assets) FIRST.
+    for art in &batches.immutable {
         let (key, _url) = upload_s3_object(
             &cfg,
             opts,
@@ -451,8 +504,23 @@ where
         uploaded.push(key);
     }
 
-    // Phase 2: Upload all mutable release feeds and web entrypoints LAST for atomic cutover.
-    for art in &mutable_batch {
+    // Tier 2: Upload mutable Web dependencies (unhashed .wasm/.js/.css/index.html) BEFORE sw.js & feeds.
+    for art in &batches.mutable_deps {
+        let cc = cache_control_for_mutable(&cfg, art);
+        let (key, _url) = upload_s3_object(
+            &cfg,
+            opts,
+            art,
+            cc,
+            &mut now_fn,
+            transport,
+            &secret_refs,
+        )?;
+        uploaded.push(key);
+    }
+
+    // Tier 3: Upload Service Worker (`sw.js`) strictly before discovery/update feeds LAST for atomic cutover.
+    for art in &batches.sw_and_feeds {
         let cc = cache_control_for_mutable(&cfg, art);
         let (key, _url) = upload_s3_object(
             &cfg,
@@ -467,9 +535,10 @@ where
     }
 
     notes.push(format!(
-        "uploaded {} immutable payload(s) first, then {} mutable feed(s) last to bucket '{}' (region={})",
-        immutable_batch.len(),
-        mutable_batch.len(),
+        "uploaded {} immutable payload(s), {} mutable web dep(s), then {} worker/feed file(s) last to bucket '{}' (region={})",
+        batches.immutable.len(),
+        batches.mutable_deps.len(),
+        batches.sw_and_feeds.len(),
         cfg.bucket,
         cfg.region
     ));
@@ -491,8 +560,8 @@ impl DeployProvider for S3DeployProvider {
 
     fn plan(&self, opts: &DeployOptions, env: &dyn EnvLookup) -> Result<DeployPlan, String> {
         let cfg = resolve_s3_config(opts, env)?;
-        let (immutable_batch, mutable_batch) = partition_s3_upload_batches(&opts.artifacts);
-        validate_unique_s3_keys(&cfg, opts, (&immutable_batch, &mutable_batch))?;
+        let batches = partition_s3_upload_batches(&opts.artifacts);
+        validate_unique_s3_keys(&cfg, opts, &batches)?;
         let mut actions = vec![format!(
             "Target bucket '{}' at {} (region={}, path_style={}, credentials={}/{})",
             cfg.bucket,
@@ -502,7 +571,7 @@ impl DeployProvider for S3DeployProvider {
             cfg.access_key_id.redacted_placeholder(),
             cfg.secret_access_key.redacted_placeholder(),
         )];
-        for art in immutable_batch {
+        for art in batches.immutable {
             let key = compute_s3_object_key_with_manifest(
                 cfg.prefix.as_deref(),
                 &opts.channel,
@@ -515,7 +584,21 @@ impl DeployProvider for S3DeployProvider {
                 cfg.bucket, cfg.immutable_cache_control
             ));
         }
-        for art in mutable_batch {
+        for art in batches.mutable_deps {
+            let key = compute_s3_object_key_with_manifest(
+                cfg.prefix.as_deref(),
+                &opts.channel,
+                &opts.version,
+                &opts.manifest,
+                art,
+            )?;
+            let cc = cache_control_for_mutable(&cfg, art);
+            actions.push(format!(
+                "PUT [web-dep] s3://{}/{key} (Cache-Control: {cc})",
+                cfg.bucket
+            ));
+        }
+        for art in batches.sw_and_feeds {
             let key = compute_s3_object_key_with_manifest(
                 cfg.prefix.as_deref(),
                 &opts.channel,

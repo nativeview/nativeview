@@ -39,6 +39,8 @@ pub use data::{
 };
 pub use forms::{
     GaugeRecipe, GaugeRecipeProps, GaugeRecipeResolved, GaugeRecipeSlots, GaugeSlots,
+    PinInputRecipe, PinInputRecipeProps, PinInputRecipeResolved, PinInputRecipeSlots,
+    PinInputSlots,
     ProgressRecipe, ProgressRecipeProps, ProgressRecipeResolved, ProgressRecipeSlots,
     ProgressSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeResolved,
     RadioGroupRecipeSlots, RadioGroupSlots, SliderRecipe, SliderRecipeProps, SliderRecipeResolved,

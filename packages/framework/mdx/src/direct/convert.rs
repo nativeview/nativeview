@@ -141,6 +141,21 @@ fn to_wire_inline(inline: &NativeInline) -> Inline {
         NativeInline::Strikethrough(children) => {
             Inline::Strikethrough(children.iter().map(to_wire_inline).collect())
         }
+        NativeInline::Underline(children) => {
+            Inline::Underline(children.iter().map(to_wire_inline).collect())
+        }
+        NativeInline::Highlight(children) => {
+            Inline::Highlight(children.iter().map(to_wire_inline).collect())
+        }
+        NativeInline::Kbd(children) => {
+            Inline::Kbd(children.iter().map(to_wire_inline).collect())
+        }
+        NativeInline::Subscript(children) => {
+            Inline::Subscript(children.iter().map(to_wire_inline).collect())
+        }
+        NativeInline::Superscript(children) => {
+            Inline::Superscript(children.iter().map(to_wire_inline).collect())
+        }
         NativeInline::Code(s) => Inline::Code(s.clone()),
         NativeInline::Math(s) => Inline::Math(s.clone()),
         NativeInline::Link {
@@ -158,11 +173,15 @@ fn to_wire_inline(inline: &NativeInline) -> Inline {
             alt,
             url,
             title,
+            width,
+            height,
             pos,
         } => Inline::Image {
             alt: alt.clone(),
             url: url.clone(),
             title: title.clone(),
+            width: *width,
+            height: *height,
             pos: to_wire_pos(*pos),
         },
         NativeInline::Autolink { url, pos } => Inline::Autolink {
@@ -352,6 +371,17 @@ pub(super) fn to_wire_block(block: &NativeBlock) -> Block {
         },
         NativeBlock::Directive(dir) => Block::Directive(Box::new(to_wire_directive(dir))),
         NativeBlock::Component(node) => Block::Component(Box::new(to_wire_component(node))),
+        NativeBlock::Details {
+            summary,
+            blocks,
+            open,
+            line,
+        } => Block::Details {
+            summary: summary.iter().map(to_wire_inline).collect(),
+            blocks: blocks.iter().map(to_wire_block).collect(),
+            open: *open,
+            line: to_u32(*line),
+        },
     }
 }
 

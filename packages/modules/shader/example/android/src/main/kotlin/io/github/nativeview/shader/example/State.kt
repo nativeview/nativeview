@@ -4,7 +4,6 @@ import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.shader.ShaderFlags
 import io.github.nativeview.modules.shader.ShaderUniforms
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /** All 5 built-in `nv.shader` presets exercised by the Android showcase. */
@@ -186,30 +185,5 @@ data class ShowcaseConfig(
                 .setFloat("uSpeed", 1.0f)
         }
         return builder.encode()
-    }
-
-    /** Decodes [encodeUniforms] through [ShaderUniforms.View] for live inspection. */
-    fun formatUniformReadout(encoded: ByteArray = encodeUniforms()): String {
-        val view = ShaderUniforms.View.tryDecode(encoded) ?: return "(invalid uniforms)"
-        val lines = ArrayList<String>(view.size())
-        view.forEach { _, name, tag, f0, f1, f2, f3, intOrRgba ->
-            val formatted = when (tag) {
-                ShaderUniforms.TAG_FLOAT -> String.format(Locale.US, "%.2f", f0)
-                ShaderUniforms.TAG_VEC2 -> String.format(Locale.US, "(%.2f, %.2f)", f0, f1)
-                ShaderUniforms.TAG_VEC3 -> String.format(Locale.US, "(%.2f, %.2f, %.2f)", f0, f1, f2)
-                ShaderUniforms.TAG_VEC4 -> String.format(Locale.US, "(%.2f, %.2f, %.2f, %.2f)", f0, f1, f2, f3)
-                ShaderUniforms.TAG_COLOR -> {
-                    val r = intOrRgba and 0xFF
-                    val g = (intOrRgba ushr 8) and 0xFF
-                    val b = (intOrRgba ushr 16) and 0xFF
-                    String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-                }
-
-                ShaderUniforms.TAG_INT -> intOrRgba.toString()
-                else -> "?"
-            }
-            lines.add("$name=$formatted")
-        }
-        return lines.joinToString("  ")
     }
 }

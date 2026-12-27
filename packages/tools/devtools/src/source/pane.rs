@@ -57,11 +57,40 @@ pub(crate) fn source_pane_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 })
                 .child(header(&state, pal))
                 .child(component_page_controls_view(&state, pal))
+                .child(customized_badge(&state, pal))
                 .child(variant_form(&state, pal))
                 .child(group(&state, pal, ValueGroup::Inputs))
                 .child(group(&state, pal, ValueGroup::Variant))
                 .child(group(&state, pal, ValueGroup::Base))
                 .child(shared_section(&state, pal))
+        },
+    )
+}
+
+/// Subtle badge displayed when the selected component or recipe is a local customized copy.
+fn customized_badge<P: Fn() -> DevToolsPalette + Copy + 'static>(
+    state: &DevToolsState,
+    pal: P,
+) -> impl View + use<P> {
+    let (shown, text_state) = (state.clone(), state.clone());
+    Show::new(
+        move || shown.source_customized().is_some(),
+        move || {
+            let label = text_state.clone();
+            Node::new()
+                .test_id("nv-dt-source-customized")
+                .style(move || {
+                    let p = pal();
+                    TypedStyle::new()
+                        .padding_xy(6.0, 2.0)
+                        .border_radius(4.0)
+                        .border_width(1.0)
+                        .border_color(p.border)
+                        .bg(p.bg_elevated)
+                        .font_size(10.0)
+                        .text_color(p.text_muted)
+                })
+                .child(Text(move || label.source_customized().unwrap_or_default()))
         },
     )
 }

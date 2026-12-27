@@ -1,6 +1,7 @@
 //! Configuration types (`SsrLocalPoolConfig`, `StreamPlan`, `SsrPageOptions`).
 
 use core::time::Duration;
+use crate::links::split_rfc8288_link_entries;
 
 use http::StatusCode;
 use nativeview_backend_web::{SsrIslandMode, WebBackend};
@@ -205,6 +206,10 @@ pub struct SsrPageOptions {
     adaptive_boot: Option<AdaptiveBootPolicy>,
     /// HTTP response status code (defaults to `200 OK`).
     pub status: StatusCode,
+    /// Render and hydration policy for this route.
+    pub delivery: crate::RouteDelivery,
+    /// Prebuilt document for a static route.
+    pub(crate) generated: Option<bytes::Bytes>,
 }
 
 #[inline]
@@ -244,26 +249,28 @@ impl SsrPageOptions {
             device_tier: None,
             adaptive_boot: None,
             status: StatusCode::OK,
+            delivery: crate::RouteDelivery::default(),
+            generated: None,
         }
     }
 
     /// Replaces the document `<title>`.
-    #[inline]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.generated = None;
         self.title = title.into();
         self
     }
 
     /// Sets the `<html lang="...">` attribute (empty strings clear it).
-    #[inline]
     pub fn with_lang(mut self, lang: impl Into<String>) -> Self {
+        self.generated = None;
         self.lang = non_empty(lang);
         self
     }
 
     /// Sets the `<meta name="description">` content (empty strings clear it).
-    #[inline]
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.generated = None;
         self.description = non_empty(description);
         self
     }
@@ -271,6 +278,7 @@ impl SsrPageOptions {
     /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
     /// containing ASCII control characters are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
+        self.generated = None;
         let raw = href.into();
         let trimmed = raw.trim();
         self.favicon = (!trimmed.is_empty() && !contains_header_control_chars(trimmed))
@@ -287,6 +295,7 @@ impl SsrPageOptions {
     /// [`WebHydrationMode::Static`] clears parent manifest boot/preload URLs and disables parent
     /// `#app` event replay.
     pub fn with_hydration_mode(mut self, mode: WebHydrationMode) -> Self {
+        self.generated = None;
         self.hydration_mode = mode;
         if let Some(ref mut plan) = self.boot_plan {
             plan.hydration_mode = mode;
@@ -299,6 +308,7 @@ impl SsrPageOptions {
     /// Configures automatic island boundary discovery and static-stripped SSR HTML emission.
     /// Selecting [`SsrIslandMode::Static`] also sets `hydration_mode` to [`WebHydrationMode::Static`].
     pub fn with_island_mode(mut self, mode: SsrIslandMode) -> Self {
+        self.generated = None;
         self.island_mode = mode;
         if mode == SsrIslandMode::Static {
             return self.with_hydration_mode(WebHydrationMode::Static);
@@ -344,15 +354,15 @@ impl SsrPageOptions {
     }
 
     /// Sets additional trusted HTML injected into `<head>`.
-    #[inline]
     pub fn with_head_extra(mut self, head_extra: impl Into<String>) -> Self {
+        self.generated = None;
         self.head_extra = non_empty(head_extra);
         self
     }
 
     /// Appends a single external stylesheet URL emitted as `<link rel="stylesheet">`.
-    #[inline]
     pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
+        self.generated = None;
         let href = href.into();
         if !href.trim().is_empty() {
             self.stylesheet_links.push(href);
@@ -361,11 +371,11 @@ impl SsrPageOptions {
     }
 
     /// Appends multiple external stylesheet URLs in order.
-    #[inline]
     pub fn with_stylesheet_links(
         mut self,
         links: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
+        self.generated = None;
         for link in links {
             self = self.with_stylesheet_link(link);
         }
@@ -373,29 +383,29 @@ impl SsrPageOptions {
     }
 
     /// Sets additional trusted HTML appended after boot scripts in `<body>`.
-    #[inline]
     pub fn with_body_scripts(mut self, body_scripts: impl Into<String>) -> Self {
+        self.generated = None;
         self.body_scripts = non_empty(body_scripts);
         self
     }
 
     /// Sets the per-request CSP `nonce` applied to emitted `<style>` elements.
-    #[inline]
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
+        self.generated = None;
         self.style_nonce = non_empty(nonce);
         self
     }
 
     /// Sets the ES module URL emitted as `<link rel="modulepreload">` in `<head>`.
-    #[inline]
     pub fn with_modulepreload_src(mut self, src: impl Into<String>) -> Self {
+        self.generated = None;
         self.modulepreload_src = non_empty(src);
         self
     }
 
     /// Sets the `.wasm` URL emitted as `<link rel="preload" as="fetch" crossorigin>` in `<head>`.
-    #[inline]
     pub fn with_wasm_preload_src(mut self, src: impl Into<String>) -> Self {
+        self.generated = None;
         self.wasm_preload_src = non_empty(src);
         self
     }
@@ -404,8 +414,8 @@ impl SsrPageOptions {
     ///
     /// Explicit custom entries are preserved and merged cleanly with any manifest or preconnect
     /// entries derived from [`WebBootPlan`].
-    #[inline]
     pub fn with_early_hints_link(mut self, link: impl Into<String>) -> Self {
+        self.generated = None;
         self.custom_early_hints_link = non_empty(link);
         self.refresh_early_hints_link();
         self
@@ -416,6 +426,7 @@ impl SsrPageOptions {
     /// `async_boot_src`, `early_hints_link`, `favicon`, `hydration_mode`, and
     /// `<script type="speculationrules">`.
     pub fn with_boot_plan(mut self, mut plan: WebBootPlan) -> Self {
+        self.generated = None;
         self.hydration_mode = plan.hydration_mode;
         if let Some(tier) = plan.device_tier {
             self.device_tier = Some(tier);
@@ -439,6 +450,7 @@ impl SsrPageOptions {
     /// Parses and adds a preconnect origin from `url` (skipping relative, invalid, or same-origin
     /// URLs), emitting `<link rel="preconnect">` in `<head>` and `rel=preconnect` in `Link` Early Hints.
     pub fn with_preconnect_url(mut self, url: &str, page_origin: Option<&str>) -> Self {
+        self.generated = None;
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.add_preconnect_url(url, page_origin);
         self.refresh_early_hints_link();
@@ -447,6 +459,7 @@ impl SsrPageOptions {
 
     /// Adds a [`PreconnectOrigin`] to this page's [`WebBootPlan`].
     pub fn with_preconnect_origin(mut self, origin: PreconnectOrigin) -> Self {
+        self.generated = None;
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.add_preconnect_origin(origin);
         self.refresh_early_hints_link();
@@ -455,6 +468,7 @@ impl SsrPageOptions {
 
     /// Sets the [`SpeculationPolicy`] emitted as `<script type="speculationrules">` in `<head>`.
     pub fn with_speculation(mut self, speculation: SpeculationPolicy) -> Self {
+        self.generated = None;
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.speculation = speculation;
         self
@@ -462,6 +476,7 @@ impl SsrPageOptions {
 
     /// Sets the [`AdaptiveBootPolicy`] controlling `<script data-nv-device-tier>` in `<head>`.
     pub fn with_adaptive_boot(mut self, policy: AdaptiveBootPolicy) -> Self {
+        self.generated = None;
         self.adaptive_boot = Some(policy);
         if let Some(ref mut plan) = self.boot_plan {
             plan.adaptive_boot = policy;
@@ -471,6 +486,7 @@ impl SsrPageOptions {
 
     /// Adapts this page's [`WebBootPlan`] for a server-determined [`DeviceTier`].
     pub fn with_device_tier(mut self, tier: DeviceTier) -> Self {
+        self.generated = None;
         self.device_tier = Some(tier);
         if let Some(ref mut plan) = self.boot_plan {
             plan.apply_device_tier(tier);
@@ -485,7 +501,6 @@ impl SsrPageOptions {
     }
 
     /// Adapts this page's [`WebBootPlan`] from parsed HTTP [`ClientHintsSnapshot`].
-    #[inline]
     pub fn with_client_hints(self, hints: &ClientHintsSnapshot) -> Self {
         self.with_device_tier(hints.device_tier())
     }
@@ -493,6 +508,7 @@ impl SsrPageOptions {
     /// Adds an [`EarlyFetchSpec`] emitted in `<script data-nv-early>` in `<head>` (and
     /// automatically registers its cross-origin origin in `preconnect` / `Link` Early Hints).
     pub fn with_early_fetch(mut self, spec: EarlyFetchSpec) -> Self {
+        self.generated = None;
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.add_early_fetch(spec);
         self.refresh_early_hints_link();
@@ -524,6 +540,7 @@ impl SsrPageOptions {
     /// Configures an [`EarlySyncSpec`] emitted in `<script data-nv-early>` in `<head>` (and
     /// automatically registers cross-origin sync origins in `preconnect` / `Link` Early Hints).
     pub fn with_early_sync(mut self, spec: EarlySyncSpec) -> Self {
+        self.generated = None;
         let plan = self.boot_plan.get_or_insert_with(|| WebBootPlan::new("/"));
         plan.set_early_sync(spec);
         self.refresh_early_hints_link();
@@ -535,6 +552,7 @@ impl SsrPageOptions {
     /// [`AssetManifest`] under `base_path` (e.g. `"/"`), preserving any previously configured
     /// preconnect origins, early fetches/sync, or speculation policy.
     pub fn with_asset_manifest(mut self, manifest: &AssetManifest, base_path: &str) -> Self {
+        self.generated = None;
         let mut plan = WebBootPlan::from_manifest(manifest, base_path);
         if let Some(prev) = self.boot_plan.take() {
             for origin in prev.preconnect_origins {
@@ -593,71 +611,25 @@ impl SsrPageOptions {
     }
 
     /// Sets the ES module URL emitted as `<script type="module" async>` after `seq=0`.
-    #[inline]
     pub fn with_async_boot_src(mut self, src: impl Into<String>) -> Self {
+        self.generated = None;
         self.async_boot_src = non_empty(src);
         self
     }
 
     /// Enables or disables the opt-in inline pre-hydration event replay snippet.
-    #[inline]
     pub fn with_enable_event_replay(mut self, enable: bool) -> Self {
+        self.generated = None;
         self.enable_event_replay = enable;
         self
     }
 
     /// Overrides the HTTP response status code (defaults to `200 OK`).
-    #[inline]
     pub fn with_status(mut self, status: StatusCode) -> Self {
+        self.generated = None;
         self.status = status;
         self
     }
-}
-
-/// Splits an RFC 8288 `Link` header value on top-level commas, ignoring commas inside `<...>`
-/// URI-References and `"..."` quoted parameter values (with `\` escapes).
-fn split_rfc8288_link_entries(header: &str) -> Vec<&str> {
-    let mut entries = Vec::new();
-    let mut start = 0usize;
-    let mut in_angle = false;
-    let mut in_quotes = false;
-    let mut escaped = false;
-
-    for (idx, ch) in header.char_indices() {
-        if in_quotes {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_quotes = false;
-            }
-            continue;
-        }
-        if in_angle {
-            if ch == '>' {
-                in_angle = false;
-            }
-            continue;
-        }
-        match ch {
-            '<' => in_angle = true,
-            '"' => in_quotes = true,
-            ',' => {
-                let part = header[start..idx].trim();
-                if !part.is_empty() {
-                    entries.push(part);
-                }
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    let tail = header[start..].trim();
-    if !tail.is_empty() {
-        entries.push(tail);
-    }
-    entries
 }
 
 #[cfg(test)]

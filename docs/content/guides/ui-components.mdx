@@ -167,6 +167,17 @@ Form controls take their current value and an `on_change` callback. Keep the val
 
 </LangOnly>
 
+## Verify with a one-time code
+
+`PinInput` renders character slots backed by a single text field so keyboard focus, paste, and OS code autofill stay in sync. Set `groups` and `PinInputVariant::GroupedPills` to split a six-digit code into grouped pills. Update `status` as you check the code, or see the [PIN input reference](/api/nativeview-ui/struct.PinInput) for all props and variants.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=pin_input
+```
+
+</LangOnly>
+
 ## Use a fluid slider
 
 Set `style: SliderStyle::Fluid` on `Slider` for a thumbless capsule track that expands while pressed and rubber-band stretches past either bound.
@@ -276,7 +287,7 @@ Screen readers announce toasts automatically.
 |---|---|
 | Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [SplitPane](/api/nativeview-ui/struct.SplitPane) |
 | Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
-| Forms | [Input](/api/nativeview-ui/struct.Input), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
+| Forms | [Input](/api/nativeview-ui/struct.Input), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
 | Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
 | Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |

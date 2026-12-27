@@ -227,15 +227,29 @@ std::unique_ptr<nv::gtk::GtkPaintComponent> make_shader_paint_component() {
   return std::make_unique<GtkShaderPaintComponent>();
 }
 
-ShaderWidget::ShaderWidget() : start_ms_(host::steady_now_ms()), area_(gtk_drawing_area_new()) {
+ShaderWidget::ShaderWidget() : area_(gtk_drawing_area_new()) {
   if (area_ != nullptr) {
     g_object_ref_sink(area_);
+    settings_ = gtk_widget_get_settings(area_);
+    if (settings_ != nullptr) {
+      g_object_ref(settings_);
+      const auto changed = +[](GObject*, GParamSpec*, gpointer data) {
+        auto* self = static_cast<ShaderWidget*>(data);
+        self->sync_tick();
+        if (self->area_ != nullptr) gtk_widget_queue_draw(self->area_);
+      };
+      g_signal_connect(settings_, "notify::gtk-enable-animations", G_CALLBACK(changed), this);
+    }
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), &ShaderWidget::on_draw, this, nullptr);
     destroy_handler_ = g_signal_connect(area_, "destroy", G_CALLBACK(&ShaderWidget::on_destroy), this);
   }
 }
 
 ShaderWidget::~ShaderWidget() {
+  if (settings_ != nullptr) {
+    g_signal_handlers_disconnect_by_data(settings_, this);
+    g_object_unref(settings_);
+  }
   stop_tick();
   if (area_ != nullptr) {
     if (destroy_handler_ != 0u) {
@@ -250,20 +264,22 @@ ShaderWidget::~ShaderWidget() {
 
 void ShaderWidget::set_props(shader_cxx::ShaderProps props) {
   props_ = std::move(props);
-  start_ms_ = host::steady_now_ms();
   sync_tick();
   if (area_ != nullptr) gtk_widget_queue_draw(area_);
 }
 
 void ShaderWidget::set_time_s(float time_s) {
   props_.time_s = shader_cxx::sanitize_f32(time_s);
-  start_ms_ = host::steady_now_ms();
+  sync_tick();
   if (area_ != nullptr) gtk_widget_queue_draw(area_);
 }
 
 void ShaderWidget::sync_tick() noexcept {
   if (area_ == nullptr) return;
-  if (props_.is_running()) {
+  gboolean enabled = TRUE;
+  if (settings_ != nullptr) g_object_get(settings_, "gtk-enable-animations", &enabled, nullptr);
+  clock_.sync(props_.time_s, props_.animate, props_.is_running(), enabled == FALSE, host::steady_now_ms());
+  if (clock_.running()) {
     if (tick_id_ == 0u) {
       tick_id_ = gtk_widget_add_tick_callback(area_, &ShaderWidget::on_tick, this, nullptr);
     }
@@ -284,13 +300,7 @@ void ShaderWidget::on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, 
   if (self == nullptr || cr == nullptr || width <= 0 || height <= 0) return;
   const uint32_t w = static_cast<uint32_t>(width);
   const uint32_t h = static_cast<uint32_t>(height);
-  float t = self->props_.time_s;
-  if (self->props_.is_running()) {
-    const uint64_t now = host::steady_now_ms();
-    if (now >= self->start_ms_) {
-      t = shader_cxx::sanitize_f32(t + static_cast<float>(now - self->start_ms_) * 0.001f);
-    }
-  }
+  const float t = self->clock_.time(host::steady_now_ms());
   cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
   if (surf == nullptr || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
     if (surf != nullptr) cairo_surface_destroy(surf);
@@ -316,7 +326,7 @@ void ShaderWidget::on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, 
 
 gboolean ShaderWidget::on_tick(GtkWidget* widget, GdkFrameClock*, gpointer data) {
   auto* self = static_cast<ShaderWidget*>(data);
-  if (self == nullptr || !self->props_.is_running()) {
+  if (self == nullptr || !self->clock_.running()) {
     if (self != nullptr) self->tick_id_ = 0u;
     return G_SOURCE_REMOVE;
   }

@@ -365,7 +365,10 @@ fn eval_nodes<B: I18nBackend + ?Sized, A: ArgLookup + ?Sized>(
                     .iter()
                     .find(|b| b.key == key)
                     .or_else(|| branches.iter().find(|b| b.key == "other"))
-                    .expect("validated select block always contains 'other'");
+                    .ok_or_else(|| I18nError::MissingOtherBranch {
+                        arg: (*name).to_owned(),
+                        offset: 0,
+                    })?;
                 eval_nodes(backend, &chosen.body, locale, args, None, out)?;
             }
         }
@@ -535,12 +538,27 @@ fn eval_plural<B: I18nBackend + ?Sized, A: ArgLookup + ?Sized>(
             let frac_digits = (raw_op.v > 0).then_some(raw_op.v);
             let (adj_op, ctx) = if offset == 0 {
                 if raw_op.v == 0 && raw_op.e == 0 {
-                    let signed = if negative {
-                        -(raw_op.i as i64)
+                    let signed_opt = if negative {
+                        if raw_op.i == (i64::MAX as u64) + 1 {
+                            Some(i64::MIN)
+                        } else {
+                            i64::try_from(raw_op.i).ok().map(|v| -v)
+                        }
                     } else {
-                        raw_op.i as i64
+                        i64::try_from(raw_op.i).ok()
                     };
-                    (raw_op, PluralNumberContext::Int(signed))
+                    if let Some(signed) = signed_opt {
+                        (raw_op, PluralNumberContext::Int(signed))
+                    } else {
+                        let signed_n = if negative { -raw_op.n } else { raw_op.n };
+                        (
+                            raw_op,
+                            PluralNumberContext::Float {
+                                value: signed_n,
+                                fraction_digits: None,
+                            },
+                        )
+                    }
                 } else {
                     let signed_n = if negative { -raw_op.n } else { raw_op.n };
                     (
@@ -592,7 +610,10 @@ fn eval_plural<B: I18nBackend + ?Sized, A: ArgLookup + ?Sized>(
                 .iter()
                 .find(|b| b.selector == PluralSelector::Category(PluralCategory::Other))
         })
-        .expect("validated plural block always contains 'other'");
+        .ok_or_else(|| I18nError::MissingOtherBranch {
+            arg: name.to_owned(),
+            offset: 0,
+        })?;
 
     eval_nodes(backend, &chosen.body, locale, args, Some(ctx), out)
 }

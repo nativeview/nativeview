@@ -11,6 +11,8 @@
 mod browser;
 mod entry_state;
 mod memory;
+mod tabs;
+pub(crate) use tabs::TabHistory;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
 mod outbox;
 #[cfg(any(test, all(target_arch = "wasm32", feature = "web-dom")))]
@@ -39,6 +41,9 @@ use url::{
     extract_same_origin_relative, leading_scheme, parse_origin, repair_escapes, resolve_relative_reference,
     strip_base_from_relative,
 };
+
+/// Maximum number of entries retained for each scroll history.
+pub(crate) const MAX_SCROLL_ENTRIES: usize = 100;
 
 /// Errors returned by browser History API operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +83,12 @@ pub const HISTORY_STATE_KEY: &str = "__nv_entry";
 
 /// Cross-platform abstraction over browser location, History API, and viewport scrolling.
 pub trait HistoryBackend {
+    /// Mount the browser's history listener for the lifetime of a navigation driver.
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    fn listen(&mut self, _wake: Box<dyn FnMut()>) -> Result<(), WebHistoryError> { Ok(()) }
+    /// Detach the mounted history listener.
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    fn unlisten(&mut self) {}
     /// Returns the current location (`pathname + search + hash`).
     fn current_href(&self) -> String;
     /// The state stored with the current entry; `None` for an entry something else made.
@@ -100,6 +111,10 @@ pub trait HistoryBackend {
     fn scroll_to_anchor(&mut self, id: &str) -> bool;
     /// Scrolls the viewport back to the top.
     fn scroll_to_top(&mut self);
+    /// Current window offset in CSS pixels. Hosts without window scrolling skip it.
+    fn window_offset(&self) -> Option<(f64, f64)> { None }
+    /// Restore the viewport once the destination has laid out.
+    fn restore_window(&mut self, _x: f64, _y: f64) {}
     /// Returns the active origin (`"https://example.com"`), if known.
     fn origin(&self) -> Option<String> { None }
 }
@@ -116,6 +131,7 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
     last: u32,
     /// Views of the current entry, to tell a new view from a change of state.
     views: Option<Views>,
+    offsets: std::collections::VecDeque<(u64, (f64, f64))>,
     _route: PhantomData<fn() -> R>,
 }
 
@@ -129,6 +145,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             position: 0,
             last: 0,
             views: None,
+            offsets: Default::default(),
             _route: PhantomData,
         }
     }
@@ -405,8 +422,28 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         }
     }
 
+    fn save_window(&mut self, entry: &RouteEntry<R>) {
+        if let Some((x, y)) = self.backend.window_offset().filter(|(x, y)| x.is_finite() && y.is_finite()) {
+            let key = entry.state_key();
+            self.offsets.retain(|(id, _)| *id != key);
+            self.offsets.push_back((key, (x, y)));
+            if self.offsets.len() > MAX_SCROLL_ENTRIES { self.offsets.pop_front(); }
+        }
+    }
+
+    fn restore_window(&mut self, entry: &RouteEntry<R>) -> bool {
+        let key = entry.state_key();
+        if let Some((_, (x, y))) = self.offsets.iter().find(|(id, _)| *id == key) {
+            self.backend.restore_window(*x, *y);
+            return true;
+        }
+        false
+    }
+
     /// Carries out a plan in `router` and in the browser.
     pub fn commit(&mut self, router: &mut RouterState<R>, plan: Plan<R>) -> NavigationTransition<R> {
+        let switching = !plan.is_modal() && plan.entry.state_key() != router.current().state_key();
+        if switching { self.save_window(router.current()); }
         if let Edit::Append { before: Some(before) } = &plan.edit {
             let entry = router.current().clone();
             self.record(HistoryMode::Replace, before, entry.entry_id, &entry.views);
@@ -449,7 +486,8 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
                 }
             }
         }
-        if let Some(anchor) = arrived.flatten().filter(|_| !redirected) {
+        if !(switching && self.restore_window(router.current()))
+            && let Some(anchor) = arrived.flatten().filter(|_| !redirected) {
             self.backend.scroll_to_anchor(&anchor);
         }
         if !transition.is_modal {
@@ -555,6 +593,22 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             return None;
         }
         strip_base_from_relative(&self.base_path, &resolved)
+    }
+
+    /// A complete HTTP(S) address outside the current origin. Relative links,
+    /// credentials and non-web schemes are never handed off.
+    pub fn cross_origin_url(&self, href: &str) -> Option<String> {
+        let origin = self.backend.origin()?;
+        let (scheme, _, _) = parse_origin(&origin)?;
+        if href.contains(['\\', ' ']) || href.chars().any(char::is_control) { return None; }
+        let url = if href.starts_with("//") { format!("{scheme}:{href}") } else { href.to_owned() };
+        parse_origin(&url)?;
+        extract_same_origin_relative(&url, &origin).is_none().then_some(url)
+    }
+
+    /// Opens an external HTTP(S) address through the host's linking service.
+    pub fn open_cross_origin(&self, href: &str, host: &impl nativeview_linking::LinkingBackend) -> bool {
+        self.cross_origin_url(href).is_some_and(|url| host.open_url(&url).is_ok())
     }
 
     /// Delegates anchor scrolling to the underlying [`HistoryBackend`].

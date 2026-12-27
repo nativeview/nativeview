@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes;
-use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId};
+use nativeview_crdt::{CrdtRecord, MAX_WIRE_BYTES, PeerId, VersionVector};
 
 use crate::doc::{DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, SyncDoc};
 use crate::handles::{RoomId, SessionId};
@@ -67,6 +67,16 @@ pub enum RoomStorage {
     App,
 }
 
+/// Default per-frame operation/expansion work budget (`100_000` work units), preventing
+/// quadratic `Say`×`Delete` and `Delete`×`Run` DoS frames while allowing normal large edits.
+pub const DEFAULT_MAX_FRAME_WORK_UNITS: u64 = 100_000;
+
+/// Default maximum total catch-up snapshot size supported via chunked framing (`64 MiB`).
+pub const DEFAULT_MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Default per-chunk payload size when streaming catch-up snapshots across multiple frames (`4 MiB`).
+pub const DEFAULT_SNAPSHOT_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+
 /// Configuration for a sans-I/O [`super::Room`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomConfig {
@@ -96,6 +106,16 @@ pub struct RoomConfig {
     pub per_peer_outbox_cap: usize,
     /// Who keeps the room when the server stops.
     pub storage: RoomStorage,
+    /// Per-frame operation/expansion work budget rejecting quadratic DoS frames in microseconds.
+    pub max_frame_work_units: u64,
+    /// Maximum total encoded snapshot size streamed across chunks (`DEFAULT_MAX_SNAPSHOT_BYTES`).
+    pub max_snapshot_bytes: usize,
+    /// Maximum raw payload bytes per `SnapshotChunk` frame (`DEFAULT_SNAPSHOT_CHUNK_BYTES`).
+    pub snapshot_chunk_bytes: usize,
+    /// Optional hard cap on total room document snapshot bytes; writes pushing past it are refused.
+    pub max_doc_bytes: Option<usize>,
+    /// Optional 32-byte server HMAC-SHA256 signing key for cryptographic provenance of accepted ops.
+    pub signing_key: Option<[u8; 32]>,
 }
 
 impl RoomConfig {
@@ -116,7 +136,48 @@ impl RoomConfig {
             max_delta_bytes: MAX_WIRE_BYTES,
             per_peer_outbox_cap: DEFAULT_PER_PEER_OUTBOX_CAP,
             storage: RoomStorage::None,
+            max_frame_work_units: DEFAULT_MAX_FRAME_WORK_UNITS,
+            max_snapshot_bytes: DEFAULT_MAX_SNAPSHOT_BYTES,
+            snapshot_chunk_bytes: DEFAULT_SNAPSHOT_CHUNK_BYTES,
+            max_doc_bytes: None,
+            signing_key: None,
         }
+    }
+
+    /// Sets the per-frame operation/expansion work budget.
+    #[inline]
+    pub const fn with_max_frame_work_units(mut self, budget: u64) -> Self {
+        self.max_frame_work_units = budget;
+        self
+    }
+
+    /// Sets the maximum total chunked catch-up snapshot size in bytes.
+    #[inline]
+    pub const fn with_max_snapshot_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_snapshot_bytes = max_bytes;
+        self
+    }
+
+    /// Sets the maximum payload size per `SnapshotChunk` frame in bytes.
+    #[inline]
+    pub const fn with_snapshot_chunk_bytes(mut self, chunk_bytes: usize) -> Self {
+        self.snapshot_chunk_bytes = chunk_bytes;
+        self
+    }
+
+    /// Sets an optional hard byte cap on total room document size.
+    #[inline]
+    pub const fn with_max_doc_bytes(mut self, max_bytes: Option<usize>) -> Self {
+        self.max_doc_bytes = max_bytes;
+        self
+    }
+
+    /// Sets a 32-byte server HMAC-SHA256 signing key to sign accepted operations and verify
+    /// client-offered operations cryptographically on recovery.
+    #[inline]
+    pub const fn with_signing_key(mut self, key: [u8; 32]) -> Self {
+        self.signing_key = Some(key);
+        self
     }
 
     /// Sets who keeps the room when the server stops.
@@ -273,8 +334,9 @@ pub trait RoomPolicy {
     /// Decides about a record that `principal` offers in the name of someone else, after the server
     /// went on from an older copy and lost it.
     ///
-    /// The room cannot tell whether the named author really wrote it. Whoever may offer can put
-    /// words into the mouth of others, so by default nobody may.
+    /// The room cannot tell whether the named author really wrote it unless the server signed it
+    /// ([`Self::accept_verified_offer`]). Whoever may offer unverified records can put words into
+    /// the mouth of others, so by default nobody may.
     fn accept_offer(
         &self,
         _principal: &PeerPrincipal,
@@ -285,6 +347,20 @@ pub trait RoomPolicy {
             SyncRejectReason::Unauthorized,
             "only the author can bring this back",
         ))
+    }
+
+    /// Decides about a record offered in the name of someone else whose server HMAC-SHA256
+    /// provenance signature was cryptographically verified by the room's [`RoomConfig::signing_key`].
+    ///
+    /// Because the server itself previously accepted and signed the exact record, the default
+    /// implementation accepts it without needing to trust the offering client.
+    fn accept_verified_offer(
+        &self,
+        _principal: &PeerPrincipal,
+        _record: &CrdtRecord,
+        _people: &People,
+    ) -> Result<(), (SyncRejectReason, &'static str)> {
+        Ok(())
     }
 }
 
@@ -314,13 +390,43 @@ pub struct OutboundPacket {
     pub payload: Bytes,
 }
 
+/// Pending full-snapshot takeover watermark issued due to refusal-history overflow, cleared only
+/// once the peer demonstrably adopts the replacement state.
+#[derive(Debug, Clone)]
+pub(crate) struct TakeoverMarker {
+    pub(crate) peer_overflow_gen: u64,
+    pub(crate) global_overflow_gen: u64,
+    /// Monotonic refusal creation generation at snapshot time; confirmation retires only refusals
+    /// `<= refusal_gen` so post-snapshot refusals inside unresolved gaps are never erased.
+    pub(crate) refusal_gen: u64,
+    pub(crate) watermark_seq: u64,
+    /// `true` when the client's original join frontier already dominated `snapshot_vv`, requiring
+    /// either an explicit `SYNC_FLAG_TAKEOVER_ADOPTED` digest or a post-adoption accepted write.
+    pub(crate) orig_dominated_doc: bool,
+    /// Authoritative document frontier encoded into the replacement snapshot.
+    pub(crate) snapshot_vv: VersionVector,
+}
+
 pub(crate) struct PeerSession {
     pub(crate) principal: PeerPrincipal,
     pub(crate) control_outbox: VecDeque<OutboundPacket>,
+    /// Dedicated chunked catch-up snapshot lane drained after `control_outbox` (`JoinAck`) and
+    /// before `delta_outbox`, so multi-hundred-chunk snapshots never evict `JoinAck` or control
+    /// frames from the 256-slot `control_outbox`.
+    pub(crate) snapshot_outbox: VecDeque<Bytes>,
     pub(crate) delta_outbox: VecDeque<Bytes>,
+    /// Dedicated reliable, bounded, paced queue for `ReliablePresence` frames (initial
+    /// `BatchSnapshot`s and live `PeerLeft` updates), kept completely separate from
+    /// `control_outbox` so presence traffic can never evict remembered refusals or `JoinAck`.
+    pub(crate) presence_snapshot_outbox: VecDeque<Bytes>,
     pub(crate) presence_outbox: VecDeque<Bytes>,
     pub(crate) latest_ack_seq: Option<u64>,
     pub(crate) needs_digest: bool,
+    /// Pending full-snapshot takeover watermark issued due to refusal-history overflow.
+    pub(crate) awaiting_takeover: Option<TakeoverMarker>,
+    /// `true` while the replacement snapshot (chunked in `snapshot_outbox` or single-frame in
+    /// `delta_outbox`) has not yet finished draining to the transport.
+    pub(crate) takeover_snapshot_pending: bool,
     pub(crate) dropped_deltas: u64,
     /// Revision of the room's people this peer was told about.
     pub(crate) people_sent: u64,
@@ -328,15 +434,22 @@ pub(crate) struct PeerSession {
     pub(crate) role_changed: bool,
 }
 
+/// Hard per-peer ceiling on queued snapshot chunks across both initial join and broker fanout.
+pub(crate) const MAX_PER_PEER_SNAPSHOT_CHUNKS: usize = 4_096;
+
 impl PeerSession {
     pub(crate) fn new(principal: PeerPrincipal, outbox_cap: usize) -> Self {
         Self {
             principal,
             control_outbox: VecDeque::with_capacity(8),
+            snapshot_outbox: VecDeque::new(),
             delta_outbox: VecDeque::with_capacity(outbox_cap.min(64)),
+            presence_snapshot_outbox: VecDeque::new(),
             presence_outbox: VecDeque::with_capacity(4),
             latest_ack_seq: None,
             needs_digest: false,
+            awaiting_takeover: None,
+            takeover_snapshot_pending: false,
             dropped_deltas: 0,
             people_sent: 0,
             role_changed: false,
@@ -350,6 +463,55 @@ impl PeerSession {
             return;
         }
         self.delta_outbox.push_back(payload);
+    }
+
+    /// Replaces the peer's queued snapshot transfer while enforcing [`MAX_PER_PEER_SNAPSHOT_CHUNKS`].
+    /// Returns `false` (without raising a digest loop) if `chunks` exceeds the ceiling so the
+    /// caller can emit a clean refusal instead.
+    pub(crate) fn replace_snapshot_chunks(&mut self, chunks: Vec<Bytes>) -> bool {
+        self.snapshot_outbox.clear();
+        if chunks.len() > MAX_PER_PEER_SNAPSHOT_CHUNKS {
+            self.dropped_deltas = self.dropped_deltas.saturating_add(1);
+            return false;
+        }
+        self.snapshot_outbox.extend(chunks);
+        true
+    }
+
+    /// Replaces the peer's reliable initial presence `BatchSnapshot` queue (bounded & paced).
+    pub(crate) fn replace_presence_snapshots(&mut self, frames: Vec<Bytes>) {
+        self.presence_snapshot_outbox.clear();
+        self.presence_snapshot_outbox
+            .extend(frames.into_iter().take(MAX_PER_PEER_SNAPSHOT_CHUNKS));
+    }
+
+    /// Queues a reliable presence event (`PeerLeft` / `BatchSnapshot`) onto the dedicated bounded
+    /// reliable-presence lane, preserving strict chronological order behind any pending initial
+    /// presence snapshots without ever touching `control_outbox` (so refusals / `JoinAck` cannot
+    /// be evicted by presence traffic).
+    pub(crate) fn push_reliable_presence(&mut self, payload: Bytes) {
+        if self.presence_snapshot_outbox.len() >= MAX_PER_PEER_SNAPSHOT_CHUNKS {
+            let _ = self.presence_snapshot_outbox.pop_front();
+        }
+        self.presence_snapshot_outbox.push_back(payload);
+    }
+
+    /// Appends a chunked snapshot transfer while enforcing explicit per-peer chunk and byte caps.
+    /// If a slow peer accumulates beyond the bound, queued snapshots are shed and `needs_digest`
+    /// is raised so the peer cleanly resyncs without unbounded server memory growth.
+    pub(crate) fn enqueue_snapshot_chunks(&mut self, chunks: Vec<Bytes>, max_bytes: usize) -> bool {
+        let queued_bytes: usize = self.snapshot_outbox.iter().map(Bytes::len).sum();
+        let incoming_bytes: usize = chunks.iter().map(Bytes::len).sum();
+        if self.snapshot_outbox.len().saturating_add(chunks.len()) > MAX_PER_PEER_SNAPSHOT_CHUNKS
+            || queued_bytes.saturating_add(incoming_bytes) > max_bytes.max(incoming_bytes)
+        {
+            self.snapshot_outbox.clear();
+            self.needs_digest = true;
+            self.dropped_deltas = self.dropped_deltas.saturating_add(1);
+            return false;
+        }
+        self.snapshot_outbox.extend(chunks);
+        true
     }
 
     pub(crate) fn push_reliable_control(&mut self, channel: OutboundChannel, payload: Bytes) {

@@ -181,6 +181,13 @@ fn swapper_crash_before_rename_recovers_cleanly_and_restore_failure_preserves_jo
         to_sequence: 2,
         to_sha256: None,
         expected_exe_sha256: None,
+        expected_appimage_sha256: None,
+        expected_config_sha256: None,
+        launcher_pid: None,
+        helper_pid: None,
+        old_entrypoint: None,
+        new_entrypoint: None,
+        archive_path: None,
         kind: SwapTargetKind::MacOsAppBundle,
         phase: SwapPhase::BackingUp,
         healthy_marker_path: swapper.healthy_marker_path(),
@@ -205,6 +212,13 @@ fn swapper_crash_before_rename_recovers_cleanly_and_restore_failure_preserves_jo
         to_sequence: 2,
         to_sha256: None,
         expected_exe_sha256: None,
+        expected_appimage_sha256: None,
+        expected_config_sha256: None,
+        launcher_pid: None,
+        helper_pid: None,
+        old_entrypoint: None,
+        new_entrypoint: None,
+        archive_path: None,
         kind: SwapTargetKind::MacOsAppBundle,
         phase: SwapPhase::Verifying,
         healthy_marker_path: swapper.healthy_marker_path(),
@@ -253,8 +267,11 @@ fn windows_powershell_script_wraps_move_and_launch_in_recovery_try_catch() {
         .build_windows_detached_swap_script(&plan, 999, Path::new("C:\\App\\app.exe"))
         .unwrap();
 
-    let try_pos = ps.find("try {").expect("try block");
-    let catch_pos = ps.find("} catch {").expect("catch block");
+    let try_pos = ps.find("try { Set-NvPhase 'swapping'").expect("main swap try block");
+    let catch_pos = ps[try_pos..]
+        .find("} catch {")
+        .map(|off| try_pos + off)
+        .expect("main swap catch block");
     let start_pos = ps.find("$proc = Start-Process").expect("Start-Process inside try");
     let watchdog_pos = ps.find("healthy.marker").expect("watchdog marker");
     assert!(try_pos < start_pos && start_pos < catch_pos, "Start-Process must be inside try");

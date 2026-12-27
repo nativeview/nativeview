@@ -65,6 +65,8 @@ pub mod spec;
 #[cfg(feature = "native")]
 pub mod native;
 mod parse;
+mod media;
+pub use media::{match_media, MediaProbe, MediaSubscription};
 
 use std::mem::size_of;
 use std::sync::{Arc, Mutex};

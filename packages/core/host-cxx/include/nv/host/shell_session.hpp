@@ -24,12 +24,26 @@
 extern "C" const void* nv_get_interface(uint32_t interface_id);
 #endif
 
+#define NV_HOST_SHELL_SESSION_TX_HOOKS 1
+
 namespace nv::host {
 
 using LaunchInterfaceOverrideFn = NvGetInterfaceFn (*)(void);
+using LaunchInterfaceCommitFn = bool (*)(void);
+using LaunchInterfaceAbortFn = void (*)(void);
 
 inline std::atomic<LaunchInterfaceOverrideFn>& launch_interface_override_slot() noexcept {
   static std::atomic<LaunchInterfaceOverrideFn> fn{nullptr};
+  return fn;
+}
+
+inline std::atomic<LaunchInterfaceCommitFn>& launch_interface_commit_slot() noexcept {
+  static std::atomic<LaunchInterfaceCommitFn> fn{nullptr};
+  return fn;
+}
+
+inline std::atomic<LaunchInterfaceAbortFn>& launch_interface_abort_slot() noexcept {
+  static std::atomic<LaunchInterfaceAbortFn> fn{nullptr};
   return fn;
 }
 
@@ -37,12 +51,23 @@ inline void set_launch_interface_override(LaunchInterfaceOverrideFn fn) noexcept
   launch_interface_override_slot().store(fn, std::memory_order_release);
 }
 
+inline void set_launch_interface_tx_hooks(
+    LaunchInterfaceCommitFn commit, LaunchInterfaceAbortFn abort) noexcept {
+  launch_interface_commit_slot().store(commit, std::memory_order_release);
+  launch_interface_abort_slot().store(abort, std::memory_order_release);
+}
+
 [[nodiscard]] inline std::optional<AppModule> load_launch_module(
     const NvRuntimeApi* api, const LaunchOptions& o, std::string_view tag) {
   if (!o.pair_uri.empty()) return std::nullopt;
   if (auto* fn = launch_interface_override_slot().load(std::memory_order_acquire)) {
     if (NvGetInterfaceFn iface = fn()) {
-      if (auto mod = AppModule::from_interface(api, iface); mod.has_value() && mod->valid()) return mod;
+      auto* commit = launch_interface_commit_slot().load(std::memory_order_acquire);
+      auto* abort = launch_interface_abort_slot().load(std::memory_order_acquire);
+      if (auto mod = AppModule::from_interface(api, iface); mod.has_value() && mod->valid()) {
+        if (!commit || commit()) return mod;
+      }
+      if (abort) abort();
       std::cerr << "[" << tag << "] launch interface override failed; falling back to bundled app\n";
     }
   }

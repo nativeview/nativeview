@@ -84,6 +84,13 @@ fn append_blocks_plain_text(blocks: &[Block], out: &mut String) {
                 DirectiveBlock::Custom { blocks, .. } => append_blocks_plain_text(blocks, out),
             },
             Block::Component(comp) => append_blocks_plain_text(&comp.children, out),
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                append_inline_plain_text(summary, out);
+                out.push(' ');
+                append_blocks_plain_text(blocks, out);
+            }
         }
     }
 }

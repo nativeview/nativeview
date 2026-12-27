@@ -252,6 +252,35 @@ impl SwManifest {
     }
 }
 
+/// Resolves the canonical Service Worker cache prefix from an explicit override or
+/// deterministically from `app_id`, ensuring `nv package -t web` (`sw.js`) and
+/// `nv release manifest --sw-manifest` (`sw-manifest.json`) always agree on the exact prefix.
+#[must_use]
+pub fn resolve_sw_cache_prefix(explicit_prefix: Option<&str>, app_id: Option<&str>) -> String {
+    if let Some(prefix) = explicit_prefix.map(str::trim).filter(|s| !s.is_empty()) {
+        return prefix.to_owned();
+    }
+    if let Some(id) = app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let slug: String = id
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_uppercase() {
+                    (b + 32) as char
+                } else if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                    b as char
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let trimmed = slug.trim_matches('-');
+        if !trimmed.is_empty() {
+            return format!("nv-{trimmed}");
+        }
+    }
+    "nv-pwa".to_owned()
+}
+
 /// Returns `true` when `rel_path` should be excluded from the Service Worker precache list
 /// (hosting config, compressed sidecars, detached signatures, `sw.js`, and `sw-manifest.json`).
 #[must_use]

@@ -170,6 +170,7 @@ pub struct InteractiveBackGesture {
     viewport_width: f32,
     progress: f32,
     velocity_dp_s: f32,
+    pub(crate) release: (f32, f32),
 }
 
 impl Default for InteractiveBackGesture {
@@ -194,6 +195,7 @@ impl InteractiveBackGesture {
             viewport_width: 0.0,
             progress: 0.0,
             velocity_dp_s: 0.0,
+            release: (0.0, 0.0),
         }
     }
 
@@ -240,7 +242,7 @@ impl InteractiveBackGesture {
     }
 
     #[inline]
-    fn visual_for(&self, progress: f32, viewport_width: f32) -> EdgeSwipeVisual {
+    pub(crate) fn visual_for(&self, progress: f32, viewport_width: f32) -> EdgeSwipeVisual {
         let p = clamp_unit(progress);
         if self.config.reduced_motion || !viewport_width.is_finite() || viewport_width <= 0.0 {
             return EdgeSwipeVisual {
@@ -400,6 +402,7 @@ impl InteractiveBackGesture {
         let commit = self.progress > 0.0
             && (self.progress >= progress_threshold
                 || (velocity_threshold > 0.0 && self.velocity_dp_s >= velocity_threshold));
+        self.release = (self.progress, self.velocity_dp_s);
         self.reset();
         if commit {
             EdgeSwipeOutcome::Committed

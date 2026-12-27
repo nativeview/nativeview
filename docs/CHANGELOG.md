@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rolling OTP Input, Styled `PinInput` / `OtpInput`, and Enter/Exit Blur
+
+- **Enter/exit blur & Web motion timing (`nativeview-motion`, `nativeview-motion-web`, `nativeview-backend-web`)**: added `MotionPose::blur` and `.blur(f32)` on presence presets (skipped under reduced motion), fixed Skia/C-ABI `pending_exit_hold` blur parity when filter settles ahead of transform, added a zero-alloc no-op fast path in `Presence::reconcile`, scheduled unbound `MotionValue` completion timers and `time_scale` `playbackRate` on Web, and annotated `TARGET_LOCAL_NORM` on non-captured Web `PointerDown` events.
+- **Headless & styled PIN / OTP input (`nativeview_primitives::pin_input`, `nativeview-ui`, `nativeview-cli`)**: upgraded `pin_input` with `PinInputStatus`, `Group`/`Separator`, custom `Slot` children, pointer-to-slot hit-testing, race-free `Backspace` / `SelectAll`, and RTL navigation; shipped styled `PinInput` / `OtpInput` (`Boxes` and `GroupedPills` variants, zero-alloc `PinInputRecipe`, rolling digits with Dynamic Type sizer, gliding focus ring, staggered success overlay), `IconSource::from_filled_paths` / `from_stroked_paths`, `nv add pin_input`, and compiled docs in `guides/ui-components`.
+- **Rolling OTP Input demo (`examples/demos`)**: added `rolling-otp` (`DemoCategory::InputsAndForms`) showcasing grouped pills, rolling digits, verifying wave, error rollback with FLIP footer reflow, paper-plane resend impulse, QuickType autofill, and success morph across light/dark modes.
+
+---
+
 ## Text in Compiled SVG Artwork
 
 - **`<text>` in `svg!`, `include_svg!` and icon macros (`nativeview-svg-macros`, `nativeview-icons-macros`)** becomes outlines at build time, so a labelled diagram looks the same on every host and needs no font at run time. `<tspan>`, `<textPath>`, anchors, letter spacing, rotated text and text as a clip path work.

@@ -20,6 +20,16 @@ pub trait StorageBackend: Send + Sync {
         prefix: &[u8],
         limit: u32,
     ) -> Result<Vec<StorageEntry>, StorageError>;
+    /// Scans entries in `[start, end)` in lexicographical byte order up to `limit.min(MAX_BATCH_OPS)`.
+    fn scan_range(
+        &self,
+        namespace: &str,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        limit: u32,
+    ) -> Result<Vec<StorageEntry>, StorageError>;
+    /// Counts all live keys matching `prefix` in `namespace` without truncating at `MAX_BATCH_OPS`.
+    fn count_prefix(&self, namespace: &str, prefix: &[u8]) -> Result<u64, StorageError>;
     fn commit_batch(&self, namespace: &str, ops: &[StorageWriteOp]) -> Result<(), StorageError>;
     fn compact(&self, namespace: &str) -> Result<CompactStats, StorageError>;
 }
@@ -65,6 +75,26 @@ impl StorageBackend for LockedKvStorage {
             ));
         }
         Ok(self.lock().get_or_open(namespace)?.scan_prefix(prefix, limit))
+    }
+
+    fn scan_range(
+        &self,
+        namespace: &str,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        limit: u32,
+    ) -> Result<Vec<StorageEntry>, StorageError> {
+        if start.is_some_and(|s| s.len() > MAX_KEY_LEN) || end.is_some_and(|e| e.len() > MAX_KEY_LEN) {
+            return Err(StorageError::InvalidArg("storage range bound exceeds MAX_KEY_LEN".into()));
+        }
+        Ok(self.lock().get_or_open(namespace)?.scan_range(start, end, limit))
+    }
+
+    fn count_prefix(&self, namespace: &str, prefix: &[u8]) -> Result<u64, StorageError> {
+        if prefix.len() > MAX_KEY_LEN {
+            return Err(StorageError::InvalidArg("storage prefix exceeds MAX_KEY_LEN".into()));
+        }
+        Ok(self.lock().get_or_open(namespace)?.count_prefix(prefix))
     }
 
     fn commit_batch(&self, namespace: &str, ops: &[StorageWriteOp]) -> Result<(), StorageError> {
@@ -151,6 +181,20 @@ macro_rules! delegate_storage_backend {
                     limit: u32,
                 ) -> Result<Vec<StorageEntry>, StorageError> {
                     self.inner.scan_prefix(namespace, prefix, limit)
+                }
+
+                fn scan_range(
+                    &self,
+                    namespace: &str,
+                    start: Option<&[u8]>,
+                    end: Option<&[u8]>,
+                    limit: u32,
+                ) -> Result<Vec<StorageEntry>, StorageError> {
+                    self.inner.scan_range(namespace, start, end, limit)
+                }
+
+                fn count_prefix(&self, namespace: &str, prefix: &[u8]) -> Result<u64, StorageError> {
+                    self.inner.count_prefix(namespace, prefix)
                 }
 
                 fn commit_batch(

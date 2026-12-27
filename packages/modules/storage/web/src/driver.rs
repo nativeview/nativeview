@@ -220,6 +220,19 @@ impl<D: KeyValueDriver> LocalStorageBackend<D> {
         &self.key_prefix
     }
 
+    /// Removes every entry stored under `namespace`.
+    pub fn clear_namespace(&self, namespace: &str) -> Result<(), StorageError> {
+        let ns_prefix = encode_namespace_prefix(&self.key_prefix, namespace)?;
+        self.driver.is_available()?;
+        let keys = self.driver.keys_with_prefix(&ns_prefix)?;
+        for full_key in keys {
+            if decode_storage_key(&self.key_prefix, namespace, &full_key).is_some() {
+                self.driver.remove_item(&full_key)?;
+            }
+        }
+        Ok(())
+    }
+
     fn namespace_stats(&self, namespace: &str) -> Result<(u64, u64), StorageError> {
         let ns_prefix = encode_namespace_prefix(&self.key_prefix, namespace)?;
         self.driver.is_available()?;
@@ -308,6 +321,63 @@ impl<D: KeyValueDriver> StorageBackend for LocalStorageBackend<D> {
             }
         }
         Ok(out)
+    }
+
+    fn scan_range(
+        &self,
+        namespace: &str,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        limit: u32,
+    ) -> Result<Vec<StorageEntry>, StorageError> {
+        let ns_prefix = encode_namespace_prefix(&self.key_prefix, namespace)?;
+        let lo_hex = start
+            .map(|s| encode_scan_prefix(&self.key_prefix, namespace, s))
+            .transpose()?;
+        let hi_hex = end
+            .map(|e| encode_scan_prefix(&self.key_prefix, namespace, e))
+            .transpose()?;
+        self.driver.is_available()?;
+        let cap = (limit as usize).min(MAX_BATCH_OPS);
+        if cap == 0 || matches!((start, end), (Some(s), Some(e)) if s >= e) {
+            return Ok(Vec::new());
+        }
+        let mut keys: Vec<String> = self
+            .driver
+            .keys_with_prefix(&ns_prefix)?
+            .into_iter()
+            .filter(|k| {
+                lo_hex.as_ref().is_none_or(|lo| k.as_str() >= lo.as_str())
+                    && hi_hex.as_ref().is_none_or(|hi| k.as_str() < hi.as_str())
+            })
+            .collect();
+        keys.sort();
+        let mut out = Vec::with_capacity(keys.len().min(cap));
+        for full_key in keys {
+            let Some(raw_key) = decode_storage_key(&self.key_prefix, namespace, &full_key) else {
+                continue;
+            };
+            let Some(raw_val) = self.driver.get_item(&full_key)? else {
+                continue;
+            };
+            let value = decode_storage_value(&raw_val)?;
+            out.push(StorageEntry { key: raw_key, value });
+            if out.len() >= cap {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    fn count_prefix(&self, namespace: &str, prefix: &[u8]) -> Result<u64, StorageError> {
+        let scan_prefix = encode_scan_prefix(&self.key_prefix, namespace, prefix)?;
+        self.driver.is_available()?;
+        let keys = self.driver.keys_with_prefix(&scan_prefix)?;
+        let count = keys
+            .iter()
+            .filter(|k| decode_storage_key(&self.key_prefix, namespace, k).is_some())
+            .count() as u64;
+        Ok(count)
     }
 
     fn commit_batch(&self, namespace: &str, ops: &[StorageWriteOp]) -> Result<(), StorageError> {

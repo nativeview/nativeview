@@ -112,6 +112,7 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
 
     uint32_t activeDestId = 0u;
     uint32_t activeDestIdx = 0u;
+    bool preventDismiss = false;
     std::string activeDestTag;
     std::vector<std::pair<std::string, uint32_t>> rawSources;
 
@@ -128,6 +129,7 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
       if (role == NV_SHARED_TRANSITION_ROLE_ZOOM_DESTINATION) {
         activeDestId = ownerId;
         activeDestIdx = idx;
+        preventDismiss = st->bits(row, NV_TABLE_SHARED_TRANSITION_PREVENT_DISMISS).value_or(0u) != 0u;
         activeDestTag.assign(tagView->data(), tagView->size());
       } else if (role == NV_SHARED_TRANSITION_ROLE_ELEMENT) {
         rawSources.emplace_back(std::string(tagView->data(), tagView->size()), ownerId);
@@ -156,6 +158,7 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
         : CGRectZero;
 
     if (impl_->presented_vc != nil && impl_->presented_dest_id == activeDestId && impl_->presented_tag == activeDestTag) {
+      impl_->presented_vc.modalInPresentation = preventDismiss;
       impl_->presented_vc.destSurfaceRect = surfaceRect;
       if (destView.superview != impl_->presented_vc.view) {
         [destView removeFromSuperview];
@@ -196,6 +199,7 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
         vc.pressRecognizer = rec;
       }
     }
+    vc.modalInPresentation = preventDismiss;
     __weak NvUiKitZoomViewController *weakVc = vc;
     vc.onHostedOriginChanged = ^(CGPoint ho) {
       auto shared = weakImpl.lock();
@@ -215,7 +219,8 @@ void ZoomTransitionHost::sync(const nv::host::SceneReader &scene, NvPlatformView
     UIZoomTransitionOptions *opts = [[UIZoomTransitionOptions alloc] init];
     opts.interactiveDismissShouldBegin = ^BOOL(UIZoomTransitionInteractionContext *ctx) {
       (void)ctx;
-      return YES;
+      NvUiKitZoomViewController *presented = weakVc;
+      return presented != nil && !presented.modalInPresentation && !presented.closingFromRust;
     };
     vc.preferredTransition = [UIViewControllerTransition
         zoomWithOptions:opts

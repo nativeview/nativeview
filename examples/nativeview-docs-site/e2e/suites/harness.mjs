@@ -1,8 +1,20 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
-import { spawn, spawnSync } from "node:child_process";
+import {
+  CdpClient,
+  capturePng,
+  collectPageErrors,
+  createPageTarget,
+  evalJs,
+  findChromeBinary,
+  launchHeadlessChrome as launchSharedChrome,
+  navigateAndWait,
+  pollUntil,
+  setViewport,
+} from "../../../../scripts/e2e/chrome_cdp.mjs";
+
+export { findChromeBinary };
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -39,29 +51,6 @@ export function parseArgs(argv) {
   basePath = basePath.trim().replace(/^\/+|\/+$/g, "");
   basePath = basePath ? `/${basePath}` : "";
   return { distDir: path.resolve(distDir), shotsDir: path.resolve(shotsDir), basePath, allowExampleFallback };
-}
-
-export function findChromeBinary() {
-  const candidates = [
-    process.env.NV_CHROME_BIN,
-    process.env.CHROME_BIN,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  for (const cmd of ["google-chrome", "chromium", "chromium-browser"]) {
-    const res = spawnSync("which", [cmd], { encoding: "utf8" });
-    if (res.status === 0 && res.stdout.trim()) return res.stdout.trim();
-  }
-  throw new Error("Chrome/Chromium binary not found. Set NV_CHROME_BIN or install Chrome.");
 }
 
 export function startStaticServer(rootDir, basePath) {
@@ -118,87 +107,27 @@ export function startStaticServer(rootDir, basePath) {
 
 /** `extraArgs`: more Chrome switches, e.g. `--use-fake-device-for-media-stream` for camera pages. */
 export function launchHeadlessChrome(chromeBin, extraArgs = []) {
-  return new Promise((resolve, reject) => {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-docs-e2e-chrome-"));
-    const args = [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-extensions",
-      "--mute-audio",
-      "--window-size=1440,900",
-      ...extraArgs,
-      "about:blank",
-    ];
-    const proc = spawn(chromeBin, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stderrBuf = "";
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try { proc.kill("SIGKILL"); } catch {}
-        reject(new Error(`Timed out waiting for Chrome DevTools.\nstderr:\n${stderrBuf}`));
-      }
-    }, 15000);
-
-    proc.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[^\s]+)/);
-      if (m && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        resolve({ proc, userDataDir, debugPort: Number(m[2]) });
-      }
-    });
-    proc.on("exit", (code, sig) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early (code=${code}, sig=${sig}).\nstderr:\n${stderrBuf}`));
-      }
-    });
+  return launchSharedChrome(chromeBin, {
+    profilePrefix: "nv-docs-e2e-chrome-",
+    windowSize: "1440,900",
+    sandbox: false,
+    disableGpu: true,
+    extraArgs,
   });
 }
 
-export class CdpSession {
+export class CdpSession extends CdpClient {
   constructor(wsUrl) {
-    this.wsUrl = wsUrl;
-    this.nextId = 1;
-    this.pending = new Map();
+    super(wsUrl);
     this.consoleErrors = [];
     this.pageErrors = [];
-    this.ws = null;
   }
 
   async connect() {
-    await new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.wsUrl);
-      this.ws = ws;
-      ws.addEventListener("open", () => resolve());
-      ws.addEventListener("error", (e) => reject(e));
-      ws.addEventListener("message", (ev) => {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
-        if (msg.id && this.pending.has(msg.id)) {
-          const { resolve: res, reject: rej } = this.pending.get(msg.id);
-          this.pending.delete(msg.id);
-          if (msg.error) rej(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
-          else res(msg.result);
-        } else if (msg.method === "Runtime.consoleAPICalled") {
-          if (msg.params?.type === "error") {
-            const txt = (msg.params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
-            this.consoleErrors.push(txt);
-          }
-        } else if (msg.method === "Runtime.exceptionThrown") {
-          const d = msg.params?.exceptionDetails;
-          this.pageErrors.push(d?.exception?.description || d?.text || "uncaught exception");
-        }
-      });
+    await super.connect();
+    collectPageErrors(this, {
+      consoleErrors: this.consoleErrors,
+      pageErrors: this.pageErrors,
     });
     await this.send("Page.enable");
     await this.send("Runtime.enable");
@@ -213,72 +142,28 @@ export class CdpSession {
     });
   }
 
-  send(method, params = {}) {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
+  eval(expression) {
+    return evalJs(this, expression);
   }
 
-  async eval(expression) {
-    const res = await this.send("Runtime.evaluate", {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    });
-    if (res.exceptionDetails) {
-      throw new Error(
-        `Page eval exception: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`
-      );
-    }
-    return res.result?.value;
+  setViewport(width, height, mobile = false, scale = 1) {
+    return setViewport(this, width, height, mobile, scale);
   }
 
-  async setViewport(width, height, mobile = false, scale = 1) {
-    await this.send("Emulation.setDeviceMetricsOverride", {
-      width,
-      height,
-      deviceScaleFactor: scale,
-      mobile,
-    });
+  navigate(url) {
+    return navigateAndWait(this, url, 15_000);
   }
 
-  async navigate(url) {
-    const loaded = new Promise((resolve) => {
-      const onMsg = (ev) => {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
-        if (msg.method === "Page.loadEventFired") {
-          this.ws.removeEventListener("message", onMsg);
-          resolve();
-        }
-      };
-      this.ws.addEventListener("message", onMsg);
+  waitFor(fnExpr, timeoutMs = 10_000, label = "condition") {
+    return pollUntil(label, () => this.eval(fnExpr), {
+      timeoutMs,
+      intervalMs: 50,
+      swallowErrors: false,
     });
-    await this.send("Page.navigate", { url });
-    await Promise.race([
-      loaded,
-      new Promise((_, rej) => setTimeout(() => rej(new Error(`Timeout navigating to ${url}`)), 15000)),
-    ]);
-  }
-
-  async waitFor(fnExpr, timeoutMs = 10000, label = "condition") {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      const ok = await this.eval(fnExpr);
-      if (ok) return ok;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
   }
 
   async capturePng(outPath) {
-    const { data } = await this.send("Page.captureScreenshot", { format: "png" });
-    fs.writeFileSync(outPath, Buffer.from(data, "base64"));
-  }
-
-  close() {
-    try { this.ws?.close(); } catch {}
+    await capturePng(this, outPath);
   }
 }
 
@@ -287,8 +172,7 @@ export function assert(cond, msg) {
 }
 
 export async function createPageCdp(debugPort) {
-  const res = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" });
-  const target = await res.json();
+  const target = await createPageTarget(debugPort, "about:blank");
   const cdp = new CdpSession(target.webSocketDebuggerUrl);
   await cdp.connect();
   return { cdp, targetId: target.id };

@@ -1,11 +1,14 @@
 //! Commands: the only way to change a document.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
 use nativeview_crdt::text::MarkKind;
-use nativeview_crdt::{CrdtValue, History};
-use nativeview_sync::{StateKey, SyncClient, SyncDoc, TextCommand};
+use nativeview_crdt::{CrdtValue, History, OpId, PeerId, VersionVector};
+use nativeview_sync::{DocCompactionStats, StateKey, SyncClient, SyncDoc, TextCommand};
 
 use crate::error::EditorError;
-use crate::log::{Change, SegmentId};
+use crate::log::{self, Change, SegmentId};
 use crate::schema::Schema;
 use crate::steps::{
     check_text, checked, clean, delete_cuts, delete_text, editable, end_of_block, find, hiding,
@@ -13,6 +16,30 @@ use crate::steps::{
 };
 use crate::structure::Structure;
 use crate::transaction::Transaction;
+
+/// Space reclaimed by [`Editor::compact`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EditorCompactionStats {
+    /// Underlying text and RGA tombstone compaction stats from [`SyncDoc::compact`].
+    pub doc: DocCompactionStats,
+    /// Superseded or permanently disabled structure log entries pruned from the log.
+    pub pruned_log_entries: usize,
+}
+
+#[derive(Debug, Clone)]
+struct CachedStructure {
+    doc_id: u64,
+    doc_peer: PeerId,
+    doc_epoch: u32,
+    doc_rev: u64,
+    log_ver: u32,
+    says_rev: u64,
+    structure: Arc<Structure>,
+}
+
+fn log_slot_version(doc: &SyncDoc, key: StateKey) -> u32 {
+    doc.slot_data_version(key)
+}
 
 /// A place in a block: a byte offset in its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,13 +60,26 @@ impl Position {
 
 /// Edits one document of a room for one person.
 ///
-/// It holds the undo history and no copy of the document: [`Self::structure`] reads the blocks as
-/// they are now. All commands take the client of the room and the time in milliseconds.
-#[derive(Debug, Clone)]
+/// It holds the undo history and an incremental structure cache that avoids full log replays on
+/// text-only edits: [`Self::structure`] and [`Self::with_structure`] reflect the blocks as they
+/// are now. All commands take the client of the room and the time in milliseconds.
+#[derive(Debug)]
 pub struct Editor {
     key: StateKey,
     schema: Schema,
     history: History,
+    cache: Arc<Mutex<Option<CachedStructure>>>,
+}
+
+impl Clone for Editor {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key,
+            schema: self.schema.clone(),
+            history: self.history.clone(),
+            cache: Arc::new(Mutex::new(None)),
+        }
+    }
 }
 
 impl Editor {
@@ -49,6 +89,7 @@ impl Editor {
             key,
             schema,
             history: History::new(),
+            cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -56,9 +97,201 @@ impl Editor {
         &self.schema
     }
 
+    fn refresh_cache_locked<'a>(
+        &self,
+        slot: &'a mut Option<CachedStructure>,
+        doc: &SyncDoc,
+    ) -> &'a CachedStructure {
+        let doc_id = doc.instance_id();
+        let doc_peer = doc.local_peer();
+        let doc_epoch = doc.room_epoch();
+        let doc_rev = doc.edit_rev();
+        let log_ver = log_slot_version(doc, self.key);
+        let says_rev = doc.says_revision();
+
+        let hit = if let Some(cached) = slot.as_mut() {
+            if cached.doc_id == doc_id
+                && cached.doc_peer == doc_peer
+                && cached.doc_epoch == doc_epoch
+            {
+                if cached.doc_rev == doc_rev
+                    && cached.log_ver == log_ver
+                    && cached.says_rev == says_rev
+                {
+                    true
+                } else if cached.log_ver == log_ver && cached.says_rev == says_rev {
+                    if let Some(changed) = doc.modified_keys_since(cached.doc_rev) {
+                        if !changed.contains(&self.key)
+                            && Arc::make_mut(&mut cached.structure).try_update_texts(doc, &changed)
+                        {
+                            cached.doc_rev = doc_rev;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        if !hit {
+            *slot = Some(CachedStructure {
+                doc_id,
+                doc_peer,
+                doc_epoch,
+                doc_rev,
+                log_ver,
+                says_rev,
+                structure: Arc::new(Structure::read(doc, self.key)),
+            });
+        }
+        match slot.as_ref() {
+            Some(cached) => cached,
+            None => unreachable!(),
+        }
+    }
+
+    fn take_structure(&self, doc: &SyncDoc) -> (Structure, u64, u32, u64) {
+        let doc_rev = doc.edit_rev();
+        let log_ver = log_slot_version(doc, self.key);
+        let says_rev = doc.says_revision();
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.refresh_cache_locked(&mut guard, doc);
+        let structure = match guard.take() {
+            Some(cached) => {
+                Arc::try_unwrap(cached.structure).unwrap_or_else(|arc| (*arc).clone())
+            }
+            None => Structure::read(doc, self.key),
+        };
+        (structure, doc_rev, log_ver, says_rev)
+    }
+
+    /// Borrows the current materialized [`Structure`] without cloning it and without holding any
+    /// internal lock while `f` runs (safe for re-entrant reads).
+    pub fn with_structure<R>(&self, doc: &SyncDoc, f: impl FnOnce(&Structure) -> R) -> R {
+        let structure = {
+            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(&self.refresh_cache_locked(&mut guard, doc).structure)
+        };
+        f(&structure)
+    }
+
     /// The blocks as they are now.
     pub fn structure(&self, doc: &SyncDoc) -> Structure {
-        Structure::read(doc, self.key)
+        self.with_structure(doc, Structure::clone)
+    }
+
+    /// Clears this editor's local undo/redo history so subsequent [`Self::compact`] calls can
+    /// reclaim tombstones and superseded log entries from past edits.
+    pub fn clear_history(&mut self) {
+        self.history = History::new();
+    }
+
+    /// Compacts causally stable superseded structure log entries together with all underlying
+    /// text and RGA tombstones once every known peer has observed `stable` and the local undo
+    /// barrier has cleared (when `self.history` still holds local undo/redo steps, compaction is
+    /// skipped for safety until [`Self::clear_history`] is called).
+    pub fn compact(
+        &mut self,
+        doc: &mut SyncDoc,
+        stable: &VersionVector,
+    ) -> EditorCompactionStats {
+        if self.history.can_undo() || self.history.can_redo() {
+            return EditorCompactionStats::default();
+        }
+        let (logged, _) = log::read(doc, self.key);
+        let voices = log::voices(&logged);
+        let mut latest_kind: HashMap<SegmentId, OpId> = HashMap::new();
+        let mut latest_attr: HashMap<(SegmentId, u16), OpId> = HashMap::new();
+        let mut latest_join_part: HashMap<SegmentId, OpId> = HashMap::new();
+        let mut latest_hide: HashMap<SegmentId, OpId> = HashMap::new();
+        let mut referenced: HashSet<OpId> = HashSet::new();
+
+        for item in &logged {
+            if let Change::Accept { entry, .. } = item.entry.change {
+                referenced.insert(entry.into());
+            }
+            if let Some(s) = item.entry.suggested
+                && let Some(first) = s.first
+            {
+                referenced.insert(first.into());
+            }
+        }
+
+        let mut prune: Vec<OpId> = Vec::new();
+        for item in &logged {
+            let op_id: OpId = item.order.1.into();
+            if item.entry.suggested.is_some()
+                || referenced.contains(&op_id)
+                || voices.contains_key(&item.order.1)
+            {
+                continue;
+            }
+            if !item.is_on {
+                // Non-slot entries that were undone/turned off inside `stable` have zero effect
+                // ONLY when both the entry and every standing disabling statement are inside `stable`.
+                let standing = doc.standing_says(self.key, op_id);
+                if !matches!(
+                    item.entry.change,
+                    Change::New { .. } | Change::Put { .. } | Change::Replace { .. }
+                ) && stable.contains(op_id)
+                    && !standing.is_empty()
+                    && standing.iter().all(|&s| stable.contains(s))
+                {
+                    prune.push(op_id);
+                }
+                continue;
+            }
+            if !stable.contains(op_id) {
+                continue;
+            }
+            match &item.entry.change {
+                Change::Kind { segment, .. } => {
+                    if let Some(prev) = latest_kind.insert(*segment, op_id) {
+                        prune.push(prev);
+                    }
+                }
+                Change::Attribute { segment, name, .. } => {
+                    if let Some(prev) = latest_attr.insert((*segment, *name), op_id) {
+                        prune.push(prev);
+                    }
+                }
+                Change::Join { segment, .. } | Change::Part { segment } => {
+                    if let Some(prev) = latest_join_part.insert(*segment, op_id) {
+                        prune.push(prev);
+                    }
+                }
+                Change::Hide { segment, .. } => {
+                    if let Some(prev) = latest_hide.insert(*segment, op_id) {
+                        prune.push(prev);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let pruned_log_entries = if prune.is_empty() {
+            0
+        } else {
+            doc.compact_rga_entries(self.key, &prune, stable)
+        };
+        let doc_stats = doc.compact(stable);
+        if pruned_log_entries > 0 {
+            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = None;
+        }
+        EditorCompactionStats {
+            doc: doc_stats,
+            pruned_log_entries,
+        }
     }
 
     /// Runs a command. All it does is one unit: the room accepts all of it or nothing, and a command
@@ -71,13 +304,36 @@ impl Editor {
         command: impl FnOnce(&Schema, &mut Transaction<'_>) -> Result<R, EditorError>,
     ) -> Result<R, EditorError> {
         self.forget_refused(client);
+        let (structure, pre_rev, pre_log_ver, pre_says_rev) = self.take_structure(client.doc());
         let (key, schema) = (self.key, &self.schema);
-        let (out, step) = client.unit(now_ms, |client| {
-            let mut tx = Transaction::new(client, key, now_ms);
+        let (out, step, mut structure) = client.unit(now_ms, |client| {
+            let mut tx = Transaction::new(client, key, now_ms, structure);
             let out = command(schema, &mut tx)?;
-            Ok::<_, EditorError>((out, tx.step))
+            Ok::<_, EditorError>((out, tx.step, tx.structure))
         })?;
         self.history.record(step, join);
+
+        // Return the owned `Structure` to the cache if only non-structural texts changed.
+        let doc = client.doc();
+        let post_log_ver = log_slot_version(doc, self.key);
+        let post_says_rev = doc.says_revision();
+        if post_log_ver == pre_log_ver
+            && post_says_rev == pre_says_rev
+            && let Some(changed) = doc.modified_keys_since(pre_rev)
+            && !changed.contains(&self.key)
+            && structure.try_update_texts(doc, &changed)
+        {
+            let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(CachedStructure {
+                doc_id: doc.instance_id(),
+                doc_peer: doc.local_peer(),
+                doc_epoch: doc.room_epoch(),
+                doc_rev: doc.edit_rev(),
+                log_ver: post_log_ver,
+                says_rev: post_says_rev,
+                structure: Arc::new(structure),
+            });
+        }
         Ok(out)
     }
 

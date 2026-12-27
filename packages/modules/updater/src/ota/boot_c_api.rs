@@ -14,8 +14,16 @@ use nativeview_resources::AssetSourceChain;
 
 use crate::config::{UpdaterRuntimeConfig, resolve_canonical_ota_scope};
 use crate::error::updater_error_to_status;
+use crate::factory::reconcile_native_boot_before_ota;
 use crate::ota::boot::{
     PreviewBootSlot, active_process_boot_token_for_root, latest_process_boot_binding,
+};
+pub use crate::ota::boot_tx::{
+    NV_UPDATER_NATIVE_BOOT_AWAITING_HEALTH, NV_UPDATER_NATIVE_BOOT_CLEAN,
+    NV_UPDATER_NATIVE_BOOT_CONFIRMED, NV_UPDATER_NATIVE_BOOT_NOT_REPLACEMENT,
+    NV_UPDATER_NATIVE_BOOT_ROLLED_BACK, clear_prepared_ota_boots, nv_updater_abort_ota_boot,
+    nv_updater_commit_ota_boot, nv_updater_mark_ota_boot_healthy, nv_updater_prepare_ota_boot,
+    nv_updater_reconcile_native_boot,
 };
 use crate::ota::hot_swap::{OTA_ASSET_SOURCE_NAME, VerifiedSlotAssetSource};
 use crate::ota::slots::{BootToken, OtaSlotManager, SlotId};
@@ -201,12 +209,16 @@ pub unsafe extern "C" fn nv_updater_boot_resolve_from_config(
     out_generation: *mut u64,
     out_flags: *mut u32,
 ) -> i32 {
-    let cfg = match UpdaterRuntimeConfig::discover() {
+    let raw_cfg = match UpdaterRuntimeConfig::discover() {
         Ok(Some(c)) => c,
         Ok(None) => return NvModStatus::NotFound as i32,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };
-    let scope = match resolve_canonical_ota_scope(&cfg) {
+    let recovery = match reconcile_native_boot_before_ota(raw_cfg) {
+        Ok(r) => r,
+        Err(ref err) => return updater_error_to_status(err) as i32,
+    };
+    let scope = match resolve_canonical_ota_scope(&recovery.effective_config) {
         Ok(s) => s,
         Err(ref err) => return updater_error_to_status(err) as i32,
     };

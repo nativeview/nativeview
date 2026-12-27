@@ -15,12 +15,19 @@ pub(super) type CfNumberFormatterRef = *const c_void;
 pub(super) type CfDateFormatterRef = *const c_void;
 pub(super) type CfCalendarRef = *const c_void;
 pub(super) type CfTimeZoneRef = *const c_void;
+pub(super) type CfArrayRef = *const c_void;
 
 pub(super) type CfIndex = isize;
 pub(super) type CfAbsoluteTime = f64;
 pub(super) type CfTimeInterval = f64;
 pub(super) type CfStringEncoding = u32;
 pub(super) type CfBoolean = u8;
+pub(super) type CfOptionFlags = usize;
+
+// `CFStringCompareFlags` (`<CoreFoundation/CFString.h>`).
+pub(super) const CF_COMPARE_CASE_INSENSITIVE: CfOptionFlags = 1;
+pub(super) const CF_COMPARE_NUMERICALLY: CfOptionFlags = 64;
+pub(super) const CF_COMPARE_DIACRITIC_INSENSITIVE: CfOptionFlags = 128;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -145,6 +152,48 @@ unsafe extern "C" {
         allocator: CfAllocatorRef,
         ti: CfTimeInterval,
     ) -> CfTimeZoneRef;
+    pub(super) fn CFTimeZoneCopySystem() -> CfTimeZoneRef;
+    pub(super) fn CFTimeZoneCopyKnownNames() -> CfArrayRef;
+    pub(super) fn CFTimeZoneCreateWithName(
+        allocator: CfAllocatorRef,
+        name: CfStringRef,
+        try_abbrev: CfBoolean,
+    ) -> CfTimeZoneRef;
+    pub(super) fn CFTimeZoneGetName(tz: CfTimeZoneRef) -> CfStringRef;
+    pub(super) fn CFTimeZoneGetSecondsFromGMT(
+        tz: CfTimeZoneRef,
+        at: CfAbsoluteTime,
+    ) -> CfTimeInterval;
+    pub(super) fn CFTimeZoneIsDaylightSavingTime(
+        tz: CfTimeZoneRef,
+        at: CfAbsoluteTime,
+    ) -> CfBoolean;
+    pub(super) fn CFTimeZoneCopyAbbreviation(
+        tz: CfTimeZoneRef,
+        at: CfAbsoluteTime,
+    ) -> CfStringRef;
+
+    pub(super) fn CFArrayGetCount(the_array: CfArrayRef) -> CfIndex;
+    pub(super) fn CFArrayGetValueAtIndex(the_array: CfArrayRef, idx: CfIndex) -> *const c_void;
+
+    pub(super) fn CFStringCompareWithOptionsAndLocale(
+        the_string1: CfStringRef,
+        the_string2: CfStringRef,
+        range_to_compare: CfRange,
+        compare_options: CfOptionFlags,
+        locale: CfLocaleRef,
+    ) -> CfIndex;
+
+    pub(super) fn CFDateFormatterCreateDateFormatFromTemplate(
+        allocator: CfAllocatorRef,
+        tmplate: CfStringRef,
+        options: CfOptionFlags,
+        locale: CfLocaleRef,
+    ) -> CfStringRef;
+    pub(super) fn CFDateFormatterSetFormat(
+        formatter: CfDateFormatterRef,
+        format_string: CfStringRef,
+    );
 
     pub(super) fn CFDateFormatterCreate(
         allocator: CfAllocatorRef,
@@ -216,12 +265,10 @@ impl CfRef {
 impl Clone for CfRef {
     #[inline]
     fn clone(&self) -> Self {
-        // SAFETY: `self.0` is always a valid non-null owned CFTypeRef while `self` is alive.
+        // SAFETY: `self.0` is always a valid non-null owned CFTypeRef while `self` is alive;
+        // `CFRetain` returns its non-null argument (`self.0`).
         let retained = unsafe { CFRetain(self.as_ptr()) };
-        Self(
-            NonNull::new(retained.cast_mut())
-                .expect("CFRetain returned null for live CFTypeRef"),
-        )
+        Self(NonNull::new(retained.cast_mut()).unwrap_or(self.0))
     }
 }
 

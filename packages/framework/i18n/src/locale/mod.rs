@@ -1,6 +1,7 @@
 //! BCP-47 locale parsing, canonicalization, `-u-` Unicode extension support,
 //! RTL detection, selective icon mirroring, and zero-alloc fallback matching.
 
+mod accept_language;
 mod unicode_ext;
 
 use std::fmt;
@@ -9,6 +10,7 @@ use std::str::FromStr;
 use crate::error::I18nError;
 use crate::format::Weekday;
 
+pub use accept_language::{AcceptLanguageRange, negotiate_accept_language, parse_accept_language};
 pub use unicode_ext::{UnicodeExtensions, UnicodeHourCycle};
 #[allow(unused_imports)]
 pub(crate) use unicode_ext::is_valid_u_type_segment;

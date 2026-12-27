@@ -114,6 +114,15 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
                                            &inv_block};
     state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners,
                          resource_dirty_owners, binder, lookup, invalidator, full);
+    ticker_.set_invalidate(invalidate_node);
+    const auto &animated = state_.animated_nodes();
+    for (uint32_t nid : animated) ticker_.set_live(nid, true);
+    ticker_.prune_against(animated, state_.has_live_nodes());
+  }
+
+  void set_reduced_motion(bool reduced) noexcept override {
+    state_.set_reduced_motion(reduced);
+    ticker_.sync(state_.has_live_nodes());
   }
 
   void paint(const nv::apple::PaintContext &paint) const noexcept override {
@@ -193,6 +202,7 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
   }
 
   void clear() noexcept override {
+    ticker_.clear();
     state_.clear();
     std::lock_guard<std::mutex> lock(cache_mu_);
     cache_.clear();
@@ -216,6 +226,8 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
 
  private:
   nv::shader_cxx::ShaderPaintState state_;
+  nv::apple::LiveNodeTicker ticker_{
+      static_cast<uint64_t>(NSEC_PER_SEC / nv::shader_cxx::kTimeQuantizeHz), 2u * NSEC_PER_MSEC};
   mutable std::mutex cache_mu_;
   mutable nv::shader_cxx::ShaderSurfaceCache<CGImageRef, CgImageDestroy> cache_;
   mutable AppleMetalRenderer metal_;

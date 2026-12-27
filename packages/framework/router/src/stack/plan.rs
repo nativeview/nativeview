@@ -280,7 +280,7 @@ impl<R: Routable> Planner<'_, R> {
         Ok(plan)
     }
 
-    fn reach_entry(&mut self, from: &R, entry: RouteEntry<R>, action: NavigationAction) -> Result<Plan<R>, NavigationError> {
+    pub(crate) fn reach_entry(&mut self, from: &R, entry: RouteEntry<R>, action: NavigationAction) -> Result<Plan<R>, NavigationError> {
         let (target, hops) = self.resolve(from, entry.route.clone(), action)?;
         let redirected = target != entry.route;
         let entry = if redirected { RouteEntry::following(self.next_id, target, None) } else { entry };

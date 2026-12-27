@@ -13,14 +13,14 @@
 use bytes::Bytes;
 use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
 use nativeview_crdt::text::IdSpan;
-use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, OpId, PeerId, VersionVector};
-use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireFrameRef, NvWireKind};
+use nativeview_crdt::{MAX_VV_ENTRIES, MAX_WIRE_BYTES, NvCrdtDelta, PeerId, VersionVector};
 
-use super::people::{decode_people, encode_people};
+use super::people::encode_people;
 use super::reason::SyncRejectReason;
 use crate::error::SyncError;
 use crate::handles::RoomId;
 use crate::people::PeopleUpdate;
+use crate::room::OpProof;
 
 /// Current `SyncFrame` wire protocol version.
 pub const SYNC_FRAME_VERSION: u8 = 8;
@@ -34,8 +34,20 @@ pub const SYNC_FLAG_FULL_SNAPSHOT: u16 = 1 << 0;
 /// Flag bit 1: delta carries an authoritative server override / compensating CRDT record.
 pub const SYNC_FLAG_AUTHORITATIVE_OVERRIDE: u16 = 1 << 1;
 
+/// Flag bit 2: frame carries server-signed [`OpProof`] provenance tags.
+pub const SYNC_FLAG_HAS_PROOFS: u16 = 1 << 2;
+
+/// Flag bit 3: client `SyncDigest` explicitly confirms adoption of a full-snapshot takeover.
+pub const SYNC_FLAG_TAKEOVER_ADOPTED: u16 = 1 << 3;
+
 /// Bitmask of all defined `SyncFrame` flags.
-pub const SYNC_FLAGS_KNOWN_MASK: u16 = SYNC_FLAG_FULL_SNAPSHOT | SYNC_FLAG_AUTHORITATIVE_OVERRIDE;
+pub const SYNC_FLAGS_KNOWN_MASK: u16 = SYNC_FLAG_FULL_SNAPSHOT
+    | SYNC_FLAG_AUTHORITATIVE_OVERRIDE
+    | SYNC_FLAG_HAS_PROOFS
+    | SYNC_FLAG_TAKEOVER_ADOPTED;
+
+/// Maximum number of operation provenance proofs carried in one frame.
+pub const MAX_FRAME_PROOFS: usize = 65_536;
 
 /// Maximum UTF-8 byte length of a `SyncReject` detail message.
 pub const MAX_REJECT_DETAIL_BYTES: usize = 256;
@@ -64,6 +76,8 @@ pub enum SyncOp {
     AccessChanged = 9,
     /// Client offers what others wrote and the room lost.
     Offer = 10,
+    /// Framed chunk of a large catch-up snapshot (`> snapshot_chunk_bytes`).
+    SnapshotChunk = 11,
 }
 
 /// What a peer may do: asked for in `JoinRoom`, granted by the room.
@@ -183,6 +197,21 @@ pub enum SyncBody {
     },
     /// What others wrote and the room lost, from a client that still has it.
     Offer(NvCrdtDelta),
+    /// Framed chunk of a multi-frame catch-up snapshot transfer.
+    SnapshotChunk {
+        /// Active room epoch of the snapshot transfer.
+        room_epoch: u32,
+        /// Unique transfer identifier so mid-chunk reconnects discard stale transfers.
+        transfer_id: u64,
+        /// 0-based index of this chunk (`0..total_chunks`).
+        chunk_index: u32,
+        /// Total number of chunks in this snapshot transfer (`>= 1`).
+        total_chunks: u32,
+        /// Total encoded byte length of the reassembled snapshot frame.
+        total_bytes: u32,
+        /// Raw slice of the encoded inner `SyncFrame`.
+        payload: Vec<u8>,
+    },
 }
 
 /// Decoded 12-byte [`SyncFrame`] header for zero-allocation room routing prior to body decode.
@@ -231,6 +260,8 @@ pub struct SyncFrame {
     /// Version the receiver of a [`SYNC_FLAG_FULL_SNAPSHOT`] delta asked from. The delta is
     /// complete only relative to it.
     pub since: VersionVector,
+    /// Optional server-signed provenance proofs for accepted operations (`SYNC_FLAG_HAS_PROOFS`).
+    pub proofs: Vec<OpProof>,
     /// Operation-specific decoded body.
     pub body: SyncBody,
 }
@@ -243,8 +274,19 @@ impl SyncFrame {
             flags: 0,
             room_id,
             since: VersionVector::new(),
+            proofs: Vec::new(),
             body,
         }
+    }
+
+    /// Attaches server-signed operation provenance proofs and sets [`SYNC_FLAG_HAS_PROOFS`].
+    #[inline]
+    pub fn with_proofs(mut self, proofs: Vec<OpProof>) -> Self {
+        if !proofs.is_empty() {
+            self.flags |= SYNC_FLAG_HAS_PROOFS;
+            self.proofs = proofs;
+        }
+        self
     }
 
     /// Replaces this frame's `SYNC_FLAG_*` bitmask and returns `self`.
@@ -289,6 +331,110 @@ impl SyncFrame {
     /// Encodes the frame into ref-counted [`Bytes`] for zero-copy multi-peer fan-out.
     pub fn encode_bytes(&self) -> Result<Bytes, SyncError> {
         self.encode().map(Bytes::from)
+    }
+
+    /// Encodes a `SyncDelta` snapshot frame allowing up to `max_snapshot_bytes` (which may exceed
+    /// `MAX_WIRE_BYTES` when streamed across [`SyncBody::SnapshotChunk`] frames).
+    pub fn encode_snapshot(&self, max_snapshot_bytes: usize) -> Result<Vec<u8>, SyncError> {
+        if (self.flags & !SYNC_FLAGS_KNOWN_MASK) != 0 {
+            return Err(SyncError::UnknownFlags(self.flags));
+        }
+        let SyncBody::SyncDelta { room_epoch, delta } = &self.body else {
+            return self.encode();
+        };
+        let mut out = Vec::with_capacity(256);
+        ByteWriter::with_buf(&mut out, |w| {
+            w.write_u8(SYNC_FRAME_VERSION);
+            w.write_u8(SyncOp::SyncDelta as u8);
+            w.write_u16(self.flags);
+            self.room_id.encode(w)?;
+            w.write_u32(*room_epoch);
+            if (self.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
+                encode_vv(w, &self.since)?;
+            }
+            if (self.flags & SYNC_FLAG_HAS_PROOFS) != 0 {
+                encode_proofs(w, &self.proofs)?;
+            }
+            delta
+                .encode_into_writer_with_limit(w, max_snapshot_bytes)
+                .map_err(|err| match err {
+                    nativeview_crdt::CrdtWireError::LimitExceeded {
+                        kind: "wire_bytes",
+                        count,
+                        max,
+                    } => SyncError::SnapshotTooLarge {
+                        bytes: count,
+                        max_bytes: max,
+                    },
+                    other => SyncError::CrdtWire(other),
+                })?;
+            Ok::<(), SyncError>(())
+        })?;
+        if out.len() > max_snapshot_bytes {
+            return Err(SyncError::SnapshotTooLarge {
+                bytes: out.len(),
+                max_bytes: max_snapshot_bytes,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Encodes a single `SnapshotChunk` directly from a borrowed `payload` slice (avoiding an
+    /// intermediate per-chunk `Vec<u8>` copy).
+    pub fn encode_snapshot_chunk_slice(
+        room_id: RoomId,
+        room_epoch: u32,
+        transfer_id: u64,
+        chunk_index: u32,
+        total_chunks: u32,
+        total_bytes: u32,
+        payload: &[u8],
+    ) -> Result<Bytes, SyncError> {
+        let mut out = Vec::with_capacity(SYNC_FRAME_HEADER_LEN + 28 + payload.len());
+        ByteWriter::with_buf(&mut out, |w| {
+            w.write_u8(SYNC_FRAME_VERSION);
+            w.write_u8(SyncOp::SnapshotChunk as u8);
+            w.write_u16(0);
+            room_id.encode(w)?;
+            w.write_u32(room_epoch);
+            w.write_u64(transfer_id);
+            w.write_u32(chunk_index);
+            w.write_u32(total_chunks);
+            w.write_u32(total_bytes);
+            w.write_bytes_max(payload, MAX_WIRE_BYTES)?;
+            Ok::<(), SyncError>(())
+        })?;
+        Ok(Bytes::from(out))
+    }
+
+    /// Splits an already-encoded snapshot frame into zero-extra-copy `SnapshotChunk` wire packets.
+    pub fn chunk_snapshot_bytes(
+        room_id: RoomId,
+        room_epoch: u32,
+        transfer_id: u64,
+        encoded: &[u8],
+        chunk_limit: usize,
+        max_snapshot_bytes: usize,
+    ) -> Result<Vec<Bytes>, SyncError> {
+        let total_bytes = u32::try_from(encoded.len()).map_err(|_| SyncError::SnapshotTooLarge {
+            bytes: encoded.len(),
+            max_bytes: max_snapshot_bytes,
+        })?;
+        let limit = chunk_limit.clamp(256, MAX_WIRE_BYTES);
+        let total_chunks = encoded.len().div_ceil(limit) as u32;
+        let mut out = Vec::with_capacity(total_chunks as usize);
+        for (idx, slice) in encoded.chunks(limit).enumerate() {
+            out.push(Self::encode_snapshot_chunk_slice(
+                room_id,
+                room_epoch,
+                transfer_id,
+                idx as u32,
+                total_chunks,
+                total_bytes,
+                slice,
+            )?);
+        }
+        Ok(out)
     }
 
     /// Encodes the frame into `out`, clearing any previous contents while preserving capacity.
@@ -367,6 +513,9 @@ impl SyncFrame {
                     if (self.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
                         encode_vv(w, &self.since)?;
                     }
+                    if (self.flags & SYNC_FLAG_HAS_PROOFS) != 0 {
+                        encode_proofs(w, &self.proofs)?;
+                    }
                     delta.encode_into_writer(w)?;
                     SyncOp::SyncDelta as u8
                 }
@@ -403,237 +552,50 @@ impl SyncFrame {
                     SyncOp::AccessChanged as u8
                 }
                 SyncBody::Offer(delta) => {
+                    if (self.flags & SYNC_FLAG_HAS_PROOFS) != 0 {
+                        encode_proofs(w, &self.proofs)?;
+                    }
                     delta.encode_into_writer(w)?;
                     SyncOp::Offer as u8
+                }
+                SyncBody::SnapshotChunk {
+                    room_epoch,
+                    transfer_id,
+                    chunk_index,
+                    total_chunks,
+                    total_bytes,
+                    payload,
+                } => {
+                    w.write_u32(*room_epoch);
+                    w.write_u64(*transfer_id);
+                    w.write_u32(*chunk_index);
+                    w.write_u32(*total_chunks);
+                    w.write_u32(*total_bytes);
+                    w.write_bytes_max(payload, MAX_WIRE_BYTES)?;
+                    SyncOp::SnapshotChunk as u8
                 }
             };
             w.as_mut_slice()[1] = op_byte;
             Ok(())
         })
     }
-
-    /// Decodes and validates a [`SyncFrame`] from raw payload bytes, enforcing `max_delta_bytes`
-    /// (`<= MAX_WIRE_BYTES`) and verifying exact trailing-byte exhaustion via `ByteReader::finish()`.
-    pub fn decode(bytes: &[u8], max_delta_bytes: usize) -> Result<Self, SyncError> {
-        let mut r = ByteReader::new(bytes);
-        let header = SyncFrameHeader::decode_from(&mut r)?;
-        let op = header.op;
-        let flags = header.flags;
-        let room_id = header.room_id;
-
-        let mut since = VersionVector::new();
-        let body = match op {
-            SyncOp::JoinRoom => {
-                let peer_id = PeerId::decode(&mut r)?;
-                let role = decode_role(&mut r)?;
-                let reserved = r.read_u8()?;
-                if reserved != 0 {
-                    return Err(SyncError::NonZeroReserved(u16::from(reserved)));
-                }
-                let version_vector = decode_vv(&mut r)?;
-                let last_seq = r.read_u64()?;
-                let room_epoch = r.read_u32()?;
-                let accept_less = r.read_bool()?;
-                SyncBody::JoinRoom {
-                    peer_id,
-                    role,
-                    version_vector,
-                    last_seq,
-                    room_epoch,
-                    accept_less,
-                }
-            }
-            SyncOp::JoinAck => {
-                let role = decode_role(&mut r)?;
-                let raw_mode = r.read_u8()?;
-                let authority_mode = AuthorityMode::from_repr(raw_mode)
-                    .ok_or(SyncError::InvalidAuthorityMode(raw_mode))?;
-                let presence_hz = r.read_u8()?;
-                let max_presence_bytes = r.read_u16()?;
-                let room_epoch = r.read_u32()?;
-                let seen = r.read_u64()?;
-                let acked = r.read_u64()?;
-                let count = r.read_len(MAX_VV_ENTRIES, 16)?;
-                let mut behind = Vec::with_capacity(count);
-                for _ in 0..count {
-                    behind.push((PeerId::decode(&mut r)?, r.read_u64()?));
-                }
-                let takes_over = r.read_bool()?;
-                SyncBody::JoinAck {
-                    role,
-                    authority_mode,
-                    presence_hz,
-                    max_presence_bytes,
-                    room_epoch,
-                    seen,
-                    acked,
-                    behind,
-                    takes_over,
-                }
-            }
-            SyncOp::LeaveRoom => {
-                let peer_id = PeerId::decode(&mut r)?;
-                SyncBody::LeaveRoom { peer_id }
-            }
-            SyncOp::SyncDigest => {
-                let sender = PeerId::decode(&mut r)?;
-                let room_epoch = r.read_u32()?;
-                let version_vector = decode_vv(&mut r)?;
-                let people = r.read_u64()?;
-                SyncBody::SyncDigest {
-                    sender,
-                    room_epoch,
-                    version_vector,
-                    people,
-                }
-            }
-            SyncOp::SyncDelta => {
-                let room_epoch = r.read_u32()?;
-                if (flags & SYNC_FLAG_FULL_SNAPSHOT) != 0 {
-                    since = decode_vv(&mut r)?;
-                }
-                let delta = decode_delta(&mut r, max_delta_bytes)?;
-                SyncBody::SyncDelta { room_epoch, delta }
-            }
-            SyncOp::SyncAck => {
-                let peer_id = PeerId::decode(&mut r)?;
-                let acked_seq = r.read_u64()?;
-                SyncBody::SyncAck { peer_id, acked_seq }
-            }
-            SyncOp::SyncReject => {
-                let rejected = IdSpan::new(OpId::decode(&mut r)?, r.read_u32()?);
-                let end = rejected.id.seq.checked_add(u64::from(rejected.len));
-                if rejected.len == 0 || end.is_none() {
-                    return Err(SyncError::InvalidValue("rejected id span is invalid"));
-                }
-                let raw_reason = r.read_u8()?;
-                // A newer version may have reasons this one does not know.
-                let foreign = (header.version != SYNC_FRAME_VERSION)
-                    .then_some(SyncRejectReason::UnsupportedVersion);
-                let reason = SyncRejectReason::from_repr(raw_reason)
-                    .or(foreign)
-                    .ok_or(SyncError::InvalidRejectReason(raw_reason))?;
-                let reserved = r.read_u8()?;
-                if reserved != 0 {
-                    return Err(SyncError::NonZeroReserved(u16::from(reserved)));
-                }
-                let detail = r.read_string(MAX_REJECT_DETAIL_BYTES)?;
-                SyncBody::SyncReject {
-                    rejected,
-                    reason,
-                    detail,
-                }
-            }
-            SyncOp::Offer => SyncBody::Offer(decode_delta(&mut r, max_delta_bytes)?),
-            SyncOp::People => SyncBody::People(decode_people(&mut r)?),
-            SyncOp::AccessChanged => SyncBody::AccessChanged {
-                role: decode_role(&mut r)?,
-            },
-        };
-
-        r.finish()?;
-        Ok(Self {
-            flags,
-            room_id,
-            since,
-            body,
-        })
-    }
-
-    /// Encodes the refusal of `join`, a frame this side may not be able to read. The answer is in the
-    /// version of the client. `None` when it is no join: only those are answered, or two sides could
-    /// go on refusing each other's refusals.
-    pub fn refuse_join(join: &[u8], reason: SyncRejectReason) -> Option<Vec<u8>> {
-        let (&version, &op) = (join.first()?, join.get(1)?);
-        if op != SyncOp::JoinRoom as u8 {
-            return None;
-        }
-        let mut room = ByteReader::new(join.get(4..SYNC_FRAME_HEADER_LEN)?);
-        let detail = match reason {
-            SyncRejectReason::UnsupportedVersion => format!(
-                "the room speaks protocol version {SYNC_FRAME_VERSION}, the client {version}"
-            ),
-            _ => String::new(),
-        };
-        let refusal = SyncBody::SyncReject {
-            rejected: IdSpan::new(OpId::ZERO, 1),
-            reason,
-            detail,
-        };
-        let frame = Self::new(RoomId::decode(&mut room).ok()?, refusal);
-        let mut bytes = frame.encode().ok()?;
-        bytes[0] = version;
-        Some(bytes)
-    }
-
-    /// Puts the epoch of this server node into an encoded [`SyncBody::SyncDelta`] of another one.
-    pub(crate) fn restamp_epoch(delta: &mut [u8], room_epoch: u32) {
-        if let Some(field) = delta.get_mut(SYNC_FRAME_HEADER_LEN..SYNC_FRAME_HEADER_LEN + 4) {
-            field.copy_from_slice(&room_epoch.to_le_bytes());
-        }
-    }
-
-    /// Wraps this [`SyncFrame`] into an `NvWireFrame` on `NvWireChannel::StateSync`.
-    ///
-    /// Disables the outer `XXH64` trailer for `SyncDelta` because `NvCrdtDelta` already
-    /// carries its own `XXH64` checksum trailer (preventing redundant double hashing).
-    pub fn to_wire_frame(&self, sequence: u32) -> Result<NvWireFrame, SyncError> {
-        let payload = self.encode()?;
-        let use_outer_xxh64 = !matches!(self.body, SyncBody::SyncDelta { .. });
-        Ok(NvWireFrame::new(NvWireKind::CrdtDelta, sequence, payload)
-            .with_channel(NvWireChannel::StateSync)
-            .with_xxh64(use_outer_xxh64))
-    }
-
-    /// Decodes a [`SyncFrame`] carried inside a validated `NvWireFrameRef`.
-    pub fn from_wire_frame(
-        wire: NvWireFrameRef<'_>,
-        max_delta_bytes: usize,
-    ) -> Result<Self, SyncError> {
-        if wire.header.channel != NvWireChannel::StateSync
-            || wire.header.kind != NvWireKind::CrdtDelta
-        {
-            return Err(SyncError::InvalidValue(
-                "expected NvWireChannel::StateSync + NvWireKind::CrdtDelta",
-            ));
-        }
-        Self::decode(wire.payload, max_delta_bytes)
-    }
 }
 
-fn decode_delta(r: &mut ByteReader<'_>, max_bytes: usize) -> Result<NvCrdtDelta, SyncError> {
-    let (len, max) = (r.remaining(), max_bytes.min(MAX_WIRE_BYTES));
-    if len > max {
-        return Err(SyncError::PayloadTooLarge {
-            kind: "sync_delta",
-            len,
-            max,
-        });
+pub(super) fn encode_proofs(w: &mut ByteWriter, proofs: &[OpProof]) -> Result<(), SyncError> {
+    w.write_len_max(proofs.len(), MAX_FRAME_PROOFS)?;
+    for p in proofs {
+        p.ops.id.encode(w)?;
+        w.write_u32(p.ops.len);
+        w.write_raw(&p.tag);
     }
-    Ok(NvCrdtDelta::decode(r.read_exact(len)?)?)
+    Ok(())
 }
 
-fn decode_role(r: &mut ByteReader<'_>) -> Result<PeerRole, SyncError> {
-    let raw = r.read_u8()?;
-    PeerRole::from_repr(raw).ok_or(SyncError::InvalidRole(raw))
-}
-
-fn encode_vv(w: &mut ByteWriter, vv: &VersionVector) -> Result<(), SyncError> {
+pub(super) fn encode_vv(w: &mut ByteWriter, vv: &VersionVector) -> Result<(), SyncError> {
     w.write_len_max(vv.len(), MAX_VV_ENTRIES)?;
     for (peer, seq) in vv.iter() {
         peer.encode(w)?;
         w.write_u64(seq);
     }
     Ok(())
-}
-
-fn decode_vv(r: &mut ByteReader<'_>) -> Result<VersionVector, SyncError> {
-    let count = r.read_len(MAX_VV_ENTRIES, 16)?;
-    let mut vv = VersionVector::new();
-    for _ in 0..count {
-        let peer = PeerId::decode(r)?;
-        let seq = r.read_u64()?;
-        vv.set_max(peer, seq);
-    }
-    Ok(vv)
 }

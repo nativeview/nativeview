@@ -19,7 +19,9 @@ use crate::theme::{use_theme, FontStack};
 
 use crate::components::diff_view::engine::{DiffBlock, DiffHunk, DiffRow};
 use crate::components::diff_view::rows::{effective_row_pad_y, render_diff_row};
-use crate::components::diff_view::state::{use_diff_view, DiffViewHandle, DiffViewMode};
+use crate::components::diff_view::state::{
+    use_diff_view, DiffViewHandle, DiffViewLabels, DiffViewMode,
+};
 
 /// Composable unified and side-by-side split diff viewer with collapsible unchanged context
 /// ranges, line numbers, summary stats, and hunk navigation.
@@ -57,7 +59,10 @@ pub fn DiffView(
     /// Optional density override (`Compact` / `Comfortable` / `Spacious`).
     #[prop(default)]
     density: OptProp<UiDensity>,
-    /// Accessible label for the diff region (defaults to `"Diff view"`).
+    /// Optional localized UI and ARIA labels (defaults to [`DiffViewLabels::default`]).
+    #[prop(default)]
+    labels: OptProp<DiffViewLabels>,
+    /// Accessible label for the diff region (defaults to [`DiffViewLabels::default_aria_label`]).
     #[prop(default)]
     aria_label: OptTextProp,
     /// Invoked whenever hunk navigation moves to a new active hunk.
@@ -85,6 +90,7 @@ pub fn DiffView(
     let show_lines_copy = show_line_numbers.into_copy();
     let show_toolbar_copy = show_toolbar.into_copy();
     let density_copy = density.into_copy();
+    let labels_copy = labels.into_copy();
     let aria_label_copy = aria_label.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
@@ -119,12 +125,16 @@ pub fn DiffView(
     }
 
     let region_aria = OptTextProp::Derived(Box::new(move || {
-        Some(aria_label_copy.get().unwrap_or(Cow::Borrowed("Diff view")))
+        Some(
+            aria_label_copy
+                .get()
+                .unwrap_or_else(|| resolve_labels(labels_copy).default_aria_label),
+        )
     }));
 
     let toolbar = Show::new(
         move || show_toolbar_copy.get(),
-        move || render_toolbar(diff_handle, density_copy, on_hunk_change, on_mode_change),
+        move || render_toolbar(diff_handle, density_copy, labels_copy, on_hunk_change, on_mode_change),
     );
 
     let split_headers = Show::new(
@@ -132,7 +142,7 @@ pub fn DiffView(
             diff_handle.mode() == DiffViewMode::Split
                 && (old_label_copy.get().is_some() || new_label_copy.get().is_some())
         },
-        move || render_split_headers(old_label_copy, new_label_copy),
+        move || render_split_headers(old_label_copy, new_label_copy, labels_copy),
     );
 
     let empty_state = Show::new(
@@ -152,7 +162,7 @@ pub fn DiffView(
                         .color(t.text.tertiary)
                         .font_size(t.typography.ui.size)
                 })
-                .child(Text("No differences"))
+                .child(Text(move || resolve_labels(labels_copy).empty))
         },
     );
 
@@ -178,6 +188,7 @@ pub fn DiffView(
                     range.rows,
                     show_lines_copy,
                     density_copy,
+                    labels_copy,
                 )
                 .into_any_view(),
                 DiffBlock::Hunk(hunk) => {
@@ -209,16 +220,22 @@ pub fn DiffView(
         .child(blocks_list)
 }
 
+#[inline]
+fn resolve_labels(labels: CopyProp<Option<DiffViewLabels>>) -> DiffViewLabels {
+    labels.get().unwrap_or_default()
+}
+
 fn render_toolbar(
     handle: DiffViewHandle,
     density: CopyProp<Option<UiDensity>>,
+    labels: CopyProp<Option<DiffViewLabels>>,
     on_hunk_change: Option<Callback<usize>>,
     on_mode_change: Option<Callback<DiffViewMode>>,
 ) -> impl View {
     let prev_btn = toolbar_pill(
         "diff-prev-hunk",
-        "Previous change hunk",
-        "Prev",
+        move || resolve_labels(labels).prev_aria,
+        move || resolve_labels(labels).prev,
         move || handle.stats().hunk_count == 0,
         move || false,
         move || {
@@ -231,8 +248,8 @@ fn render_toolbar(
     );
     let next_btn = toolbar_pill(
         "diff-next-hunk",
-        "Next change hunk",
-        "Next",
+        move || resolve_labels(labels).next_aria,
+        move || resolve_labels(labels).next,
         move || handle.stats().hunk_count == 0,
         move || false,
         move || {
@@ -245,8 +262,8 @@ fn render_toolbar(
     );
     let unified_btn = toolbar_pill(
         "diff-mode-unified",
-        "Unified diff view",
-        "Unified",
+        move || resolve_labels(labels).unified_aria,
+        move || resolve_labels(labels).unified,
         move || false,
         move || handle.mode() == DiffViewMode::Unified,
         move || {
@@ -258,8 +275,8 @@ fn render_toolbar(
     );
     let split_btn = toolbar_pill(
         "diff-mode-split",
-        "Split diff view",
-        "Split",
+        move || resolve_labels(labels).split_aria,
+        move || resolve_labels(labels).split,
         move || false,
         move || handle.mode() == DiffViewMode::Split,
         move || {
@@ -314,12 +331,7 @@ fn render_toolbar(
         .child(
             Text(move || {
                 let stats = handle.stats();
-                if stats.hunk_count == 0 {
-                    "No changes".to_owned()
-                } else {
-                    let cur = handle.active_hunk().map_or(1, |i| i + 1);
-                    format!("Hunk {cur} / {}", stats.hunk_count)
-                }
+                resolve_labels(labels).format_hunk_counter(handle.active_hunk(), stats.hunk_count)
             })
             .test_id("diff-hunk-counter")
             .style(move || {
@@ -346,7 +358,11 @@ fn render_toolbar(
     Node::new()
         .test_id("diff-view-toolbar")
         .data_slot("diff-view-toolbar")
-        .aria(AriaProps::new().role(AriaRole::Group).label("Diff controls"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Group)
+                .label(move || resolve_labels(labels).controls_aria),
+        )
         .style(move || {
             let t = use_theme();
             let py = effective_row_pad_y(&t, density.get()) + t.spacing.xs;
@@ -366,8 +382,8 @@ fn render_toolbar(
 
 fn toolbar_pill(
     tid: &'static str,
-    label_aria: &'static str,
-    text: &'static str,
+    label_aria: impl Fn() -> Cow<'static, str> + 'static,
+    text: impl Fn() -> Cow<'static, str> + 'static,
     disabled: impl Fn() -> bool + Copy + 'static,
     active: impl Fn() -> bool + Copy + 'static,
     on_activate: impl Fn() + Copy + 'static,
@@ -427,6 +443,7 @@ fn toolbar_pill(
 fn render_split_headers(
     old_label: CopyProp<Option<Cow<'static, str>>>,
     new_label: CopyProp<Option<Cow<'static, str>>>,
+    labels: CopyProp<Option<DiffViewLabels>>,
 ) -> impl View {
     Node::new()
         .data_slot("diff-split-headers")
@@ -452,7 +469,9 @@ fn render_split_headers(
                         .font_weight(600)
                 })
                 .child(Text(move || {
-                    old_label.get().unwrap_or(Cow::Borrowed("Original"))
+                    old_label
+                        .get()
+                        .unwrap_or_else(|| resolve_labels(labels).default_old_label)
                 })),
         )
         .child(
@@ -467,7 +486,9 @@ fn render_split_headers(
                         .font_weight(600)
                 })
                 .child(Text(move || {
-                    new_label.get().unwrap_or(Cow::Borrowed("Modified"))
+                    new_label
+                        .get()
+                        .unwrap_or_else(|| resolve_labels(labels).default_new_label)
                 })),
         )
 }
@@ -478,20 +499,24 @@ fn render_collapsed_block(
     rows: Vec<DiffRow>,
     show_lines: CopyProp<bool>,
     density: CopyProp<Option<UiDensity>>,
+    labels: CopyProp<Option<DiffViewLabels>>,
 ) -> impl View {
     let line_count = rows.len();
     let expanded_rows = rows;
 
+    let toggle_label = move || {
+        let l = resolve_labels(labels);
+        if handle.is_range_expanded(range_id) {
+            l.format_collapse(line_count)
+        } else {
+            l.format_expand(line_count)
+        }
+    };
+
     let toggle_bar = Node::new()
         .test_id(format!("diff-expand-{range_id}"))
         .data_slot("diff-collapsed-toggle")
-        .aria(AriaProps::new().role(AriaRole::Button).label(move || {
-            if handle.is_range_expanded(range_id) {
-                format!("Collapse {line_count} unchanged lines")
-            } else {
-                format!("Expand {line_count} unchanged lines")
-            }
-        }))
+        .aria(AriaProps::new().role(AriaRole::Button).label(toggle_label))
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
         .on_press(move |_| {
             let _ = handle.toggle_range(range_id);
@@ -517,14 +542,7 @@ fn render_collapsed_block(
                 .cursor(CursorKind::Pointer);
             with_pressable_states(base, &t, t.surface.sunken, false)
         })
-        .child(Text(move || {
-            let noun = if line_count == 1 { "line" } else { "lines" };
-            if handle.is_range_expanded(range_id) {
-                format!("Collapse {line_count} unchanged {noun}")
-            } else {
-                format!("Expand {line_count} unchanged {noun}")
-            }
-        }));
+        .child(Text(toggle_label));
 
     let revealed = Show::new(
         move || handle.is_range_expanded(range_id),

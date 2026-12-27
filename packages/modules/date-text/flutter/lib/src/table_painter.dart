@@ -11,26 +11,36 @@ import 'package:nativeview_flutter/web.dart';
 
 import 'canvas_painter.dart';
 
-/// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live time-varying node is painted
-/// while a render object is listening, stops naturally once no live node is painted, and cancels
-/// immediately when the last listener detaches.
+/// Self-cleaning adaptive one-shot repaint ticker: arms for the earliest requested boundary
+/// delay across all live painted nodes (clamped to `>= _minInterval`), stops naturally once no
+/// live node is painted, and cancels immediately when the last listener detaches.
 final class _DateTextRepaintTicker extends ChangeNotifier {
-  _DateTextRepaintTicker(this._interval);
+  _DateTextRepaintTicker(this._minInterval);
 
-  final Duration _interval;
+  final Duration _minInterval;
   Timer? _timer;
+  DateTime? _deadline;
 
   bool get isScheduled => _timer != null;
 
-  void arm() {
-    if (_timer != null || !hasListeners) {
+  void arm([Duration? delay]) {
+    if (!hasListeners) {
       return;
     }
-    _timer = Timer(_interval, _onTick);
+    final req = delay != null && delay > _minInterval ? delay : _minInterval;
+    final clamped = req > const Duration(hours: 24) ? const Duration(hours: 24) : req;
+    final target = DateTime.now().add(clamped);
+    if (_timer != null && _deadline != null && !_deadline!.isAfter(target)) {
+      return;
+    }
+    _timer?.cancel();
+    _deadline = target;
+    _timer = Timer(clamped, _onTick);
   }
 
   void _onTick() {
     _timer = null;
+    _deadline = null;
     if (hasListeners) {
       notifyListeners();
     }
@@ -42,6 +52,7 @@ final class _DateTextRepaintTicker extends ChangeNotifier {
     if (!hasListeners) {
       _timer?.cancel();
       _timer = null;
+      _deadline = null;
     }
   }
 
@@ -49,6 +60,7 @@ final class _DateTextRepaintTicker extends ChangeNotifier {
   void dispose() {
     _timer?.cancel();
     _timer = null;
+    _deadline = null;
     super.dispose();
   }
 }
@@ -211,8 +223,11 @@ final class NvDateTextTablePainter extends NvTablePainter {
   String _formatRow(SceneReader s, TableReader table, int row) {
     final decoded = DateTextRow.decode(table, row);
     final mode = decoded.mode;
+    final relStyle = decoded.relativeStyle;
     final startS = BigInt.from(decoded.startEpochS);
     final targetS = BigInt.from(decoded.targetEpochS);
+    final tz = decoded.timeZone.$2 > 0 ? s.str(table, row, DateTextTable.timeZone) : '';
+    final loc = decoded.locale.$2 > 0 ? s.str(table, row, DateTextTable.locale) : '';
 
     switch (mode) {
       case NvDateTextMode.timer:
@@ -252,22 +267,52 @@ final class NvDateTextTablePainter extends NvTablePainter {
           if (fb.isNotEmpty) {
             return fb;
           }
-          _ticker?.arm();
+          final nowS = _currentEpochS();
+          final delayMs = nextDateTextChangeMs(
+            startEpochS: BigInt.zero,
+            targetEpochS: BigInt.zero,
+            mode: mode,
+            relativeStyle: relStyle,
+            timeZone: tz,
+            fallback: '',
+            nowEpochS: nowS,
+          );
+          if (delayMs != null) {
+            _ticker?.arm(Duration(milliseconds: delayMs));
+          }
           return formatDateText(
             startEpochS: BigInt.zero,
             targetEpochS: BigInt.zero,
             mode: mode,
+            relativeStyle: relStyle,
+            timeZone: tz,
+            locale: loc,
             fallback: '',
-            nowEpochS: _currentEpochS(),
+            nowEpochS: nowS,
           );
         }
-        _ticker?.arm();
+        final nowS = _currentEpochS();
+        final delayMs = nextDateTextChangeMs(
+          startEpochS: BigInt.zero,
+          targetEpochS: targetS,
+          mode: mode,
+          relativeStyle: relStyle,
+          timeZone: tz,
+          fallback: '',
+          nowEpochS: nowS,
+        );
+        if (delayMs != null) {
+          _ticker?.arm(Duration(milliseconds: delayMs));
+        }
         return formatDateText(
           startEpochS: BigInt.zero,
           targetEpochS: targetS,
           mode: mode,
+          relativeStyle: relStyle,
+          timeZone: tz,
+          locale: loc,
           fallback: '',
-          nowEpochS: _currentEpochS(),
+          nowEpochS: nowS,
         );
 
       case NvDateTextMode.time || NvDateTextMode.date:
@@ -280,6 +325,8 @@ final class NvDateTextTablePainter extends NvTablePainter {
             startEpochS: BigInt.zero,
             targetEpochS: BigInt.zero,
             mode: mode,
+            timeZone: tz,
+            locale: loc,
             fallback: '',
             nowEpochS: BigInt.zero,
           );
@@ -288,6 +335,8 @@ final class NvDateTextTablePainter extends NvTablePainter {
           startEpochS: BigInt.zero,
           targetEpochS: targetS,
           mode: mode,
+          timeZone: tz,
+          locale: loc,
           fallback: '',
           nowEpochS: BigInt.zero,
         );

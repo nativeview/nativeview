@@ -10,6 +10,10 @@ use crate::error::SanitizeError;
 
 use super::{Nv02Sanitizer, MAX_SANITIZED_URI_BYTES};
 
+/// Canonical local verified-slot asset base preserving sanitized `asset://<rel>` URIs so OTA
+/// guests resolve images and fonts directly through [`VerifiedSlotAssetSource`] with zero network.
+pub const OTA_VERIFIED_ASSET_BASE: &str = "asset://";
+
 /// Allowed inline `data:` MIME types (explicitly excludes `image/svg+xml` and `text/html`).
 const ALLOWED_DATA_MEDIA_PREFIXES: &[&str] = &[
     "data:image/png",
@@ -64,6 +68,12 @@ impl Nv02Sanitizer {
                     "asset:// URI used without manifest.asset_base".into(),
                 )
             })?;
+            if base == OTA_VERIFIED_ASSET_BASE {
+                if trimmed.starts_with(OTA_VERIFIED_ASSET_BASE) {
+                    return Ok(Cow::Borrowed(trimmed));
+                }
+                return Ok(Cow::Owned(format!("{OTA_VERIFIED_ASSET_BASE}{clean_rel}")));
+            }
             let rewritten = format!("{base}{clean_rel}");
             validate_http_or_https(context, &rewritten, self.config.allow_local_dev)?;
             return Ok(Cow::Owned(rewritten));
@@ -265,10 +275,13 @@ pub(crate) fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
         && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// Validates and normalizes `manifest.asset_base`, ensuring HTTPS (or dev loopback) + SSRF policy
-/// and a trailing `'/'`.
+/// Validates and normalizes `manifest.asset_base`, accepting either `"asset://"` (for locally
+/// verified OTA slot assets) or an HTTPS (or dev loopback) base URL passing SSRF policy.
 pub(crate) fn normalize_asset_base(raw: &str, allow_local_dev: bool) -> Result<String, SanitizeError> {
     let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case(OTA_VERIFIED_ASSET_BASE) {
+        return Ok(OTA_VERIFIED_ASSET_BASE.to_owned());
+    }
     validate_http_or_https("manifest.asset_base", trimmed, allow_local_dev)
         .map_err(|e| SanitizeError::InvalidAssetBase(e.to_string()))?;
     let parsed = parse_url(trimmed, MAX_SANITIZED_URI_BYTES)

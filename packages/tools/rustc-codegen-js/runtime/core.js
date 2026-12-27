@@ -179,6 +179,7 @@ globalThis.__rt.copysign = (x, y) => {
 };
 
 globalThis.__rt.b64 = (s) => {
+  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

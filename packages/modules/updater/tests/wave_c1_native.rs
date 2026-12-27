@@ -160,11 +160,21 @@ fn p0_1_materialize_extracts_tar_zst_and_zip_rejects_archives_as_raw_and_blocks_
 
     let elf_path = tmp.path().join("good_elf");
     fs::write(&elf_path, b"\x7fELF\x02\x01\x01\x00payload").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&elf_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     assert!(validate_raw_executable_file(&elf_path).is_ok());
     assert!(verify_linux_executable_file(&elf_path).is_ok());
 
     let sh_path = tmp.path().join("good_script");
     fs::write(&sh_path, b"#!/bin/sh\necho hi\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&sh_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     assert!(verify_linux_executable_file(&sh_path).is_ok());
     assert!(OsSwapVerifier.verify_bundle(&sh_path, SwapTargetKind::LinuxAppImage).is_ok());
     assert!(OsSwapVerifier.verify_bundle(&tz_path, SwapTargetKind::LinuxAppImage).is_err());

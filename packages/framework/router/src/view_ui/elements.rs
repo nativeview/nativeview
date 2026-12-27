@@ -264,6 +264,7 @@ pub struct Link<R: Routable> {
     replace: bool,
     modal: bool,
     exact: bool,
+    intent: Option<Box<dyn Fn(nativeview_reactive::ScopeId, R)>>,
     style: Option<Box<dyn FnOnce(Node) -> Node>>,
     test_id: Option<String>,
     accessibility_label: Option<String>,
@@ -279,12 +280,28 @@ impl<R: Routable> Link<R> {
             replace: false,
             modal: false,
             exact: false,
+            intent: None,
             style: None,
             test_id: None,
             accessibility_label: None,
             accessibility_hint: None,
             child: AnyView::new(child),
         }
+    }
+
+    /// Warm route data on pointer entry or press, including the first touch.
+    /// Return the future that calls `QueryClient::prefetch` for this destination.
+    /// Repeated events share the in-flight task, which ends with the link's scope.
+    pub fn prefetch(mut self, load: impl AsyncFn(R) + 'static) -> Self {
+        let load = Rc::new(load);
+        let task = std::cell::Cell::new(None::<nativeview_reactive::Task>);
+        self.intent = Some(Box::new(move |owner, route| {
+            if !task.get().is_some_and(|t| t.is_alive()) {
+                let load = load.clone();
+                task.set(nativeview_reactive::spawn_in_scope(owner, async move { load(route).await }));
+            }
+        }));
+        self
     }
 
     /// When `true`, replaces the current history entry instead of pushing.
@@ -371,6 +388,15 @@ impl<R: Routable> View for Link<R> {
                 .with(|e| if exact { destination == e.route } else { leads_to_current(&destination, &e.route) })
                 .then_some(AriaCurrent::Page)
         });
+        let chunk = self.to.split_chunk_id();
+        let intent = (chunk.is_some() || self.intent.is_some()).then(|| {
+            let route = self.to.clone();
+            let owner = current_scope_id();
+            Rc::new(move || {
+                if let Some(id) = chunk { nativeview_view::prefetch_split_chunk(id); }
+                if let Some(load) = &self.intent { load(owner, route.clone()); }
+            })
+        });
         let route = self.to;
 
         let mut aria = AriaProps::new().role(AriaRole::Link).current(current);
@@ -393,6 +419,14 @@ impl<R: Routable> View for Link<R> {
             })
             .child(self.child);
 
+        if let Some(intent) = intent {
+            let enter = intent.clone();
+            let focus = intent.clone();
+            node = node
+                .on_focus(move |_| focus())
+                .on_pointer(nativeview_abi::InteractionEvent::PointerEnter, move |_| enter())
+                .on_pointer(nativeview_abi::InteractionEvent::PointerDown, move |_| intent());
+        }
         if let Some(tid) = self.test_id {
             node = node.test_id(tid);
         }

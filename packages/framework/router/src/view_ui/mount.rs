@@ -44,14 +44,32 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
 ) {
-    let gesture =
-        BackGestureState::new_in_scope(router_scope, subtree.edge_swipe.unwrap_or_default());
+    let config = subtree.edge_swipe.unwrap_or_default();
+    let gesture = BackGestureState::new_in_scope(router_scope, config, nav.action);
     let hero = HeroRegistry::new_in_scope(router_scope);
     hero.attach_to_surface(cx);
     create_effect_in_scope(router_scope, move || {
-        hero.set_reduced_motion(use_trait::<ReducedMotion>());
+        let reduced = config.reduced_motion || use_trait::<ReducedMotion>();
+        let rtl = config.rtl || use_trait::<nativeview_interop::traits::Locale>().is_rtl();
+        gesture.set_config(config.rtl(rtl).reduced_motion(reduced));
+        hero.set_reduced_motion(reduced);
     });
     provide_context_in_scope(router_scope, gesture);
+    let held = nativeview_reactive::Memo::new_in_scope(router_scope, move || nav.has_unsaved());
+    provide_context_in_scope(router_scope, super::hero_transition::DismissGuard(held));
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    {
+        // A paused screen cannot tear down its own beforeunload listener. The router
+        // tracks which screens are shown and owns exactly one listener.
+        let question = std::cell::RefCell::new(None);
+        create_effect_in_scope(router_scope, move || {
+            if held.get() {
+                question.borrow_mut().get_or_insert_with(crate::web::CloseQuestion::new);
+            } else {
+                question.take();
+            }
+        });
+    }
     provide_context_in_scope(router_scope, hero);
     provide_context_in_scope(
         router_scope,

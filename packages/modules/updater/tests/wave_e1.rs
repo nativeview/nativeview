@@ -18,14 +18,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use nativeview_updater::config::{UPDATER_CONFIG_FILENAME, UpdaterRuntimeConfig};
-use nativeview_updater::crypto::sha256_hex_bytes;
+use nativeview_updater::crypto::{sha256_hex_bytes, sha256_hex_file};
 use nativeview_updater::error::UpdaterError;
 use nativeview_updater::factory::build_production_engine_for_origin;
 use nativeview_updater::native::{
     DEFAULT_NATIVE_MAX_BOOT_ATTEMPTS, DefaultPayloadStager, DesktopSwapApplier, DesktopSwapper,
     INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION, INSTALLED_ARCHIVE_FILENAME,
-    InstallRootDescriptor, NATIVE_BASE_SUBDIR, NativeStateRecord, NoopSwapVerifier,
-    PendingSwapRecord, SwapPhase, SwapPlan, SwapReconcileResult, SwapTargetKind,
+    InstallRootDescriptor, InstallRootTargetKind, NATIVE_BASE_SUBDIR, NativeStateRecord,
+    NoopSwapVerifier, PendingSwapRecord, SwapPhase, SwapPlan, SwapReconcileResult, SwapTargetKind,
     build_launch_command, clear_all_active_native_swap_generations, encode_nvdelta,
     is_shared_library_filename, load_native_state, next_swap_generation,
     persist_native_state_atomic, validate_app_owned_install_root, verify_linux_install_dir,
@@ -140,6 +140,9 @@ fn p0_b_replacement_process_identity_persistent_swap_gen_and_post_rollback_confi
 
     let factory_swap = DesktopSwapper::new(data_dir.join("swap"), Box::new(NoopSwapVerifier));
     let g_v3 = next_swap_generation(factory_swap.state_dir()).unwrap();
+    let cur_exe_sha = std::env::current_exe()
+        .ok()
+        .and_then(|p| sha256_hex_file(&p).ok());
     factory_swap
         .write_pending(&PendingSwapRecord {
             target_path: install_dir.clone(),
@@ -149,7 +152,14 @@ fn p0_b_replacement_process_identity_persistent_swap_gen_and_post_rollback_confi
             target_version: "3.0.0".into(),
             to_sequence: 30,
             to_sha256: Some(sha256_hex_bytes(v3_bytes)),
-            expected_exe_sha256: Some(sha256_hex_bytes(v3_bytes)),
+            expected_exe_sha256: cur_exe_sha,
+            expected_appimage_sha256: None,
+            expected_config_sha256: None,
+            launcher_pid: Some(0),
+            helper_pid: None,
+            old_entrypoint: None,
+            new_entrypoint: None,
+            archive_path: None,
             kind: SwapTargetKind::LinuxInstallDir,
             phase: SwapPhase::Verifying,
             healthy_marker_path: factory_swap.healthy_marker_path(),
@@ -188,7 +198,13 @@ fn p0_a_and_p0_c_install_root_descriptor_linux_entrypoint_macos_direct_launch_an
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("acme-studio");
     fs::create_dir_all(root.join("usr/lib")).unwrap();
-    fs::write(root.join("acme-studio"), b"\x7fELF\x02\x01\x01\x00main").unwrap();
+    let root_exe = root.join("acme-studio");
+    fs::write(&root_exe, b"\x7fELF\x02\x01\x01\x00main").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&root_exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     fs::write(root.join("usr/lib/libnativeview_updater.so"), b"\x7fELF\x02\x01\x01\x00so").unwrap();
 
     // 1. Bare `nv_updater_config.json` without `.nv-install-root` MUST be rejected!
@@ -212,7 +228,7 @@ fn p0_a_and_p0_c_install_root_descriptor_linux_entrypoint_macos_direct_launch_an
         version: "1.0.0".into(),
         executable: "acme-studio".into(),
         lib_dir: Some("usr/lib".into()),
-        target_kind: Some("linux_dir".into()),
+        target_kind: InstallRootTargetKind::LinuxInstallDir,
     };
     fs::write(root.join(INSTALL_ROOT_MARKER_FILENAME), bad_schema.to_json()).unwrap();
     assert!(validate_app_owned_install_root(&root, Some("com.acme.studio")).is_err());
@@ -223,7 +239,7 @@ fn p0_a_and_p0_c_install_root_descriptor_linux_entrypoint_macos_direct_launch_an
         version: "1.0.0".into(),
         executable: "../escape".into(),
         lib_dir: None,
-        target_kind: None,
+        target_kind: InstallRootTargetKind::LinuxInstallDir,
     };
     fs::write(root.join(INSTALL_ROOT_MARKER_FILENAME), bad_trav.to_json()).unwrap();
     assert!(validate_app_owned_install_root(&root, Some("com.acme.studio")).is_err());
@@ -234,7 +250,7 @@ fn p0_a_and_p0_c_install_root_descriptor_linux_entrypoint_macos_direct_launch_an
         version: "1.0.0".into(),
         executable: "acme-studio".into(),
         lib_dir: Some("usr/lib".into()),
-        target_kind: Some("linux_dir".into()),
+        target_kind: InstallRootTargetKind::LinuxInstallDir,
     };
     fs::write(root.join(INSTALL_ROOT_MARKER_FILENAME), valid_desc.to_json()).unwrap();
 

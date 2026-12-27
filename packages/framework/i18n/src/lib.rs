@@ -91,6 +91,7 @@ pub mod spec;
 
 pub mod backend;
 pub mod catalog;
+pub mod collate;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod direct;
@@ -98,9 +99,12 @@ pub mod error;
 pub mod format;
 pub mod locale;
 pub mod message;
+pub mod parse;
 pub mod plural;
+pub mod plural_labels;
 pub mod pseudo;
 pub mod runtime_service;
+pub mod tz;
 
 #[cfg(all(feature = "cdylib", nv_runtime_module))]
 mod cdylib_exports;
@@ -115,7 +119,8 @@ pub use runtime_service::{
 pub use backend::BuiltinI18nBackend;
 #[cfg(target_os = "android")]
 pub use backend::android_icu::{
-    ANDROID_ICU_OPS_ABI_VERSION, AndroidIcuOps, register_android_icu_ops,
+    ANDROID_ICU_EXT_OPS_ABI_VERSION, ANDROID_ICU_OPS_ABI_VERSION, AndroidIcuExtOps, AndroidIcuOps,
+    register_android_icu_ext_ops, register_android_icu_ops,
 };
 pub use backend::{I18nBackend, NativeI18nBackend, system_locale};
 pub use catalog::{MessageCatalog, Translator};
@@ -124,29 +129,42 @@ pub use devtools::{i18n_devtools_plugin, i18n_devtools_plugin_with_callback};
 pub use error::{I18nError, MissingKeyDiagnostic};
 #[cfg(feature = "builtin-fallback")]
 pub use format::{
-    NumberSymbols, format_currency_minor, format_relative_time_auto, month_name, weekday_name,
+    format_currency_minor, format_natural_relative_timestamp, format_relative_time_auto,
+    format_timestamp_tooltip, month_name, weekday_name,
+};
+pub use collate::{
+    CaseFirst, CollationOptions, CollationSensitivity, compare_localized, sort_localized,
 };
 pub use format::{
-    CalendarDate, CalendarTime, Currency, DateStyle, LocaleMetadata, MeasurementSystem, NameWidth,
-    NumberFormatOptions, NumberStyle, RelativeUnit, RoundingMode, TimeStyle, Weekday,
-    days_in_month, effective_hour_cycle, first_day_of_week, format_currency, format_date,
-    format_decimal, format_integer, format_number, format_relative_time, format_time,
-    locale_metadata, ordered_weekdays,
+    CalendarDate, CalendarTime, CompactDisplay, Currency, CurrencyInfo, DateStyle, DurationParts,
+    DurationStyle, ISO_4217_CURRENCIES, LocaleMetadata, MeasurementSystem, NameWidth,
+    NumberFormatOptions, NumberStyle, NumberSymbols, RelativeTimestampStyle, RelativeUnit,
+    RoundingMode, TimeStyle, Weekday, currency_info, currency_minor_units, days_in_month,
+    effective_hour_cycle, first_day_of_week, format_compact_currency, format_compact_number,
+    format_currency, format_currency_minor_code, format_date, format_date_range,
+    format_date_time_skeleton, format_decimal, format_duration, format_integer, format_number,
+    format_relative_time, format_time, format_time_range, format_zoned_date_time,
+    format_zoned_date_time_range, list_currencies, locale_metadata, ordered_weekdays,
 };
 pub use locale::{
-    IconMirrorPolicy, LocaleDirection, LocaleId, UnicodeExtensions, UnicodeHourCycle,
-    should_mirror_icon,
+    AcceptLanguageRange, IconMirrorPolicy, LocaleDirection, LocaleId, UnicodeExtensions,
+    UnicodeHourCycle, negotiate_accept_language, parse_accept_language, should_mirror_icon,
 };
 pub use message::{
     ArgLookup, MAX_NESTING_DEPTH, MessageArgs, MessagePattern, MessageValue, format_message,
     format_message_into, format_message_into_with_backend, format_message_with_backend,
     parse_message,
 };
+pub use parse::{ParsedCurrency, parse_currency, parse_date, parse_number};
 pub use plural::{
     PluralCategory, PluralKind, PluralOperands, plural_category, plural_category_for_int,
 };
+pub use plural_labels::{PluralForms, format_plural, format_plural_f64, format_plural_with_backend};
 pub use pseudo::{
     PseudoLocaleOptions, PseudoLocalizer, pseudo_localize, pseudo_localize_with_options,
+};
+pub use tz::{
+    Disambiguation, TimeZoneId, TimeZoneOffset, ZonedDateTime, list_time_zones, system_time_zone,
 };
 
 #[cfg(doctest)]

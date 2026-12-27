@@ -236,6 +236,7 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   bool probe_native_trigger(const NvLeafMeasureInput& input, float& out_w, float& out_h) const {
     GtkWidget* probe = probe_.get([] { return gtk_drop_down_new_from_strings(nullptr); });
     if (probe == nullptr) return false;
+    probe_.apply_font(input);
     GtkDropDown* dd = GTK_DROP_DOWN(probe);
     GtkStringList* list = GTK_STRING_LIST(gtk_drop_down_get_model(dd));
     out_w = 0.0f;

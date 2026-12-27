@@ -23,8 +23,8 @@ use nativeview_updater::factory::{
 };
 use nativeview_updater::native::{
     DesktopSwapApplier, DesktopSwapper, INSTALL_ROOT_MARKER_FILENAME, INSTALL_ROOT_SCHEMA_VERSION,
-    InstallRootDescriptor, NoopSwapVerifier, OsSwapVerifier, PendingSwapRecord, SwapPhase,
-    SwapPlan, SwapReconcileResult, SwapTargetKind, SwapVerifier,
+    InstallRootDescriptor, InstallRootTargetKind, NoopSwapVerifier, OsSwapVerifier,
+    PendingSwapRecord, SwapPhase, SwapPlan, SwapReconcileResult, SwapTargetKind, SwapVerifier,
     clear_all_active_native_swap_generations, is_shared_or_system_dir, load_native_state,
     materialize_native_payload, validate_app_owned_install_root, verify_linux_install_dir,
 };
@@ -73,11 +73,21 @@ impl FeedFetcher for StaticFetcher {
 fn p0_a_linux_install_dir_materialization_verification_layout_and_appimage_preference() {
     let tmp = tempfile::tempdir().unwrap();
 
-    // 1. Multi-file Linux .tar.zst (ELF binary + usr/lib/ + nv_updater_config.json) -> LinuxInstallDir!
+    // 1. Multi-file Linux .tar.zst (ELF binary + usr/lib/ + .nv-install-root + config) -> LinuxInstallDir!
+    let tar_desc = InstallRootDescriptor::new(
+        "com.acme.demo",
+        "1.0.0",
+        "my-app",
+        Some("usr/lib".into()),
+        InstallRootTargetKind::LinuxInstallDir,
+    )
+    .unwrap()
+    .to_json();
     let good_tar = build_tar_zst(&[
         ("my-app", b"\x7fELF\x02\x01\x01\x00binary"),
         ("usr/lib/libfoo.so", b"\x7fELF\x02\x01\x01\x00shared"),
         ("nv_updater_config.json", b"{\"app_id\":\"com.acme.demo\"}"),
+        (INSTALL_ROOT_MARKER_FILENAME, tar_desc.as_bytes()),
     ]);
     let tar_path = tmp.path().join("linux-tree.tar.zst");
     fs::write(&tar_path, &good_tar).unwrap();
@@ -127,7 +137,7 @@ fn p0_a_linux_install_dir_materialization_verification_layout_and_appimage_prefe
         version: "1.0.0".into(),
         executable: "acme".into(),
         lib_dir: Some("usr/lib".into()),
-        target_kind: Some("linux_dir".into()),
+        target_kind: InstallRootTargetKind::LinuxInstallDir,
     };
     fs::write(linux_owned.join(INSTALL_ROOT_MARKER_FILENAME), linux_desc.to_json()).unwrap();
     let (lp, lk) = resolve_installed_target_for_os(None, Some(&linux_exe), None, false).unwrap();
@@ -144,7 +154,7 @@ fn p0_a_linux_install_dir_materialization_verification_layout_and_appimage_prefe
         version: "1.0.0".into(),
         executable: "acme.exe".into(),
         lib_dir: None,
-        target_kind: Some("windows_dir".into()),
+        target_kind: InstallRootTargetKind::WindowsStagedDir,
     };
     fs::write(win_owned.join(INSTALL_ROOT_MARKER_FILENAME), win_desc.to_json()).unwrap();
     let (wp, wk) = resolve_installed_target_for_os(None, Some(&win_exe), None, true).unwrap();
@@ -365,6 +375,13 @@ fn p0_b_first_launch_awaits_health_blocks_v1_confirm_rolls_back_on_crash_and_pre
             to_sequence: 2,
             to_sha256: None,
             expected_exe_sha256: None,
+            expected_appimage_sha256: None,
+            expected_config_sha256: None,
+            launcher_pid: None,
+            helper_pid: None,
+            old_entrypoint: None,
+            new_entrypoint: None,
+            archive_path: None,
             kind: SwapTargetKind::SingleBinary,
             phase: SwapPhase::RollingBack,
             healthy_marker_path: broken_swap.healthy_marker_path(),
@@ -468,7 +485,7 @@ fn p0_c_install_root_ownership_rejects_shared_system_and_unmarked_portable_dirs(
         version: "1.0.0".into(),
         executable: "app".into(),
         lib_dir: None,
-        target_kind: Some("linux_dir".into()),
+        target_kind: InstallRootTargetKind::LinuxInstallDir,
     };
     fs::write(unmarked.join(INSTALL_ROOT_MARKER_FILENAME), desc.to_json()).unwrap();
     assert!(validate_app_owned_install_root(&unmarked, Some("com.acme.portable")).is_ok());

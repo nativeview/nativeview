@@ -19,6 +19,7 @@
 //! the initializer of `static S: &str` is a pointer and a length, and neither means anything
 //! without knowing which allocation the pointer belongs to.
 
+pub(crate) mod bytes;
 pub(crate) mod raw;
 mod slice;
 
@@ -62,15 +63,15 @@ pub(super) fn maybe_hoist_const(cgu: &CguCx<'_>, expr: Expr, debug_path: &str) -
     cgu.hoist(crate::naming::CONST_PREFIX, &key, debug_path.to_owned(), || expr)
 }
 
-/// Hoists a long base64 payload string when `js-hoist-consts` is enabled.
-pub(super) fn maybe_hoist_b64_str(cgu: &CguCx<'_>, encoded: String) -> Expr {
+/// Hoists a long byte payload string when `js-hoist-consts` is enabled.
+pub(super) fn maybe_hoist_bytes(cgu: &CguCx<'_>, encoded: String) -> Expr {
     if cgu.opts.hoist_consts && encoded.len() >= HOIST_STRING_BYTES {
         let digest = nativeview_hash::xxh64(encoded.as_bytes(), 0x4E56_4236_3453_5452);
-        let key = format!("b64\u{1}{digest:016x}\u{1}{}", encoded.len());
+        let key = format!("bytes\u{1}{digest:016x}\u{1}{}", encoded.len());
         cgu.hoist(
             crate::naming::STRING_PREFIX,
             &key,
-            format!("base64 constant ({} bytes)", encoded.len()),
+            format!("byte constant ({} bytes)", encoded.len()),
             || jsast::string(encoded),
         )
     } else {
@@ -308,8 +309,8 @@ fn read_alloc<'tcx>(
         ty::FnDef(..) => jsast::undefined(),
         ty::Array(element_ty, count) => {
             let count = count.try_to_target_usize(tcx).unwrap_or_default() as usize;
-            if let Some(encoded) = raw::encode_u8_slice_b64(tcx, alloc, offset, element_ty, count) {
-                return jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]);
+            if let Some(buf) = bytes::array(cgu, alloc, offset, element_ty, count) {
+                return buf;
             }
             jsast::array((0..count).map(|i| field(i, element_ty)).collect())
         }
@@ -583,8 +584,8 @@ fn pointer_expr<'tcx>(
                 && alloc.inner().len() > 1
             {
                 let raw = alloc.inner();
-                let buf = match raw::encode_u8_slice_b64(tcx, raw, Size::ZERO, pointee, raw.len()) {
-                    Some(encoded) => jsast::rt_call("b64a", vec![maybe_hoist_b64_str(cgu, encoded)]),
+                let buf = match bytes::array(cgu, raw, Size::ZERO, pointee, raw.len()) {
+                    Some(buf) => buf,
                     None => {
                         let bytes = raw.inspect_with_uninit_and_ptr_outside_interpreter(0..raw.len());
                         jsast::array(bytes.iter().map(|&b| jsast::num(f64::from(b))).collect())

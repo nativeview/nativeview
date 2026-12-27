@@ -45,7 +45,7 @@ pub fn StageBoard(
     /// Stage columns used when `handle` is omitted (or reactively synced into the internal handle).
     #[prop(default)]
     columns: OptProp<Vec<StageColumn>>,
-    /// Minimum column width in logical px (default `272.0`).
+    /// Minimum column width in logical px (default `272.0`, clamped to `>= 140.0`).
     #[prop(default = 272.0)]
     column_width: Prop<f32>,
     /// Accessible label for the board (defaults to `"Stage board"`).
@@ -300,7 +300,7 @@ fn render_stage_column(
         )
         .style(move || {
             let t = use_theme();
-            let w = col_width.get().max(180.0);
+            let w = col_width.get().max(140.0);
             TypedStyle::new()
                 .flex_direction(FlexDirection::Column)
                 .min_width_px(w)
@@ -345,11 +345,20 @@ fn render_default_card(
     let badge_view = Show::new(
         move || card_sig.get().1.badge.is_some(),
         move || {
-            Badge::builder()
-                .label(move || card_sig.get().1.badge.unwrap_or_default())
-                .variant(move || card_sig.get().1.tone.badge_variant())
-                .subtle(true)
-                .build()
+            Node::new()
+                .data_slot("stage-card-badge-row")
+                .style(|| {
+                    TypedStyle::new()
+                        .flex_direction(FlexDirection::Row)
+                        .align_items(FlexAlign::Center)
+                })
+                .child(
+                    Badge::builder()
+                        .label(move || card_sig.get().1.badge.unwrap_or_default())
+                        .variant(move || card_sig.get().1.tone.badge_variant())
+                        .subtle(true)
+                        .build(),
+                )
         },
     );
 

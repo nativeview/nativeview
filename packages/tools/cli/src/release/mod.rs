@@ -18,6 +18,7 @@ pub mod ota;
 mod sigv4;
 pub mod sparkle;
 pub mod sign;
+pub(crate) mod staging;
 
 #[cfg(test)]
 mod tests;
@@ -39,7 +40,7 @@ pub use delta::{
 };
 pub use emitters::{
     build_sw_manifest_from_dir, build_sw_manifest_from_precache, is_immutable_pwa_asset,
-    normalize_msix_arch, render_appinstaller_xml, semver_to_msix_version,
+    normalize_msix_arch, render_appinstaller_xml, resolve_sw_cache_prefix, semver_to_msix_version,
     should_exclude_from_sw_precache, AppInstallerXmlOptions, MsixPackageIdentity, SwManifest,
     SwPrecacheEntry, DEFAULT_SW_STRATEGY, SW_MANIFEST_FILENAME, SW_MANIFEST_SCHEMA_VERSION,
     SW_SCRIPT_FILENAME,

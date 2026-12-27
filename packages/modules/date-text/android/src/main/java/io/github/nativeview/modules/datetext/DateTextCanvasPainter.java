@@ -74,6 +74,47 @@ public final class DateTextCanvasPainter {
             boolean italic,
             int textAlign,
             float letterSpacingDp) {
+        return draw(
+                canvas,
+                widthPx,
+                heightPx,
+                density,
+                startEpochS,
+                targetEpochS,
+                mode,
+                DateTextModel.RelativeStyle.COMPACT,
+                "",
+                "",
+                fallback,
+                nowEpochS,
+                colorRgba,
+                fontSizeDp,
+                fontWeight,
+                italic,
+                textAlign,
+                letterSpacingDp);
+    }
+
+    /** Formats and paints an {@code nv.date_text} node with relative style, timezone, and locale. */
+    public boolean draw(
+            Canvas canvas,
+            float widthPx,
+            float heightPx,
+            float density,
+            long startEpochS,
+            long targetEpochS,
+            DateTextModel.Mode mode,
+            DateTextModel.RelativeStyle relativeStyle,
+            String timeZone,
+            String locale,
+            String fallback,
+            long nowEpochS,
+            int colorRgba,
+            float fontSizeDp,
+            int fontWeight,
+            boolean italic,
+            int textAlign,
+            float letterSpacingDp) {
         if (canvas == null
                 || mode == null
                 || !Float.isFinite(widthPx)
@@ -85,7 +126,8 @@ public final class DateTextCanvasPainter {
         if ((colorRgba >>> 24) == 0) return false;
 
         scratchBuf.setLength(0);
-        DateTextModel.formatInto(startEpochS, targetEpochS, mode, fallback, nowEpochS, scratchBuf);
+        DateTextModel.formatInto(
+                startEpochS, targetEpochS, mode, relativeStyle, timeZone, locale, fallback, nowEpochS, scratchBuf);
         if (scratchBuf.length() == 0) return false;
 
         final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;

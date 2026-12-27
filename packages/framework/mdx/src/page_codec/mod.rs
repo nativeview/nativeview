@@ -36,7 +36,7 @@ pub(crate) use self::site_remote::RemotePageSlot;
 /// 16-byte ASCII magic header identifying a binary [`CompiledPage`] (`*.nv-page`) artifact.
 pub const PAGE_MAGIC: &[u8; 16] = b"NV_MDX_PAGE\0\0\0\0\0";
 /// Current binary [`CompiledPage`] wire format version.
-pub const PAGE_VERSION: u16 = 3;
+pub const PAGE_VERSION: u16 = 4;
 
 /// 16-byte ASCII magic header identifying a binary [`NavManifest`] (`pages/manifest.nv-nav`) artifact.
 pub const NAV_MANIFEST_MAGIC: &[u8; 16] = b"NV_MDX_NAVM\0\0\0\0\0";

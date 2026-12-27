@@ -569,20 +569,16 @@ fn s3_sets_no_cache_on_mutable_pwa_entrypoints_and_immutable_on_hashed_assets() 
     let index = pwa.join("index.html");
     let app_js = pwa.join("app.js");
     let app_wasm = pwa.join("app.wasm");
+    let z_wasm = pwa.join("z-runtime.wasm");
     let sw_js = pwa.join("sw.js");
     let sw_manifest = pwa.join("sw-manifest.json");
     let hashed_wasm = pwa.join("assets/app.0123456789abcdef.wasm");
-    for p in [&index, &app_js, &app_wasm, &sw_js, &sw_manifest, &hashed_wasm] {
+    for p in [&index, &app_js, &app_wasm, &z_wasm, &sw_js, &sw_manifest, &hashed_wasm] {
         fs::write(p, b"web-bytes").unwrap();
     }
 
     let manifest = NvManifest::parse_toml(
-        r#"
-        [deploy.s3]
-        region = "auto"
-        prefix = "releases/acme"
-        path_style = true
-        "#,
+        "[deploy.s3]\nregion = \"auto\"\nprefix = \"releases/acme\"\npath_style = true\n",
     )
     .unwrap();
     let mut opts = DeployOptions::new(manifest, "com.acme.app", "Acme", "2.0.0");
@@ -599,15 +595,29 @@ fn s3_sets_no_cache_on_mutable_pwa_entrypoints_and_immutable_on_hashed_assets() 
     for _ in 0..opts.artifacts.len() {
         mock.push_json(200, &json!(null), vec![]);
     }
-    deploy_s3(&opts, &env, &mut mock, Some("20261225T120000Z")).unwrap();
+    let out = deploy_s3(&opts, &env, &mut mock, Some("20261225T120000Z")).unwrap();
 
-    // First upload MUST be the sole content-hashed immutable asset.
+    // Tier 1: content-hashed immutable asset uploads FIRST.
     assert!(mock.requests()[0].url.ends_with("/releases/acme/pwa/assets/app.0123456789abcdef.wasm"));
     assert_eq!(
         header_value(&mock.requests()[0].headers, "Cache-Control"),
         Some(DEFAULT_IMMUTABLE_CACHE_CONTROL)
     );
-    // Remaining 5 mutable PWA entrypoints MUST all carry `Cache-Control: no-cache`!
+    // Tier 2 -> Tier 3 strict dependency ordering: unhashed Web deps (including `pwa/z-runtime.wasm`
+    // sorting alphabetically AFTER `sw.js`) MUST upload strictly BEFORE `pwa/sw.js` AND `pwa/sw-manifest.json`!
+    let pos = |suffix: &str| {
+        out.uploaded
+            .iter()
+            .position(|k| k.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing uploaded key '{suffix}': {:?}", out.uploaded))
+    };
+    let sw_pos = pos("pwa/sw.js");
+    let sw_man_pos = pos("pwa/sw-manifest.json");
+    assert!(pos("pwa/app.js") < sw_pos, "app.js must precede sw.js: {:?}", out.uploaded);
+    assert!(pos("pwa/app.wasm") < sw_pos, "app.wasm must precede sw.js: {:?}", out.uploaded);
+    assert!(pos("pwa/index.html") < sw_pos, "index.html must precede sw.js: {:?}", out.uploaded);
+    assert!(pos("pwa/z-runtime.wasm") < sw_pos, "z-runtime.wasm must precede sw.js: {:?}", out.uploaded);
+    assert!(sw_pos < sw_man_pos, "sw.js must precede sw-manifest.json: {:?}", out.uploaded);
     for req in &mock.requests()[1..] {
         assert_eq!(
             header_value(&req.headers, "Cache-Control"),

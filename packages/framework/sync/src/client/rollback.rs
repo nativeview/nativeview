@@ -15,7 +15,7 @@ use crate::doc::{SlotSnapshot, SyncDoc, is_retractable, record_state_key, text_p
 use crate::error::SyncError;
 use crate::handles::StateKey;
 use crate::value::SyncValue;
-use crate::wire::{SyncBody, SyncFrame, SyncRejectReason};
+use crate::wire::{SYNC_FLAG_TAKEOVER_ADOPTED, SyncBody, SyncFrame, SyncRejectReason};
 
 impl SyncClient {
     /// Returns `true` when at least one local optimistic mutation targeting `key` has not yet been
@@ -325,6 +325,23 @@ impl SyncClient {
                 people: self.people.revision(),
             },
         ));
+    }
+
+    /// Emits an explicit takeover-adoption `SyncDigest` carrying `adopted_vv` so idle or read-only
+    /// peers can confirm a replacement snapshot without authoring a new mutation.
+    pub(crate) fn enqueue_takeover_adopted_digest(&mut self, adopted_vv: VersionVector) {
+        self.sync_outbox.push_back(
+            SyncFrame::new(
+                self.room_id,
+                SyncBody::SyncDigest {
+                    sender: self.peer_id,
+                    room_epoch: self.room_epoch,
+                    version_vector: adopted_vv,
+                    people: self.people.revision(),
+                },
+            )
+            .with_flags(SYNC_FLAG_TAKEOVER_ADOPTED),
+        );
     }
 
     fn prune_unused_backups(&mut self) {

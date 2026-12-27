@@ -40,10 +40,10 @@ pub const fn rust_engine_capabilities() -> HttpCapabilities {
         background_download: cfg!(any(target_os = "linux", windows)),
         background_upload: cfg!(any(target_os = "linux", windows)),
         pause_resume: true,
-        cert_pinning: false,
+        cert_pinning: cfg!(feature = "https"),
         mtls_os_keystore: false,
         system_proxy: cfg!(target_os = "linux"),
-        auth_challenges: false,
+        auth_challenges: true,
         http_cache: true,
         cookie_jar: true,
         webview_cookie_sync: false,
@@ -145,6 +145,7 @@ pub(crate) struct SessionRegistry {
     /// Carries sessions that ask for [`HttpEngine::Platform`]; without it the Rust client does.
     pub platform: Option<PlatformStack>,
     pub challenges: Arc<Challenges>,
+    pub webview_jar: Option<Arc<CookieJar>>,
     next_session_id: AtomicU64,
     sessions: Mutex<HashMap<u64, Arc<HttpSession>>>,
 }
@@ -161,15 +162,19 @@ impl SessionRegistry {
             state_root: default_state_root(),
             platform: PlatformStack::detect(),
             challenges: Arc::default(),
+            webview_jar: None,
             next_session_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
         }
     }
 
     pub(crate) fn capabilities(&self) -> HttpCapabilities {
-        self.platform
+        let mut caps = self
+            .platform
             .as_ref()
-            .map_or_else(rust_engine_capabilities, platform_capabilities)
+            .map_or_else(rust_engine_capabilities, platform_capabilities);
+        caps.webview_cookie_sync = self.webview_jar.is_some();
+        caps
     }
 
     pub(crate) fn default_client(&self) -> &Arc<HttpClient> {
@@ -197,19 +202,32 @@ impl SessionRegistry {
         })
     }
 
-    pub(crate) fn create_session(&self, config: HttpSessionConfig) -> Result<u64, NvModStatus> {
+    pub(crate) fn create_session(&self, mut config: HttpSessionConfig) -> Result<u64, NvModStatus> {
         if config.background_session_id.is_some() && self.state_root.is_none() {
             return Err(NvModStatus::Unsupported);
         }
         let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
         let background = config.background_session_id.clone();
-        let (client, service) = match self.platform {
+        let shared = if config.cookies.mode == HttpCookieMode::SharedWithWebView {
+            if config.cookies.storage_path.is_some() || background.is_some() {
+                return Err(NvModStatus::InvalidArg);
+            }
+            // The common HTTP layer owns cookies. Never also attach the OS cookie store.
+            config.cookies.mode = HttpCookieMode::Disabled;
+            Some(self.webview_jar.clone().ok_or(NvModStatus::Unsupported)?)
+        } else {
+            None
+        };
+        let (mut client, service) = match self.platform {
             Some(stack) if config.engine == HttpEngine::Platform => {
                 let service = SessionService::new(&config, stack.service);
                 (self.platform_client(stack, id, config)?, service)
             }
-            _ => (self.rust_client(config)?, None),
+            _ => (self.rust_client(id, config)?, None),
         };
+        if shared.is_some() {
+            client.cookies = shared;
+        }
         // Last, because opening the journal locks it.
         let journal = match (&background, &self.state_root) {
             (Some(id), Some(root)) => Some(Arc::new(Journal::open(root, id)?)),
@@ -245,38 +263,48 @@ impl SessionRegistry {
         ))
     }
 
-    fn rust_client(&self, config: HttpSessionConfig) -> Result<HttpClient, NvModStatus> {
+    fn rust_client(&self, id: u64, config: HttpSessionConfig) -> Result<HttpClient, NvModStatus> {
         // Fail closed when callers ask for protection this engine cannot provide: silently ignoring
         // a pin, a proxy, or a network restriction would send traffic the caller meant to prevent.
-        if !config.tls.spki_sha256_pins.is_empty()
-            || config.tls.client_identity.is_some()
-            || config.tls.min_version != HttpTlsVersion::Tls12
+        if config.tls.min_version != HttpTlsVersion::Tls12
             || config.tls.max_version != HttpTlsVersion::Tls13
             || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
             || (config.proxy != HttpProxyConfig::Direct
                 && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
             || config.constraints.restricts()
-            || config.cookies.mode == HttpCookieMode::SharedWithWebView
         {
             return Err(NvModStatus::Unsupported);
         }
         ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)?;
         #[cfg(not(feature = "https"))]
-        if !config.tls.extra_ca_pem.is_empty() {
+        if !config.tls.extra_ca_pem.is_empty()
+            || !config.tls.spki_sha256_pins.is_empty()
+            || config.tls.client_identity.is_some()
+        {
             return Err(NvModStatus::Unsupported);
         }
         #[cfg(feature = "https")]
-        let extra_ca_pem = config.tls.extra_ca_pem.clone();
+        let tls_options = config.tls.clone();
         #[allow(unused_mut)]
         let mut client_cfg = self.client_config(config);
         // Propagate any extra PEM CA certs into rustls config when `https` is enabled.
         #[cfg(feature = "https")]
-        if !extra_ca_pem.is_empty() {
-            let tls = crate::client::tls_config_with_extra_pem(&extra_ca_pem)
+        if !tls_options.extra_ca_pem.is_empty() {
+            let tls = crate::client::tls_config_with_extra_pem(&tls_options.extra_ca_pem)
                 .map_err(|_| NvModStatus::InvalidArg)?;
             client_cfg.tls_config = Some(tls);
         }
-        Ok(HttpClient::with_config(client_cfg))
+        #[cfg(feature = "https")]
+        if let Some(identity) = &tls_options.client_identity {
+            crate::client::tls::with_identity(&mut client_cfg, identity)?;
+        }
+        let mut client = HttpClient::with_config(client_cfg);
+        client.auth = crate::client::Auth::Session(id, Arc::clone(&self.challenges));
+        #[cfg(feature = "https")]
+        {
+            client.pins = Arc::new(HostPins::new(&tls_options.spki_sha256_pins)?);
+        }
+        Ok(client)
     }
 
     /// Applies the settings that mean the same whatever carries the requests.

@@ -96,6 +96,63 @@ impl Default for IconSource {
     }
 }
 
+impl IconSource {
+    /// Builds an [`IconSource::Picture`] from one or more SVG `d="..."` stroked paths using
+    /// `currentColor` paint, inheriting typography color or an explicit [`Icon`] `tint`.
+    ///
+    /// Uses `nativeview-svg`'s zero-XML path parser directly so it works identically on every
+    /// native and Web target without requiring runtime XML parsing.
+    #[must_use]
+    pub fn from_stroked_paths(
+        width: f32,
+        height: f32,
+        stroke_width: f32,
+        paths: &[&str],
+    ) -> Self {
+        Self::Picture {
+            picture: SvgPicture::from_stroked_paths(width, height, stroke_width, paths),
+            mirror_rtl: false,
+        }
+    }
+
+    /// Builds a multicolor [`IconSource::Picture`] from `(svg_path_d, fill_color)` layers in a
+    /// `0 0 width height` viewBox, returning `None` if dimensions are invalid, `paths` is empty,
+    /// or any path string fails parsing.
+    ///
+    /// Explicit fill colors are preserved intact when rendered by [`Icon`] (fixed paints never
+    /// inherit `tint`), enabling crisp multicolor illustrations without runtime XML parsing.
+    #[must_use]
+    pub fn from_filled_paths(
+        width: f32,
+        height: f32,
+        paths: &[(&str, ColorRgba)],
+    ) -> Option<Self> {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || paths.is_empty()
+        {
+            return None;
+        }
+        let mut shapes = Vec::with_capacity(paths.len());
+        for &(d, color) in paths {
+            let cmds = nativeview_svg::parse_svg_path_data(d);
+            if cmds.is_empty() {
+                return None;
+            }
+            shapes.push(nativeview_svg::VectorShape::filled(
+                cmds,
+                nativeview_svg::Paint::Color(color),
+            ));
+        }
+        Some(Self::Picture {
+            picture: SvgPicture::new((0.0, 0.0, width, height), shapes),
+            mirror_rtl: false,
+        })
+    }
+}
+
 impl From<IconDef> for IconSource {
     #[inline]
     fn from(def: IconDef) -> Self {

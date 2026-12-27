@@ -80,6 +80,7 @@ pub mod spec;
 
 pub mod api;
 pub mod ast;
+mod ast_meta;
 #[cfg(feature = "compile")]
 pub mod codegen;
 #[cfg(feature = "compile")]
@@ -124,9 +125,12 @@ pub use runtime_service::{
 
 pub use api::{
     API_INDEX_FILE_NAME, API_INDEX_MAGIC, API_INDEX_VERSION, API_MANIFEST_FILE_NAME, ApiCrate,
-    ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind,
-    ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, LinkedRun, ResolvedApiLink,
-    StoredCodeRefs, api_crate_shard_path, first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
+    ApiIndex, ApiIndexError, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberExample,
+    ApiMemberKind, ApiRouteMatch, ApiScope, ApiSearchHit, CodeRef, CodeRefTarget, LinkedRun,
+    ResolvedApiLink, StoredCodeRefs, api_crate_shard_path, extract_member_examples,
+    member_prose_for_display,
+    first_doc_summary, highlighted_source, is_valid_api_route, overlay_code_refs,
+    strip_member_examples_section,
 };
 #[cfg(feature = "compile")]
 pub use api::{rust_std_doc_url, std_doc_url};

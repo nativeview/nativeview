@@ -265,3 +265,36 @@ fn island_toast_spring_morph_retarget_and_swipe_hot_path_is_zero_alloc() {
         "IslandToastPhysics spring morphing, mid-flight retargeting, and swipe-up dismiss must be strictly 0-alloc"
     );
 }
+
+#[test]
+fn pin_input_state_hot_paths_are_zero_alloc() {
+    use nativeview_primitives::pin_input::PinInputState;
+
+    let mut st = PinInputState::new(6, true);
+    let ((), stats) = measure_allocs(|| {
+        for _ in 0..500 {
+            assert!(st.insert_text("3"));
+            assert!(st.insert_text("31-342"));
+            assert!(st.is_complete());
+            assert!(st.is_group_filled(0, 3));
+            assert!(st.is_group_filled(3, 6));
+            assert!(st.value_matches_filtered("331-342"));
+            st.focus(1);
+            assert!(st.is_group_active(0, 3));
+            assert!(st.apply_text_input("331342", "3313429"));
+            assert!(st.set_slot(2, '0'));
+            assert!(st.delete());
+            assert!(st.backspace());
+            st.move_visual(1, false);
+            st.move_visual(-1, true);
+            assert!(st.set_value("123-456"));
+            assert!(st.apply_text_input("123456", ""));
+            assert!(st.is_empty());
+            assert!(!st.clear());
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "PinInputState edits, paste reconciliation, clear, delete, backspace, and navigation must be strictly 0-alloc"
+    );
+}

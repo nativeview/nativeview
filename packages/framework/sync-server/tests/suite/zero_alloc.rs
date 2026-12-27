@@ -38,7 +38,7 @@ fn counting_alloc_detects_heap_allocations() {
 fn room_registry_presence_tick_64_peers_is_zero_alloc() {
     let room_id = RoomId::of("zero-alloc-presence-64");
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(128));
+    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(128)).expect("create room");
 
     let mut outbound = Vec::with_capacity(256);
     let mut stack = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
@@ -305,7 +305,7 @@ fn room_registry_presence_tick_with_broker_attached_is_zero_alloc() {
     let room_id = RoomId::of("zero-alloc-tick-with-broker");
     let broker = Arc::new(MemoryRoomBroker::new());
     let registry = RoomRegistry::new();
-    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    registry.create_default_room(RoomConfig::new(room_id).with_max_peers(32)).expect("create room");
     let _guard = registry.attach_broker(broker);
 
     let mut outbound = Vec::with_capacity(64);
@@ -393,8 +393,8 @@ fn two_node_memory_broker_presence_hot_path_is_zero_alloc() {
     let broker = Arc::new(MemoryRoomBroker::new());
     let node1 = RoomRegistry::new();
     let node2 = RoomRegistry::new();
-    node1.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
-    node2.create_default_room(RoomConfig::new(room_id).with_max_peers(32));
+    node1.create_default_room(RoomConfig::new(room_id).with_max_peers(32)).expect("create room");
+    node2.create_default_room(RoomConfig::new(room_id).with_max_peers(32)).expect("create room");
     let _g1 = node1
         .attach_broker_with_node_id(1, Arc::clone(&broker) as Arc<dyn RoomBroker>)
         .expect("attach node1");

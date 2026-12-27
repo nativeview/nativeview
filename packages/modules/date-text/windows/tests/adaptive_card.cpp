@@ -366,13 +366,20 @@ void test_typography_bucket_boundaries_and_scene_decode() {
 
   const uint64_t start_s = 1700000000ULL;
   const uint64_t target_s = 1700000125ULL;
-  std::array<uint32_t, 21> words{
-      static_cast<uint32_t>(start_s & 0xFFFFFFFFULL), static_cast<uint32_t>(start_s >> 32u),
-      static_cast<uint32_t>(target_s & 0xFFFFFFFFULL), static_cast<uint32_t>(target_s >> 32u),
-      NV_DATE_TEXT_MODE_BOUNDED_COUNTDOWN, 0u, 4u,
-      0u, 0u, 0u, 0u, 6u, 0u, 0u,  // out-of-range wire DateTextMode = 6 -> Timer
-      0u, 0u, 0u, 0u, 7u, 0u, 0u,  // out-of-range wire DateTextMode = 7 -> Timer
+  std::array<uint32_t, 3 * NV_TABLE_DATE_TEXT_WORDS> words{};
+  auto set_row = [&](size_t r, uint64_t s, uint64_t t, uint32_t mode_val, uint32_t fb_off, uint32_t fb_len) {
+    uint32_t* w = words.data() + r * NV_TABLE_DATE_TEXT_WORDS;
+    w[NV_TABLE_DATE_TEXT_START_EPOCH_S.word] = static_cast<uint32_t>(s & 0xFFFFFFFFULL);
+    w[NV_TABLE_DATE_TEXT_START_EPOCH_S.word + 1u] = static_cast<uint32_t>(s >> 32u);
+    w[NV_TABLE_DATE_TEXT_TARGET_EPOCH_S.word] = static_cast<uint32_t>(t & 0xFFFFFFFFULL);
+    w[NV_TABLE_DATE_TEXT_TARGET_EPOCH_S.word + 1u] = static_cast<uint32_t>(t >> 32u);
+    w[NV_TABLE_DATE_TEXT_MODE.word] |= (mode_val << NV_TABLE_DATE_TEXT_MODE.shift);
+    w[NV_TABLE_DATE_TEXT_FALLBACK.word] = fb_off;
+    w[NV_TABLE_DATE_TEXT_FALLBACK.word + 1u] = fb_len;
   };
+  set_row(0u, start_s, target_s, NV_DATE_TEXT_MODE_BOUNDED_COUNTDOWN, 0u, 4u);
+  set_row(1u, 0u, 0u, 6u, 0u, 0u);  // out-of-range wire DateTextMode = 6 -> Timer
+  set_row(2u, 0u, 0u, 7u, 0u, 0u);  // out-of-range wire DateTextMode = 7 -> Timer
   std::array<uint32_t, 3> owners{
       nv::host::make_node_id(1u, 0u),
       nv::host::make_node_id(2u, 0u),

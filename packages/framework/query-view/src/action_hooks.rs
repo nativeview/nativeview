@@ -183,10 +183,31 @@ where
     where
         P::Output: Clone,
     {
+        self.call_opt_with_pending_guard(client, args, pending_guard, None)
+            .await
+    }
+
+    pub(crate) async fn call_opt_with_pending_guard(
+        &self,
+        client: ErasedQueryClient,
+        args: P::Args,
+        pending_guard: PendingGuard<P::Output, P::Error>,
+        mut opt_guard: Option<OptimisticDropGuard>,
+    ) -> Result<CallReply<P::Output>, Shared<RpcError<P::Error>>>
+    where
+        P::Output: Clone,
+    {
         let req_seq = pending_guard.req_seq;
         let _pending_guard = pending_guard;
         let ui = self.ui;
-        match client.execute_action::<P>(&args).await {
+        let res = if let Some(guard) = opt_guard.as_mut()
+            && let Some(opt_handle) = guard.handle.take()
+        {
+            client.execute_action_with_handle::<P>(&args, opt_handle).await
+        } else {
+            client.execute_action::<P>(&args).await
+        };
+        match res {
             Ok((reply, _refetch)) => {
                 let _ = ui.try_write(|w| {
                     if w.latest_seq == req_seq {

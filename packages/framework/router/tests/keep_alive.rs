@@ -185,3 +185,78 @@ fn unmount_policy_keeps_only_the_active_route() {
     assert!(surface.store().find_by_test_id("route-normal-1").is_some());
     assert!(surface.store().find_by_test_id("route-normal-2").is_none());
 }
+
+#[test]
+fn hidden_tabs_pause_or_keep_effects_and_evict_in_recency_order() {
+    use nativeview_abi::MemoryPressureLevel;
+    use nativeview_reactive::{create_effect, on_cleanup, Signal};
+    use nativeview_router::{use_tab_navigator, TabSpec, Tabs};
+    use std::cell::Cell;
+
+    for policy in [RetentionPolicy::Pause, RetentionPolicy::Keep, RetentionPolicy::Unmount] {
+        let handle = Rc::new(Cell::new(None));
+        let capture = handle.clone();
+        let runs = Rc::new(Cell::new(0));
+        let effects = runs.clone();
+        let drops = Rc::new(RefCell::new(Vec::new()));
+        let disposed = drops.clone();
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let input = Signal::new(0u32);
+            let capture = capture.clone();
+            let effects = effects.clone();
+            let disposed = disposed.clone();
+            Tabs::new(
+                (0..3u32).map(|key| TabSpec::new(key, key.to_string(), DemoRoute::Normal(key))).collect(),
+                0,
+                move |route| {
+                    let DemoRoute::Normal(key) = *route else { unreachable!() };
+                    capture.set(Some((use_tab_navigator::<u32, DemoRoute>(), input)));
+                    let disposed = disposed.clone();
+                    on_cleanup(move || disposed.borrow_mut().push(key));
+                    if key == 0 {
+                        let effects = effects.clone();
+                        create_effect(move || {
+                            let _ = input.get();
+                            effects.set(effects.get() + 1);
+                        });
+                    }
+                    Node::new().test_id(format!("tab-{key}"))
+                },
+            ).retention(policy)
+        });
+        surface.reconcile(FrameId(1));
+        let (tabs, input) = handle.get().unwrap();
+        let first = surface.store().find_by_test_id("tab-0").unwrap();
+        let select = |surface: &mut ReactiveSurface, key, frame| {
+            surface.run_in_runtime(|| tabs.select_tab(key).unwrap());
+            surface.reconcile(FrameId(frame));
+        };
+        select(&mut surface, 1, 2);
+        for n in 3..=4 {
+            surface.run_in_runtime(|| input.set(n));
+            surface.reconcile(FrameId(u64::from(n)));
+        }
+        assert_eq!(runs.get(), if policy == RetentionPolicy::Keep { 3 } else { 1 });
+        if policy == RetentionPolicy::Unmount {
+            assert_eq!(*drops.borrow(), [0]);
+            assert!(!surface.store().is_live(first));
+            drop(surface);
+            assert_eq!(*drops.borrow(), [0, 1]);
+            continue;
+        }
+        select(&mut surface, 0, 5);
+        assert_eq!(surface.store().find_by_test_id("tab-0"), Some(first));
+        assert_eq!(runs.get(), if policy == RetentionPolicy::Keep { 3 } else { 2 });
+        select(&mut surface, 2, 6);
+        surface.notify_memory_pressure(MemoryPressureLevel::Moderate);
+        surface.reconcile(FrameId(7));
+        assert_eq!(*drops.borrow(), [1]);
+        assert!(surface.store().is_live(first));
+        surface.notify_memory_pressure(MemoryPressureLevel::Critical);
+        surface.reconcile(FrameId(8));
+        assert_eq!(*drops.borrow(), [1, 0]);
+        assert!(surface.store().find_by_test_id("tab-2").is_some());
+        drop(surface);
+        assert_eq!(*drops.borrow(), [1, 0, 2]);
+    }
+}

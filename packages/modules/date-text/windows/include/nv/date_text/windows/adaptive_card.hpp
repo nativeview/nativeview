@@ -34,6 +34,7 @@ concept JsonSink = requires(S& s, std::string_view sv, int64_t i, double d, bool
 };
 
 using nv::date_text::DateTextMode;
+using nv::date_text::RelativeTimestampStyle;
 using nv::date_text::UtcComponents;
 using nv::date_text::utc_components;
 
@@ -43,6 +44,9 @@ struct DateTextData {
   int64_t target_epoch_s = 0;
   DateTextMode mode = DateTextMode::Timer;
   std::string_view fallback{};
+  RelativeTimestampStyle relative_style = RelativeTimestampStyle::Compact;
+  std::string_view time_zone{};
+  std::string_view locale{};
 };
 
 /// `nv.date_text` table reader bound to one `SceneReader`.
@@ -57,11 +61,18 @@ class DateTextTable {
     const DateTextMode mode = raw_mode <= NV_DATE_TEXT_MODE_OFFSET
                                   ? static_cast<DateTextMode>(raw_mode)
                                   : DateTextMode::Timer;
+    const uint32_t raw_rel = r.bits(NV_TABLE_DATE_TEXT_RELATIVE_STYLE);
+    const RelativeTimestampStyle rel_style = raw_rel == NV_RELATIVE_TIMESTAMP_STYLE_NATURAL
+                                                 ? RelativeTimestampStyle::Natural
+                                                 : RelativeTimestampStyle::Compact;
     return DateTextData{
         r.i64(NV_TABLE_DATE_TEXT_START_EPOCH_S),
         r.i64(NV_TABLE_DATE_TEXT_TARGET_EPOCH_S),
         mode,
         r.str(NV_TABLE_DATE_TEXT_FALLBACK, scene),
+        rel_style,
+        r.str(NV_TABLE_DATE_TEXT_TIME_ZONE, scene),
+        r.str(NV_TABLE_DATE_TEXT_LOCALE, scene),
     };
   }
 
@@ -69,16 +80,17 @@ class DateTextTable {
   host::BoundTable table_;
 };
 
-/// Zero-allocation stack-buffer resolver matching `nativeview_date_text::DateText::format_into`.
+/// Zero-allocation stack-buffer resolver matching `nativeview_date_text::DateText::format_into_with_options`.
+template <size_t N>
 [[nodiscard]] inline std::string_view resolve_view(const DateTextData& data, int64_t effective_epoch_s,
-                                                   char (&buf)[64]) noexcept {
-  return nv::date_text::resolve_view(data.start_epoch_s, data.target_epoch_s, data.mode, data.fallback,
-                                      effective_epoch_s, buf);
+                                                   char (&buf)[N]) noexcept {
+  return nv::date_text::resolve_view(data.start_epoch_s, data.target_epoch_s, data.mode, data.relative_style,
+                                      data.time_zone, data.locale, data.fallback, effective_epoch_s, buf);
 }
 
 /// Deterministic static formatter returning an owning `std::string` via `resolve_view`.
 [[nodiscard]] inline std::string format_at(const DateTextData& data, int64_t effective_epoch_s) {
-  char buf[64]{};
+  char buf[128]{};
   return std::string(resolve_view(data, effective_epoch_s, buf));
 }
 

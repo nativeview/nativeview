@@ -4,6 +4,11 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import SwiftUI
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit) && !os(watchOS)
+import UIKit
+#endif
 
 /// Border-box size the real SwiftUI control of a leaf reports, and the narrowest border-box width
 /// the leaf may shrink to under `MinContent`.
@@ -74,12 +79,35 @@ public final class NvNativeLeafProbe: Sendable {
     }
 
     @MainActor
-    private static var environmentKey: String { "" }
+    private static var environmentKey: String {
+        #if canImport(UIKit) && !os(watchOS)
+        UIApplication.shared.preferredContentSizeCategory.rawValue
+        #else
+        ""
+        #endif
+    }
 
-    /// Ideal (unconstrained) size of `view` as SwiftUI lays it out (`nil` on pure SwiftUI/watchOS,
-    /// where controls use the module's fallback measure without AppKit/UIKit hosting controllers).
+    #if os(macOS)
+    @MainActor private static let host = NSHostingController(rootView: AnyView(EmptyView()))
+    #elseif canImport(UIKit) && !os(watchOS)
+    @MainActor private static let host = UIHostingController(rootView: AnyView(EmptyView()))
+    #endif
+
+    /// Ask SwiftUI for the ideal size, keeping the control alive only during the probe.
     @MainActor
     public static func idealSize<V: View>(of view: V) -> CGSize? {
-        nil
+        #if os(watchOS)
+        // SwiftUI reports layout before invoking the drawing closure. Measuring
+        // needs neither a graphics context nor a rasterized image.
+        var size = CGSize.zero
+        ImageRenderer(content: view.fixedSize()).render { proposed, _ in size = proposed }
+        #else
+        host.rootView = AnyView(view.fixedSize())
+        defer { host.rootView = AnyView(EmptyView()) }
+        let size = host.sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                               height: CGFloat.greatestFiniteMagnitude))
+        #endif
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 }

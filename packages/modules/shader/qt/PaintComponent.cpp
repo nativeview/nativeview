@@ -6,6 +6,8 @@
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>
 
+#include <nv/qt/motion.hpp>
+#include <QEvent>
 #include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
@@ -197,11 +199,17 @@ std::unique_ptr<nv::qt::QtPaintComponent> make_shader_paint_component() {
   return std::make_unique<QtShaderPaintComponent>();
 }
 
-ShaderWidget::ShaderWidget(QWidget* parent) : QWidget(parent), start_ms_(host::steady_now_ms()) {
+ShaderWidget::ShaderWidget(QWidget* parent) : QWidget(parent) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+  const auto* style_hints = QGuiApplication::styleHints();
+  if (const auto* hints = style_hints ? style_hints->accessibility() : nullptr) {
+    connect(hints, &QAccessibilityHints::motionPreferenceChanged, this, [this] { sync_timer(); update(); });
+  }
+#endif
   timer_.setTimerType(Qt::PreciseTimer);
-  timer_.setInterval(16);
+  timer_.setInterval(static_cast<int>(shader_cxx::kFrameIntervalMs));
   connect(&timer_, &QTimer::timeout, this, [this]() {
-    if (!props_.is_running()) {
+    if (!clock_.running()) {
       timer_.stop();
       return;
     }
@@ -211,19 +219,29 @@ ShaderWidget::ShaderWidget(QWidget* parent) : QWidget(parent), start_ms_(host::s
 
 void ShaderWidget::set_props(shader_cxx::ShaderProps props) {
   props_ = std::move(props);
-  start_ms_ = host::steady_now_ms();
   sync_timer();
   update();
 }
 
 void ShaderWidget::set_time_s(float time_s) {
   props_.time_s = shader_cxx::sanitize_f32(time_s);
-  start_ms_ = host::steady_now_ms();
+  sync_timer();
   update();
 }
 
+void ShaderWidget::changeEvent(QEvent* event) {
+  QWidget::changeEvent(event);
+  if (event->type() == QEvent::StyleChange || event->type() == QEvent::ThemeChange ||
+      event->type() == QEvent::ApplicationPaletteChange) {
+    sync_timer();
+    update();
+  }
+}
+
 void ShaderWidget::sync_timer() {
-  if (isVisible() && props_.is_running()) {
+  clock_.sync(props_.time_s, props_.animate, props_.is_running(),
+              nv::qt::query_reduced_motion(QGuiApplication::styleHints()), host::steady_now_ms());
+  if (isVisible() && clock_.running()) {
     if (!timer_.isActive()) timer_.start();
   } else if (timer_.isActive()) {
     timer_.stop();
@@ -244,13 +262,7 @@ void ShaderWidget::paintEvent(QPaintEvent*) {
   const int w = width();
   const int h = height();
   if (w <= 0 || h <= 0) return;
-  float t = props_.time_s;
-  if (props_.is_running()) {
-    const uint64_t now = host::steady_now_ms();
-    if (now >= start_ms_) {
-      t = shader_cxx::sanitize_f32(t + static_cast<float>(now - start_ms_) * 0.001f);
-    }
-  }
+  const float t = clock_.time(host::steady_now_ms());
   QImage img(w, h, QImage::Format_RGBA8888_Premultiplied);
   if (img.isNull() || img.bits() == nullptr || img.bytesPerLine() <= 0) return;
   const auto uniforms = props_.decoded_uniforms();

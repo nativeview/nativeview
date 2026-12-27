@@ -263,6 +263,7 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
     let source_fn = async_source_callback(move |req: SourceRequest| match req {
         SourceRequest::Read(asked) => DevToolsResponse::Source(SourceAnswer {
             places: asked.into_iter().map(|q| q.place).collect(),
+            customized: Some("Customized \u{00b7} nativeview-ui v0.1.0".into()),
             ..SourceAnswer::default()
         }),
         SourceRequest::Edit(SourceEdit {
@@ -359,5 +360,9 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
     assert!(app.surface().store().find_by_test_id("nv-dt-variant-form").is_none());
     assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_none());
     assert!(app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some());
+    assert_eq!(
+        test_id_text(app.surface().store(), "nv-dt-source-customized", TextScope::All),
+        "Customized \u{00b7} nativeview-ui v0.1.0"
+    );
     let _ = state;
 }

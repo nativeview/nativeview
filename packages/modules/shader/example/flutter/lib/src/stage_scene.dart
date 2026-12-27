@@ -69,7 +69,8 @@ final class NvShaderSceneStage extends LeafRenderObjectWidget {
   @override
   RenderObject createRenderObject(BuildContext context) {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    return _RenderShaderSceneStage(config, dpr);
+    return _RenderShaderSceneStage(config, dpr)
+      .._shaderPainter.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
   }
 
   @override
@@ -78,6 +79,7 @@ final class NvShaderSceneStage extends LeafRenderObjectWidget {
     covariant _RenderShaderSceneStage renderObject,
   ) {
     renderObject
+      .._shaderPainter.setReducedMotion(MediaQuery.maybeDisableAnimationsOf(context) ?? false)
       ..config = config
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
   }

@@ -18,6 +18,7 @@ impl<P: RoomPolicy> Room<P> {
         room_epoch: u32,
         remote_vv: VersionVector,
         people: u64,
+        takeover_adopted: bool,
     ) -> Result<(), SyncError> {
         let Some(session) = self.peers.get(&session_id) else {
             return Err(SyncError::SessionNotFound(session_id));
@@ -48,6 +49,69 @@ impl<P: RoomPolicy> Room<P> {
             });
         }
 
+        if self.refusals.has_overflowed(sender) {
+            // Evaluate takeover confirmation by borrowing `TakeoverMarker` in place (zero
+            // `VersionVector` clone) and extracting only the scalar `(peer_gen, global_gen, seq)`.
+            enum DigestTakeover {
+                Confirmed(u64, u64, u64),
+                SnapshotDraining,
+                RequireRejoin,
+            }
+            let decision = match self.peers.get(&session_id) {
+                Some(s) if s.takeover_snapshot_pending => DigestTakeover::SnapshotDraining,
+                Some(s) => match s.awaiting_takeover.as_ref() {
+                    Some(m)
+                        if remote_vv.get(sender) <= m.watermark_seq
+                            && remote_vv.dominates(&m.snapshot_vv)
+                            && (takeover_adopted || !m.orig_dominated_doc) =>
+                    {
+                        DigestTakeover::Confirmed(
+                            m.peer_overflow_gen,
+                            m.global_overflow_gen,
+                            m.refusal_gen,
+                        )
+                    }
+                    _ => DigestTakeover::RequireRejoin,
+                },
+                None => DigestTakeover::RequireRejoin,
+            };
+            match decision {
+                DigestTakeover::Confirmed(peer_gen, global_gen, refusal_gen) => {
+                    if let Some(s) = self.peers.get_mut(&session_id) {
+                        s.awaiting_takeover = None;
+                    }
+                    self.refusals
+                        .confirm_takeover(sender, peer_gen, global_gen, refusal_gen);
+                    if self.refusals.has_overflowed(sender) {
+                        self.enqueue_reject_to_session(
+                            session_id,
+                            IdSpan::new(OpId::new(sender, 0), 1),
+                            SyncRejectReason::NotJoined,
+                            "refusal history overflowed again; rejoin for full snapshot takeover",
+                        )?;
+                        return Ok(());
+                    }
+                }
+                DigestTakeover::SnapshotDraining => {
+                    // Takeover snapshot is still draining: ignore pre-adoption digest without
+                    // acking truncated refusals or triggering a duplicate `NotJoined` loop.
+                    return Ok(());
+                }
+                DigestTakeover::RequireRejoin => {
+                    // Never acknowledge the frontier with truncated refusals: instruct the client
+                    // to rejoin cleanly so `handle_join` issues a full-snapshot takeover.
+                    self.enqueue_reject_to_session(
+                        session_id,
+                        IdSpan::new(OpId::new(sender, 0), 1),
+                        SyncRejectReason::NotJoined,
+                        "refusal history overflowed; rejoin for full snapshot takeover",
+                    )?;
+                    return Ok(());
+                }
+            }
+        }
+
+        self.peer_frontiers.insert(sender, remote_vv.clone());
         let catchup = self.doc.delta_since(&remote_vv);
         let server_behind = self.doc.version_vector().get(sender) < remote_vv.get(sender);
         // Whoever knows nothing may wait to take over the whole state, also when that is empty.
@@ -56,20 +120,22 @@ impl<P: RoomPolicy> Room<P> {
             || !remote_vv.dominates(self.doc.version_vector());
         let cap = self.config.per_peer_outbox_cap;
 
-        let delta_bytes = if !peer_behind {
+        let catchup_frames = if !peer_behind {
             None
         } else {
-            Some(
-                SyncFrame::new(
-                    self.config.room_id,
-                    SyncBody::SyncDelta {
-                        room_epoch: self.room_epoch,
-                        delta: catchup,
-                    },
-                )
-                .as_catch_up(remote_vv.clone())
-                .encode_bytes()?,
-            )
+            match self.encode_catchup_frames(catchup, remote_vv.clone()) {
+                Ok(frames) => Some(frames),
+                Err(SyncError::SnapshotTooLarge { .. }) => {
+                    self.enqueue_reject_to_session(
+                        session_id,
+                        IdSpan::new(OpId::new(sender, 0), 1),
+                        SyncRejectReason::RateLimited,
+                        "room snapshot exceeds max_snapshot_bytes",
+                    )?;
+                    None
+                }
+                Err(err) => return Err(err),
+            }
         };
 
         let refusals = self.repeated_refusals(sender)?;
@@ -83,8 +149,25 @@ impl<P: RoomPolicy> Room<P> {
             session.role_changed |= session.principal.role != session.principal.requested;
             // An earlier acknowledgement may have been lost with its frame.
             session.note_ack(safe);
-            if let Some(bytes) = delta_bytes {
-                session.push_reliable_delta(bytes, cap);
+            if let Some((frames, is_chunked)) = catchup_frames {
+                if is_chunked {
+                    if !session.replace_snapshot_chunks(frames) {
+                        let reject = SyncFrame::new(
+                            self.config.room_id,
+                            SyncBody::SyncReject {
+                                rejected: IdSpan::new(OpId::new(sender, 0), 1),
+                                reason: SyncRejectReason::RateLimited,
+                                detail: "room snapshot exceeds per-peer chunk limit".to_owned(),
+                            },
+                        )
+                        .encode_bytes()?;
+                        session.push_reliable_control(OutboundChannel::ReliableSync, reject);
+                    }
+                } else {
+                    for bytes in frames {
+                        session.push_reliable_delta(bytes, cap);
+                    }
+                }
             }
             if server_behind {
                 session.needs_digest = true;
@@ -130,8 +213,26 @@ impl<P: RoomPolicy> Room<P> {
                 actual: room_epoch,
             });
         }
-        self.judge(&principal, is_catchup, delta, now_ms, applied_out)
-            .map(|_| ())
+        // Judge the delta FIRST; confirm a pending overflow takeover ONLY when `judge` actually
+        // accepts a live post-adoption write strictly past the takeover watermark (never on an
+        // ordinary policy refusal), and only clear per-peer overflow up to the marker's generation.
+        let (_, accepted_max_seq) =
+            self.judge_with_accept(&principal, is_catchup, delta, now_ms, applied_out)?;
+        if let Some(session) = self.peers.get_mut(&session_id)
+            && !session.takeover_snapshot_pending
+            && !is_catchup
+            && let Some(marker) = session.awaiting_takeover.as_ref()
+            && accepted_max_seq.is_some_and(|seq| seq > marker.watermark_seq)
+            && let Some(marker) = session.awaiting_takeover.take()
+        {
+            self.refusals.confirm_takeover(
+                session_peer,
+                marker.peer_overflow_gen,
+                marker.global_overflow_gen,
+                marker.refusal_gen,
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn build_compensating_record(
@@ -319,4 +420,65 @@ pub(super) fn slot_refusal(err: SyncError) -> Refused {
             false,
         ),
     }
+}
+
+/// Coalesces overlapping or adjacent [`IdSpan`]s into minimal contiguous spans so oversized batch
+/// rejections never flood the 256-entry per-peer control queue.
+pub(super) fn coalesce_spans(spans: &[IdSpan]) -> Vec<IdSpan> {
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted: Vec<IdSpan> = spans.to_vec();
+    sorted.sort_unstable_by_key(|s| (s.id.peer.0, s.id.seq));
+    let mut out: Vec<IdSpan> = Vec::with_capacity(sorted.len().min(16));
+    for span in sorted {
+        if let Some(last) = out.last_mut()
+            && last.id.peer == span.id.peer
+        {
+            let last_end = last.id.seq.saturating_add(u64::from(last.len));
+            let span_end = span.id.seq.saturating_add(u64::from(span.len));
+            if span.id.seq <= last_end {
+                let merged_end = last_end.max(span_end);
+                if let Ok(merged_len) = u32::try_from(merged_end - last.id.seq) {
+                    last.len = merged_len;
+                    continue;
+                }
+            }
+        }
+        out.push(span);
+    }
+    out
+}
+
+pub(super) fn push_coalesced_reject(
+    rejects: &mut Vec<(IdSpan, SyncRejectReason, &'static str)>,
+    part: IdSpan,
+    reason: SyncRejectReason,
+    detail: &'static str,
+) {
+    if let Some(last) = rejects.last_mut()
+        && last.1 == reason
+        && last.2 == detail
+        && last.0.id.peer == part.id.peer
+        && last.0.id.seq.saturating_add(u64::from(last.0.len)) == part.id.seq
+        && let Some(len) = last.0.len.checked_add(part.len)
+    {
+        last.0.len = len;
+        return;
+    }
+    rejects.push((part, reason, detail));
+}
+
+/// Builds a partial causal cover strictly below `first_unjudged` (clamped to `session_cover`) so
+/// deferred/partial admission closes coalesced holes in the judged prefix without observing tail.
+pub(super) fn prefix_cover(
+    peer: PeerId,
+    session_cover: Option<&VersionVector>,
+    first_unjudged: Option<u64>,
+) -> Option<VersionVector> {
+    let cover = session_cover?;
+    let cutoff = first_unjudged?.saturating_sub(1).min(cover.get(peer));
+    let mut vv = VersionVector::new();
+    vv.set_max(peer, cutoff);
+    Some(vv)
 }

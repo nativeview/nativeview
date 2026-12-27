@@ -273,6 +273,29 @@ impl<P: RoomPolicy + Send + 'static> SyncWireServer<P> {
         Ok(count)
     }
 
+    /// Applies authenticated user mutations (e.g. from a no-JS HTTP `POST` `FormRoute` action)
+    /// under `person`'s identity, enforcing [`RoomPolicy`] admission and record judgment,
+    /// announcing `People`, waking UI sessions, and flushing accepted deltas to connected peers.
+    pub fn mutate_room_doc_as(
+        &self,
+        room_id: RoomId,
+        person: &Person,
+        f: impl FnOnce(&mut SyncDoc) -> Result<Vec<CrdtRecord>, SyncError>,
+    ) -> Result<usize, SyncServerError> {
+        let mut outbound = Vec::new();
+        let count = self.ctx.registry.mutate_room_doc_as(
+            room_id,
+            person,
+            current_epoch_ms(),
+            f,
+            &mut outbound,
+        )?;
+        if !outbound.is_empty() {
+            self.ctx.flush_outbound(&mut outbound);
+        }
+        Ok(count)
+    }
+
     /// Asks the room policy again what people may do, after rights have changed, and tells them.
     /// See [`RoomRegistry::recheck_access`]. When this returns, nothing that was still queued here
     /// goes to anyone who lost access.
@@ -509,7 +532,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             let _ = ctx.wire.send_raw_datagram_to_peer(sid.raw(), shared.clone());
                         }
                     },
-                ) && any_expired
+                ) && (any_expired || ctx.registry.has_any_pending_outbound())
                 {
                     outbound.clear();
                     ctx.registry.drain_all_rooms_outbound(&mut outbound);

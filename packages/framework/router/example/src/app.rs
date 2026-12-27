@@ -5,7 +5,7 @@ use std::cell::Cell;
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::{spawn, LocalSignal, Signal};
 use nativeview_router::{
-    use_leave_guard_while, use_router, use_url_state, LeaveAttempt, Link, Outlet, RetentionPolicy,
+    use_leave_guard_while, use_router, use_search_param, use_url_state, LeaveAttempt, Link, Outlet, RetentionPolicy,
     RouterProvider,
 };
 use nativeview_style::TypedStyle;
@@ -258,7 +258,11 @@ fn document_row(
 // #endregion selection
 
 fn document_pane() -> impl View {
-    let (selected, tab) = (use_url_state(open_document), use_url_state(open_tab));
+    // #region search
+    let selected = use_search_param::<ProjectPage>("doc");
+    let title = Text(move || selected.get().unwrap_or_else(|| "Nothing selected".into()));
+    // #endregion search
+    let tab = use_url_state(open_tab);
     let tab_button = move |id: &'static str, to: Tab, label: &'static str| {
         Button::new()
             .test_id(id)
@@ -272,7 +276,7 @@ fn document_pane() -> impl View {
         .test_id("pane")
         .style(TypedStyle::col().flex_1().gap(12.0).padding(12.0).min_height_px(0.0).min_width_px(0.0))
         .child(
-            Text(move || selected.get().unwrap_or_else(|| "Nothing selected".into()))
+            title
                 .test_id("pane-title")
                 .style(|| TypedStyle::new().font_size(16.0).font_weight(700).color(use_theme().text.primary)),
         )

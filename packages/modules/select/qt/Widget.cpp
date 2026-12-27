@@ -279,6 +279,12 @@ class QtWidgetSelectComponent final : public QtWidgetNativeViewComponent {
       probe_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     }
     QComboBox* probe = probe_.get();
+    float size;
+    uint16_t weight;
+    host::leaf_authored_font_or(input, 0.0f, 0u, size, weight);
+    nv::qt_util::apply_control_font(*probe, QApplication::font(probe), {},
+                                    size > 0 ? std::optional{size} : std::nullopt,
+                                    weight > 0 ? std::optional{weight} : std::nullopt);
     probe->clear();
     nv::select::for_each_trigger_label(input,
                                        [&](std::string_view label) { probe->addItem(nv::qt::scene_string(label)); });

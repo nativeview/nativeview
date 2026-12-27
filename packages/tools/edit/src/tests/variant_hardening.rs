@@ -805,6 +805,153 @@ pub fn Badge(tone: {ty}) -> impl View {{
             .expect("untracked prelude must still fall back to unique local Tone");
         assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
     }
+
+    // 18. `use nativeview_ui::*; use crate::ui::Kind::*;` where `ui.rs` re-exports
+    //     `pub use kind::Kind;` must follow the named `pub use` inside `ui.rs`, recognize `Kind`
+    //     as an owned tracked enum, and refuse external `Tone` without falling back to `src/tag.rs`.
+    {
+        let mut project = Project::new();
+        let ui = p("src/ui.rs");
+        let kind = p("src/ui/kind.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::*;\nuse crate::ui::Kind::*;", "Tone");
+        project.insert(&ui, "pub mod kind;\npub use kind::Kind;\n");
+        project.insert(&kind, "pub enum Kind { A, B }\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "re-exported tracked enum glob must not trigger fallback, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+
+    // 19. Inline-module `self::` and `super::` `pub use` re-exports in both positive enum
+    //     resolution and tracked-item glob suppression.
+    {
+        // 19a: inline `mod prelude { pub use self::inner::Tone; pub mod inner { pub use super::super::tag::Tone; } }`
+        let mut project = Project::new();
+        let lib = p("src/lib.rs");
+        let local_tag = p("src/tag.rs");
+        let other = p("src/other.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use crate::prelude::*;", "Tone");
+        project.insert(
+            &lib,
+            "pub mod prelude {\n    pub use self::inner::Tone;\n    pub mod inner {\n        pub use super::super::tag::Tone;\n    }\n}\n",
+        );
+        project.insert(&local_tag, tone_def);
+        project.insert(&other, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .expect("inline self:: + super:: re-export chain must resolve src/tag.rs");
+        assert!(project.document(&local_tag).unwrap().text().contains("Warning,"));
+        assert_eq!(project.document(&other).unwrap().text(), tone_def);
+
+        // 19b: inline `mod ui { pub use self::sub::Kind; mod sub { pub use super::super::kind::Kind; } }`
+        let mut project2 = Project::new();
+        let lib2 = p("src/lib.rs");
+        let kind2 = p("src/kind.rs");
+        let local_tag2 = p("src/tag.rs");
+        let badge2 = p("src/badge.rs");
+        let badge2_src = make_badge("use nativeview_ui::*;\nuse crate::ui::Kind::*;", "Tone");
+        project2.insert(
+            &lib2,
+            "pub mod ui {\n    pub use self::sub::Kind;\n    mod sub {\n        pub use super::super::kind::Kind;\n    }\n}\n",
+        );
+        project2.insert(&kind2, "pub enum Kind { A, B }\n");
+        project2.insert(&local_tag2, tone_def);
+        project2.insert(&badge2, badge2_src.as_str());
+        let err = project2
+            .add_variant(&badge2, badge2_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "inline self::/super:: pub use of tracked Kind must not fall back, got: {err:?}"
+        );
+        assert_eq!(project2.document(&local_tag2).unwrap().text(), tone_def);
+    }
+
+    // 20. `use nativeview_ui::*; use crate::ui::Kind::*;` where `ui.rs` has an explicit external
+    //     re-export `pub use nativeview_ui::Kind;` must recognize `Kind` as resolved by `ui.rs`
+    //     and NOT fall back into an unrelated local `src/tag.rs`.
+    {
+        let mut project = Project::new();
+        let ui = p("src/ui.rs");
+        let local_tag = p("src/tag.rs");
+        let badge = p("src/badge.rs");
+        let badge_src = make_badge("use nativeview_ui::*;\nuse crate::ui::Kind::*;", "Tone");
+        project.insert(&ui, "pub use nativeview_ui::Kind;\n");
+        project.insert(&local_tag, tone_def);
+        project.insert(&badge, badge_src.as_str());
+        let err = project
+            .add_variant(&badge, badge_src.find("Badge(").unwrap(), None, "Warning")
+            .unwrap_err();
+        assert!(
+            matches!(err, EditError::Variant(ref m) if m.contains("external enum")),
+            "external pub use inside tracked ui.rs must not trigger Step 4 fallback, got: {err:?}"
+        );
+        assert_eq!(project.document(&local_tag).unwrap().text(), tone_def);
+    }
+}
+
+#[test]
+fn add_variant_skips_skin_axis_and_ignores_nativeview_base_snapshots() {
+    let mut project = Project::new();
+    let input = p("src/ui/input.rs");
+    let snap = p(".nativeview/bases/deadbeef00000001.rs");
+    let input_src = r#"use nativeview_style::recipe;
+use nativeview_view::{component, view, View};
+
+recipe! {
+    pub struct InputRecipe {
+        slots: { root },
+        base: { root: "px-3 py-2" },
+        variants: {
+            disabled: bool {
+                true => { root: "opacity-50" },
+            },
+            skin: nativeview_ui::Skin {
+                Soft => { root: "rounded-xl" },
+            },
+        },
+        default_variants: {
+            disabled: false,
+            skin: Precision,
+        },
+    }
+}
+
+#[component]
+pub fn Input(#[prop(default)] disabled: bool) -> impl View {
+    let props = InputRecipeProps { disabled, ..InputRecipeProps::default() };
+    let _ = InputRecipe.resolve_slots(&props);
+    view! { Node {} }
+}
+"#;
+    project.insert(&input, input_src);
+    // A `.nativeview/bases/*.rs` snapshot must never be treated as an app source file or edited.
+    project.insert(&snap, input_src);
+    project
+        .add_variant(&input, input_src.find("Input(").unwrap(), None, "Compact")
+        .expect("skin axis must be skipped in favor of a fresh variant axis");
+    let updated = project.document(&input).unwrap().text();
+    assert!(updated.contains("variant: {"), "expected fresh variant axis:\n{updated}");
+    assert!(updated.contains("Compact =>"), "expected Compact arm:\n{updated}");
+    assert!(
+        updated.contains("variant: InputVariant"),
+        "expected component prop:\n{updated}"
+    );
+    assert_eq!(
+        project.document(&snap).unwrap().text(),
+        input_src,
+        ".nativeview/bases/*.rs snapshot must remain untouched"
+    );
 }
 
 #[test]

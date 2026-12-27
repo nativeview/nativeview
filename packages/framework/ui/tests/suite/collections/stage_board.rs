@@ -3,8 +3,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use nativeview_abi::{FlexAlign, FlexDirection, NodeId};
 use nativeview_backend_web::WebBackend;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, Layout};
 use nativeview_ui::{
     StageBoard, StageBoardAction, StageBoardState, StageCard, StageCardRenderContext, StageColumn,
     StageCoord, StageTone, Theme, ThemeProvider,
@@ -203,4 +204,111 @@ fn stage_board_view_2d_keyboard_selection_empty_state_custom_card_and_ssr() {
     });
     custom_h.press("custom-x");
     assert_eq!(*custom_hits.lock().unwrap(), 1);
+}
+
+fn find_descendant_by_slot(h: &UiHarness, root: NodeId, slot: &str) -> Option<NodeId> {
+    let store = h.surface.store();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if store
+            .try_row::<DebugId>(id)
+            .is_some_and(|d| d.slot() == slot)
+        {
+            return Some(id);
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    None
+}
+
+#[test]
+fn stage_board_column_width_clamps_at_140_and_badge_does_not_stretch() {
+    let make_cols = || {
+        vec![StageColumn::new(
+            "stage-1",
+            "Queued",
+            vec![
+                StageCard::new("c1", "With badge").with_badge("Active", StageTone::Accent),
+                StageCard::new("c2", "No badge"),
+            ],
+        )]
+    };
+
+    // Compact custom width (156.0) is honored without forcing a 180px floor.
+    let compact = UiHarness::new({
+        let cols = make_cols();
+        move || {
+            view! {
+                ThemeProvider(theme: Theme::LIGHT) {
+                    StageBoard(test_id: "board-compact", columns: cols, column_width: 156.0)
+                }
+            }
+        }
+    });
+    let col_id = compact.find("stage-col-0");
+    let col_layout = compact
+        .surface
+        .store()
+        .try_row::<Layout>(col_id)
+        .expect("column layout row");
+    assert_eq!(col_layout.min_width().value(), 156.0);
+
+    // Card with a badge wraps it inside a row container so it sizes intrinsically.
+    let card_with_badge = compact.find("stage-card-0-0");
+    let badge_row = find_descendant_by_slot(&compact, card_with_badge, "stage-card-badge-row")
+        .expect("stage-card-badge-row present when badge is Some");
+    let badge_row_layout = compact
+        .surface
+        .store()
+        .try_row::<Layout>(badge_row)
+        .expect("badge row layout");
+    assert_eq!(badge_row_layout.flex_direction(), FlexDirection::Row);
+    assert_eq!(badge_row_layout.align_items(), FlexAlign::Center);
+    assert_eq!(
+        subtree_text(compact.surface.store(), badge_row, TextScope::All),
+        "Active"
+    );
+
+    // Card without a badge omits the badge row completely (zero wasted space).
+    let card_without_badge = compact.find("stage-card-0-1");
+    assert!(
+        find_descendant_by_slot(&compact, card_without_badge, "stage-card-badge-row").is_none(),
+        "badge row must not render when card.badge is None"
+    );
+
+    // Values below 140.0 clamp to 140.0.
+    let clamped = UiHarness::new({
+        let cols = make_cols();
+        move || {
+            view! {
+                ThemeProvider(theme: Theme::LIGHT) {
+                    StageBoard(test_id: "board-clamped", columns: cols, column_width: 96.0)
+                }
+            }
+        }
+    });
+    let clamped_layout = clamped
+        .surface
+        .store()
+        .try_row::<Layout>(clamped.find("stage-col-0"))
+        .expect("clamped column layout");
+    assert_eq!(clamped_layout.min_width().value(), 140.0);
+
+    // Default column width remains 272.0.
+    let default_board = UiHarness::new({
+        let cols = make_cols();
+        move || {
+            view! {
+                ThemeProvider(theme: Theme::LIGHT) {
+                    StageBoard(test_id: "board-default", columns: cols)
+                }
+            }
+        }
+    });
+    let default_layout = default_board
+        .surface
+        .store()
+        .try_row::<Layout>(default_board.find("stage-col-0"))
+        .expect("default column layout");
+    assert_eq!(default_layout.min_width().value(), 272.0);
 }

@@ -143,8 +143,8 @@ pub(crate) struct CrateKeys {
 fn for_each_api_text<'a>(
     krate: &'a ApiCrate,
     items: impl Iterator<Item = &'a ApiItem>,
-    signature: &mut dyn FnMut(ApiLanguage, &'a str),
-    docs: &mut dyn FnMut(&str, &'a str),
+    signature: &mut dyn FnMut(ApiLanguage, &str),
+    docs: &mut dyn FnMut(&str, &str),
 ) {
     docs(&krate.route(), &krate.docs);
     for item in items {
@@ -157,7 +157,16 @@ fn for_each_api_text<'a>(
             if let Some(rest) = member.declaration_after_name(language) {
                 signature(language, rest);
             }
-            docs(&route, &member.docs);
+            for ex in &member.examples {
+                let ex_lang = ex
+                    .language
+                    .as_deref()
+                    .and_then(ApiLanguage::parse)
+                    .unwrap_or(language);
+                signature(ex_lang, &ex.code);
+            }
+            let prose = crate::api::member_prose_for_display(&member.docs, !member.examples.is_empty());
+            docs(&route, prose.as_ref());
         }
     }
 }
@@ -258,7 +267,7 @@ impl ApiIndex {
     }
 
     /// Stored compiled form of the doc comment `docs` at `route`.
-    #[cfg(not(feature = "compile"))]
+    #[cfg(any(test, not(feature = "compile")))]
     pub(crate) fn stored_docs(
         &self,
         route: &str,

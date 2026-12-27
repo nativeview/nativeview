@@ -6,77 +6,75 @@ export default (mountId, escapeKey) => {
   const doc = document;
   const loc = location;
   const root = doc.documentElement;
+  const rootDs = root.dataset;
   const host = (doc.__nvHost ??= {});
-  const mountEl = doc.getElementById(mountId);
+  const byId = (d, id) => d.getElementById(id);
+  const mountEl = byId(doc, mountId);
   if (!mountEl) return;
 
+  const earlyLinkTaps = doc.currentScript?.dataset.nvEarlyLinkTaps != null;
   const queue = [];
   let drained = false;
   let pendingNav = null;
   const navRegistry = (host.nav ??= {});
 
-  const currentPathSearch = () => loc.pathname + loc.search;
-  let currentUrl = currentPathSearch();
+  const pathSearchOf = (u = loc) => u.pathname + u.search;
+  const linkOf = (el) => el?.closest("a[href]");
+  const attr = (el, k) => el?.getAttribute(k)?.trim();
+  let currentUrl = pathSearchOf();
 
   const eventElement = (ev) => {
     const raw = ev.composedPath?.()[0] ?? ev.target;
-    if (!raw) return null;
-    return "closest" in raw ? raw : raw.parentElement;
+    return !raw ? null : "closest" in raw ? raw : raw.parentElement;
   };
 
   const resolveNodeId = (el) => {
     const node = el?.closest("[data-nv-id]");
-    if (!node) return 0;
-    const owned = mountEl.contains(node.getRootNode().host ?? node);
-    return owned ? +(node.dataset.nvId ?? 0) : 0;
+    return node && mountEl.contains(node.getRootNode().host ?? node)
+      ? +(node.dataset.nvId ?? 0)
+      : 0;
   };
 
-  const enqueue = (ev) => {
-    if (!drained && queue.length < 64) {
-      queue.push({ ...ev, t: Date.now() });
-    }
-  };
+  const enqueue = (ev) =>
+    !drained && queue.length < 64 && ((ev.t = Date.now()), queue.push(ev));
 
   const swapMatchingNodes = (nextDoc, removeFrom, appendTo, selector) => {
     removeFrom.querySelectorAll(selector).forEach((el) => el.remove());
     appendTo.append(...nextDoc.querySelectorAll(selector));
   };
 
-  const setPendingState = (active) => {
-    if (active) {
-      root.dataset.nvNav = "1";
-      mountEl.ariaBusy = "true";
-    } else {
-      delete root.dataset.nvNav;
-      mountEl.ariaBusy = null;
-    }
+  const clearNav = () => {
+    pendingNav = null;
+    delete navRegistry[mountId];
+    delete rootDs.nvNav;
+    mountEl.ariaBusy = null;
   };
 
   const navigate = (targetUrl, pushHistory) => {
-    const pathSearch = targetUrl.pathname + targetUrl.search;
-    if (pendingNav && pendingNav.path === pathSearch) {
+    const pathSearch = pathSearchOf(targetUrl);
+    if (pendingNav?.path === pathSearch) {
       pendingNav.hash = targetUrl.hash;
       return;
     }
 
-    pendingNav?.abort();
+    pendingNav?.c.abort();
     const controller = new AbortController();
     // Superseding a navigation and draining the queue both abort, so an unaborted signal is the
     // one condition for touching the page.
     const { signal } = controller;
-    const state = { path: pathSearch, hash: targetUrl.hash, abort: () => controller.abort() };
+    const state = { path: pathSearch, hash: targetUrl.hash, c: controller };
     const fallbackHardNav = () => loc.assign(targetUrl.href);
 
-    setPendingState(true);
+    rootDs.nvNav = "1";
+    mountEl.ariaBusy = "true";
     const navPromise = fetch(targetUrl.href, { signal })
       .then(
         async (res) => {
           if (signal.aborted) return;
           const finalUrl = new URL(res.url, loc.href);
-          const contentType = res.headers.get("content-type") ?? "";
           if (
             !res.ok ||
-            !contentType.includes("text/html") ||
+            !(res.headers.get("content-type") ?? "").includes("text/html") ||
             finalUrl.origin !== loc.origin
           ) {
             return fallbackHardNav();
@@ -87,7 +85,7 @@ export default (mountId, escapeKey) => {
             "text/html",
           );
           if (signal.aborted) return;
-          const nextMount = nextDoc.getElementById(mountId);
+          const nextMount = byId(nextDoc, mountId);
           if (!nextMount) return fallbackHardNav();
 
           const applySwap = () => {
@@ -113,18 +111,18 @@ export default (mountId, escapeKey) => {
             !win.matchMedia("(prefers-reduced-motion)").matches
           ) {
             const dir = pushHistory ? "forward" : "back";
-            root.dataset.nvVtDir = dir;
+            rootDs.nvVtDir = dir;
             const vt = doc.startViewTransition(applySwap);
             vt.types?.add(dir);
             const done = () => {
-              delete root.dataset.nvVtDir;
+              delete rootDs.nvVtDir;
             };
             vt.finished.then(done, done);
           } else {
             applySwap();
           }
           queue.length = 0;
-          currentUrl = finalUrl.pathname + finalUrl.search;
+          currentUrl = pathSearchOf(finalUrl);
 
           const finalHash = state.hash || finalUrl.hash;
           if (pushHistory) history.pushState(null, "", currentUrl + finalHash);
@@ -136,12 +134,8 @@ export default (mountId, escapeKey) => {
           try {
             fragmentId = decodeURIComponent(fragmentId);
           } catch {}
-          const fragmentEl = fragmentId ? doc.getElementById(fragmentId) : null;
-          if (fragmentEl) {
-            fragmentEl.scrollIntoView();
-          } else {
-            win.scrollTo(0, 0);
-          }
+          const fragmentEl = fragmentId && byId(doc, fragmentId);
+          fragmentEl ? fragmentEl.scrollIntoView() : win.scrollTo(0, 0);
         },
         (err) => {
           // `AbortError` without our signal: the user pressed Stop.
@@ -149,11 +143,7 @@ export default (mountId, escapeKey) => {
         },
       )
       .finally(() => {
-        if (pendingNav === state) {
-          pendingNav = null;
-          delete navRegistry[mountId];
-          setPendingState(false);
-        }
+        if (pendingNav === state) clearNav();
       });
 
     pendingNav = state;
@@ -162,16 +152,10 @@ export default (mountId, escapeKey) => {
 
   const recordKeyDown = (ev, nodeId, insideMount) => {
     const { key, metaKey, ctrlKey } = ev;
-    if (
-      metaKey ||
-      ctrlKey ||
-      key === escapeKey ||
-      (insideMount && key === "Enter")
-    ) {
+    const mod = metaKey || ctrlKey;
+    if (mod || key === escapeKey || (insideMount && key === "Enter")) {
       ev.__n = 1;
-      if ((metaKey || ctrlKey) && /^k$/i.test(key)) {
-        ev.preventDefault();
-      }
+      if (mod && /^k$/i.test(key)) ev.preventDefault();
       enqueue({
         k: "k",
         id: nodeId,
@@ -185,38 +169,33 @@ export default (mountId, escapeKey) => {
   };
 
   const onClick = (ev) => {
-    const mouseEv = ev;
     const target = eventElement(ev);
-    const anchor = target?.closest("a[href]");
-    const href = anchor?.getAttribute("href")?.trim();
-    const nodeId = resolveNodeId(target);
+    const anchor = linkOf(target);
+    const href = attr(anchor, "href");
+    const nodeId = resolveNodeId(anchor ?? target);
 
+    const press = () =>
+      enqueue({ k: "p", id: nodeId, x: ev.clientX || 0, y: ev.clientY || 0 });
     if (!href || href === "#") {
-      if (nodeId) {
-        enqueue({
-          k: "p",
-          id: nodeId,
-          x: mouseEv.clientX || 0,
-          y: mouseEv.clientY || 0,
-        });
-      }
+      if (nodeId) press();
       return;
     }
 
+    const ds = anchor.dataset;
     if (
-      mouseEv.button ||
-      mouseEv.metaKey ||
-      mouseEv.ctrlKey ||
-      mouseEv.shiftKey ||
-      mouseEv.altKey ||
+      ev.button ||
+      ev.metaKey ||
+      ev.ctrlKey ||
+      ev.shiftKey ||
+      ev.altKey ||
       anchor.hasAttribute("download") ||
-      anchor.dataset.nvHardNav === "true"
+      ds.nvHardNav === "true"
     ) {
       return;
     }
 
-    const linkTarget = anchor.getAttribute("target")?.trim();
-    if (linkTarget && linkTarget.toLowerCase() !== "_self") return;
+    const linkTarget = attr(anchor, "target");
+    if (linkTarget && !/^_self$/i.test(linkTarget)) return;
 
     let url;
     try {
@@ -226,37 +205,33 @@ export default (mountId, escapeKey) => {
     }
     if (url.origin !== loc.origin || !/^https?:$/.test(url.protocol)) return;
 
-    const pathSearch = url.pathname + url.search;
-    if (!pendingNav && pathSearch === currentUrl) {
+    if (!pendingNav && pathSearchOf(url) === currentUrl) {
       if (url.hash && url.hash !== loc.hash) return;
       ev.preventDefault();
       return;
     }
 
     ev.preventDefault();
+    if (earlyLinkTaps && ds.nvPress != null && ds.nvId && nodeId && press()) return;
     navigate(url, true);
   };
 
   const onMountKeyDown = (ev) => {
-    recordKeyDown(ev, resolveNodeId(eventElement(ev)) || 1, true);
+    const el = eventElement(ev);
+    // Enter on a link produces a click. Only that click belongs in the drain.
+    if (ev.key === "Enter" && linkOf(el)) return;
+    recordKeyDown(ev, resolveNodeId(el) || 1, true);
   };
 
   const onWindowKeyDown = (ev) => {
-    if (!ev.__n) {
-      recordKeyDown(ev, 1, false);
-    }
+    if (!ev.__n) recordKeyDown(ev, 1, false);
   };
 
   const onSubmit = (ev) => {
     ev.preventDefault();
     const target = eventElement(ev);
     const control = target?.querySelector("input,textarea,select") ?? target;
-
-    enqueue({
-      k: "s",
-      id: resolveNodeId(target) || 1,
-      v: control?.value || "",
-    });
+    enqueue({ k: "s", id: resolveNodeId(target) || 1, v: control?.value || "" });
   };
 
   const onChange = (ev) => {
@@ -265,34 +240,31 @@ export default (mountId, escapeKey) => {
   };
 
   const onPopState = () => {
-    if (!drained && (pendingNav || currentPathSearch() !== currentUrl)) {
+    if (!drained && (pendingNav || pathSearchOf() !== currentUrl)) {
       navigate(new URL(loc.href), false);
     }
   };
 
   const listeners = [
-    ["click", onClick, mountEl],
-    ["keydown", onMountKeyDown, mountEl],
-    ["submit", onSubmit, mountEl],
-    ["change", onChange, mountEl],
+    ["click", onClick],
+    ["keydown", onMountKeyDown],
+    ["submit", onSubmit],
+    ["change", onChange],
     ["keydown", onWindowKeyDown, win],
     ["popstate", onPopState, win],
   ];
 
-  for (const [type, fn, target] of listeners) {
-    target.addEventListener(type, fn);
-  }
+  const bind = (m) => {
+    for (const [t, f, el = mountEl] of listeners) el[m + "EventListener"](t, f);
+  };
+  bind("add");
 
   (host.replay ??= {})[mountId] = () => {
     if (drained) return [];
     drained = true;
-    for (const [type, fn, target] of listeners) {
-      target.removeEventListener(type, fn);
-    }
-    pendingNav?.abort();
-    pendingNav = null;
-    delete navRegistry[mountId];
-    setPendingState(false);
+    bind("remove");
+    pendingNav?.c.abort();
+    clearNav();
     return queue.splice(0);
   };
 };

@@ -1,7 +1,7 @@
 use super::*;
 use nativeview_abi::ColorScheme;
 use nativeview_backend_tui::{contrast_ratio, TermColor};
-use nativeview_date_text::{DateTextMode, DateTextValue};
+use nativeview_date_text::{DateTextMode, DateTextValue, RelativeTimestampStyle};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{AlignItems, Direction, FlexDirection};
@@ -25,7 +25,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 1_000,
             target_epoch_s: 1_095,
             mode: DateTextMode::BoundedCountdown,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: "0:00".into(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, countdown);
 
@@ -34,7 +37,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 1_000,
             target_epoch_s: 0,
             mode: DateTextMode::Timer,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, timer);
 
@@ -43,7 +49,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 1_030 + 135 * 60,
             mode: DateTextMode::Relative,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, rel);
 
@@ -52,7 +61,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 1_030 - 300,
             mode: DateTextMode::Offset,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, off);
 
@@ -61,7 +73,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509, // 2024-02-29T14:05:09Z
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, time_n);
 
@@ -70,7 +85,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Date,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, date_n);
 
@@ -87,7 +105,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, styled);
 
@@ -96,7 +117,10 @@ fn paints_all_six_modes_cell_multiples_typography_and_untruncated_long_fallback(
             start_epoch_s: 0,
             target_epoch_s: 0,
             mode: DateTextMode::Timer,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: long_fb.clone(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, fb_node);
 
@@ -171,7 +195,10 @@ fn backend_needs_next_frame_and_expired_countdown_drops_to_zero_idle_cpu() {
         start_epoch_s: 1_000,
         target_epoch_s: 1_095,
         mode: DateTextMode::BoundedCountdown,
+        relative_style: RelativeTimestampStyle::Compact,
         fallback: "0:00".into(),
+        time_zone: String::new(),
+        locale: String::new(),
     });
     let mut backend = TuiBackend::new(40, 4);
     register_on_with_fixed_now(&mut backend, 1_030);
@@ -183,7 +210,10 @@ fn backend_needs_next_frame_and_expired_countdown_drops_to_zero_idle_cpu() {
         start_epoch_s: 1_000,
         target_epoch_s: 1_030,
         mode: DateTextMode::BoundedCountdown,
+        relative_style: RelativeTimestampStyle::Compact,
         fallback: "0:00".into(),
+        time_zone: String::new(),
+        locale: String::new(),
     });
     let mut backend_exp = TuiBackend::new(40, 4);
     register_on_with_fixed_now(&mut backend_exp, 1_030);
@@ -197,7 +227,10 @@ fn backend_needs_next_frame_and_expired_countdown_drops_to_zero_idle_cpu() {
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         });
         let mut b = TuiBackend::new(40, 4);
         register_on_with_fixed_now(&mut b, 1_030);
@@ -215,7 +248,10 @@ fn backend_needs_next_frame_and_expired_countdown_drops_to_zero_idle_cpu() {
         start_epoch_s: now_s - 5,
         target_epoch_s: now_s + 1,
         mode: DateTextMode::BoundedCountdown,
+        relative_style: RelativeTimestampStyle::Compact,
         fallback: "0:00".into(),
+        time_zone: String::new(),
+        locale: String::new(),
     });
     let mut live_backend = TuiBackend::new(40, 4);
     register_on(&mut live_backend);
@@ -258,7 +294,10 @@ fn measure_hook_resolves_live_cell_metrics_after_set_cell_metrics_without_reregi
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509, // "2024-02-29" (10 cells)
             mode: DateTextMode::Date,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, id);
         tx.set_children(NodeId::ROOT, &[id]);
@@ -301,7 +340,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, pill);
 
@@ -313,7 +355,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, deco_n);
 
@@ -326,7 +371,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Date,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, narrow);
 
@@ -341,7 +389,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, rtl_start);
 
@@ -356,7 +407,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, rtl_end);
 
@@ -366,7 +420,10 @@ fn handles_contrast_over_background_decorations_narrow_clip_rtl_and_light_dark_d
             start_epoch_s: 0,
             target_epoch_s: 1_709_215_509,
             mode: DateTextMode::Time,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: String::new(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, default_fg);
 

@@ -123,6 +123,12 @@ fn walk_blocks(blocks: &mut [Block], fix: &impl Fn(&mut String)) {
                 }
             },
             Block::Component(comp) => walk_component(comp, fix),
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                walk_inlines(summary, fix);
+                walk_blocks(blocks, fix);
+            }
             Block::CodeBlock(_) | Block::Math { .. } | Block::ThematicBreak { .. } => {}
         }
     }
@@ -131,7 +137,14 @@ fn walk_blocks(blocks: &mut [Block], fix: &impl Fn(&mut String)) {
 fn walk_inlines(inlines: &mut [Inline], fix: &impl Fn(&mut String)) {
     for inline in inlines {
         match inline {
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            Inline::Strong(c)
+            | Inline::Emphasis(c)
+            | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c) => {
                 walk_inlines(c, fix)
             }
             Inline::Link { text, url, .. } => {

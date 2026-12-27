@@ -153,6 +153,7 @@ fn visit_non_component_children(block: &Block, f: &mut impl FnMut(&[Block])) {
                 f(&item.blocks);
             }
         }
+        Block::Details { blocks, .. } => f(blocks),
         Block::Component(_)
         | Block::Heading { .. }
         | Block::Paragraph { .. }

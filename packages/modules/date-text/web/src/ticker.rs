@@ -32,7 +32,8 @@ pub(crate) fn now_ms() -> i64 {
     js_sys::Date::now() as i64
 }
 
-/// Runs `change`, then sets the timer to the next change.
+/// Runs `change`, flushes any overdue boundary crossings (e.g. an expired countdown whose
+/// pending timeout was cancelled by an unrelated follow/forget), then arms the next timer.
 fn with(change: impl FnOnce(&mut Ticker)) {
     TICKER.with_borrow_mut(|ticker| {
         change(ticker);
@@ -42,7 +43,13 @@ fn with(change: impl FnOnce(&mut Ticker)) {
         if let Some(id) = ticker.timeout.take() {
             window.clear_timeout_with_handle(id);
         }
-        if let Some(wait) = ticker.times.wait_ms(now_ms()) {
+        let now = now_ms();
+        if ticker.times.has_overdue(now) {
+            ticker
+                .times
+                .tick(now, |el, text| el.set_text_content(Some(text)));
+        }
+        if let Some(wait) = ticker.times.wait_ms(now) {
             let callback = ticker.on_timeout.as_ref().unchecked_ref();
             ticker.timeout = window
                 .set_timeout_with_callback_and_timeout_and_arguments_0(callback, wait as i32)

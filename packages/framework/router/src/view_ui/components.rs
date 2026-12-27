@@ -37,6 +37,20 @@ use super::{
 type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> SharedDriver<R>>;
 type HistoryHook<R> = Box<dyn FnOnce(ScopeId, Navigator<R>, &SharedDriver<R>)>;
 
+#[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+fn attach_history<R: Routable>(scope: ScopeId, nav: Navigator<R>, driver: &SharedDriver<R>) {
+    keep_scroll_in_session(nav.scroll());
+    let (pending, waker) = install_popstate_drain_hook(scope, nav);
+    if let Some(backend) = driver.borrow_mut().history_backend()
+        && let Err(err) = backend.listen(Box::new(move || {
+            pending.set(true);
+            waker.wake();
+        }))
+    {
+        web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&err.to_string()));
+    }
+}
+
 /// Provides a stack + modal [`RouterState<R>`], [`Navigator<R>`], [`Outlet`], and optional
 /// [`ModalHost`] renderer to its subtree.
 ///
@@ -115,50 +129,8 @@ impl<R: Routable> RouterProvider<R> {
         base_path: impl Into<String>,
     ) -> Result<Self, crate::WebHistoryError> {
         let backend = crate::BrowserHistoryBackend::new()?;
-        let adapter = WebHistoryAdapter::new(base_path.into(), backend);
-        let shared_adapter: Rc<RefCell<Option<WebHistoryAdapter<R, crate::BrowserHistoryBackend>>>> =
-            Rc::new(RefCell::new(Some(adapter)));
-        let for_factory = Rc::clone(&shared_adapter);
-        type SharedBrowserDriver<R> =
-            Rc<RefCell<WebHistoryNavDriver<R, crate::BrowserHistoryBackend>>>;
-        let shared_driver_slot: Rc<RefCell<Option<SharedBrowserDriver<R>>>> =
-            Rc::new(RefCell::new(None));
-        let slot_for_factory = Rc::clone(&shared_driver_slot);
-
-        self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {
-            let mut adapter = for_factory
-                .borrow_mut()
-                .take()
-                .expect("browser history adapter consumed once");
-            apply_history_initial_or_restored(&mut router, &mut adapter, hydrated_uri);
-            let driver = Rc::new(RefCell::new(
-                WebHistoryNavDriver::new(router, adapter).with_teardown(|ad| {
-                    ad.backend_mut().unregister_popstate();
-                }),
-            ));
-            *slot_for_factory.borrow_mut() = Some(Rc::clone(&driver));
-            driver as SharedDriver<R>
-        }));
-
-        self.history_hook = Some(Box::new(move |router_scope, nav, _driver| {
-            if let Some(concrete) = shared_driver_slot.borrow().as_ref() {
-                keep_scroll_in_session(nav.scroll());
-                let (pending, waker) = install_popstate_drain_hook(router_scope, nav);
-                if let Err(err) = concrete
-                    .borrow_mut()
-                    .adapter_mut()
-                    .backend_mut()
-                    .register_popstate(move || {
-                        pending.set(true);
-                        waker.wake();
-                    })
-                {
-                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
-                        "[nativeview-router] failed to register popstate listener: {err}"
-                    )));
-                }
-            }
-        }));
+        self = self.with_history(WebHistoryAdapter::new(base_path.into(), backend));
+        self.history_hook = Some(Box::new(attach_history));
         Ok(self)
     }
 
@@ -324,10 +296,14 @@ impl<R: Routable> View for RouterProvider<R> {
     }
 }
 
+type TabBuilder<T, R> = Box<dyn FnOnce(Rc<RefCell<TabRouterState<T, R>>>, bool) -> SharedDriver<R>>;
+
 /// Provides a multi-tab [`TabRouterState<T, R>`], [`Navigator<R>`], [`TabNavigator<T, R>`],
 /// [`Outlet`], and optional [`ModalHost`] renderer to its subtree.
 pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     tab_state: TabRouterState<T, R>,
+    history_builder: Option<TabBuilder<T, R>>,
+    history_hook: Option<HistoryHook<R>>,
     guards: Vec<Box<dyn NavigationGuard<R>>>,
     deep_links: DeepLinkSetup<R>,
     on_dispose: Option<Box<dyn FnOnce()>>,
@@ -343,6 +319,30 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
 }
 
 impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
+    /// Keep a chronological browser history across independent tab stacks.
+    /// `tab_for` selects the owner of cold links and entries restored after reload.
+    pub fn with_history<H: HistoryBackend + 'static>(
+        mut self, adapter: WebHistoryAdapter<R, H>, tab_for: fn(&R) -> T,
+    ) -> Self {
+        self.history_hook = None;
+        self.history_builder = Some(Box::new(move |tabs, hydrated| {
+            let history = crate::web::TabHistory::new(adapter, &mut tabs.borrow_mut(), tab_for, hydrated);
+            Rc::new(RefCell::new(SharedTabDriver(tabs, Some(history))))
+        }));
+        self
+    }
+
+    /// Listen to browser Back and Forward for the lifetime of these tabs.
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    pub fn with_browser_history(
+        self, base_path: impl AsRef<str>, tab_for: fn(&R) -> T,
+    ) -> Result<Self, crate::WebHistoryError> {
+        let backend = crate::BrowserHistoryBackend::new()?;
+        let mut tabs = self.with_history(WebHistoryAdapter::new(base_path, backend), tab_for);
+        tabs.history_hook = Some(Box::new(attach_history));
+        Ok(tabs)
+    }
+
     /// Creates a multi-tab router provider from `tabs` and `initial_tab`.
     pub fn new<V: View + 'static>(
         tabs: Vec<TabSpec<T, R>>,
@@ -361,6 +361,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     ) -> Self {
         Self {
             tab_state: state,
+            history_builder: None,
+            history_hook: None,
             guards: Vec::new(),
             deep_links: DeepLinkSetup::default(),
             on_dispose: None,
@@ -505,24 +507,31 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 });
 
             let shared_tab = tab_state_sig.with_untracked(Rc::clone);
+            let driver: SharedDriver<R> = match self.history_builder {
+                Some(build) => build(shared_tab.clone(), route_uri.peek_view(|uri| !uri.is_empty()) || restored_tab_raw != u32::MAX),
+                None => Rc::new(RefCell::new(SharedTabDriver::<_, _, crate::MemoryHistoryBackend>(
+                    shared_tab.clone(), None,
+                ))),
+            };
             active_tab_index.set(shared_tab.borrow().active_tab_index() as u32);
-
-            let driver_sig: LocalSignal<SharedDriver<R>> = LocalSignal::new_in_scope(
-                router_scope,
-                Rc::new(RefCell::new(SharedTabDriver(Rc::clone(&shared_tab)))) as SharedDriver<R>,
-            );
+            let driver_sig = LocalSignal::new_in_scope(router_scope, driver.clone());
 
             let links = self.deep_links.config.clone();
             let nav = Navigator::provide_in_scope(router_scope, driver_sig, route_uri, links, Some(active_tab_index));
+            if let Some(hook) = self.history_hook {
+                hook(router_scope, nav, &driver);
+            }
             let tab_nav = TabNavigator { nav, state: tab_state_sig, active_tab_index };
             provide_context_in_scope(router_scope, tab_nav);
             self.deep_links.install(move |route| {
                 let _ = tab_nav.apply_deep_link(route);
             });
 
-            if let Some(cb) = self.on_dispose {
-                on_cleanup(cb);
-            }
+            let dispose = self.on_dispose;
+            on_cleanup(move || {
+                driver.borrow_mut().teardown();
+                if let Some(cb) = dispose { cb(); }
+            });
 
             #[cfg(feature = "devtools")]
             if let Some(deeplink_cfg) = self.devtools_attach {

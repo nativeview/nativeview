@@ -230,13 +230,12 @@ fn guard_view(
 ) {
     let guards = try_use_context::<LeaveGuards>()
         .expect("use_leave_guard called outside a RouterProvider or Tabs scope");
-    let when: Rc<dyn Fn() -> bool> = Rc::new(when);
     let id = guards.next_id();
     guards.0.guards.borrow_mut().push(LeaveGuard {
         id,
         view: try_use_context::<CurrentView>().map(|v| v.0),
         shown,
-        when: Rc::clone(&when),
+        when: Rc::new(when),
         on_leave: Rc::new(on_leave),
     });
     guards.changed();
@@ -244,18 +243,4 @@ fn guard_view(
         guards.0.guards.borrow_mut().retain(|g| g.id != id);
         guards.changed();
     });
-
-    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
-    {
-        // Only while there is something to lose: the listener keeps the page out of the browser's
-        // back/forward cache.
-        let question = Rc::new(RefCell::new(None));
-        let on_end = Rc::clone(&question);
-        on_cleanup(move || {
-            on_end.take();
-        });
-        nativeview_reactive::create_effect(move || {
-            question.replace(when().then(crate::web::CloseQuestion::new));
-        });
-    }
 }

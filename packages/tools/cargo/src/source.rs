@@ -50,6 +50,20 @@ impl SourceRoots {
         Self(roots)
     }
 
+    /// Appends additional read-only source roots (such as non-watched path dependencies of a
+    /// standalone app) so library `Location` paths can be read without marking them watched.
+    #[must_use]
+    pub fn with_extra_roots(mut self, extra: impl IntoIterator<Item = PathBuf>) -> Self {
+        for folder in extra {
+            if let (Ok(path), Ok(canonical)) = (absolute(&folder), folder.canonicalize())
+                && !self.0.iter().any(|r| r.canonical == canonical)
+            {
+                self.0.push(Root { path, canonical });
+            }
+        }
+        self
+    }
+
     /// The full path of `file`, or `None` when it is not a Rust file of the app.
     #[must_use]
     pub fn find(&self, file: &str) -> Option<PathBuf> {
@@ -57,7 +71,10 @@ impl SourceRoots {
         let slashes = file.replace('\\', "/");
         let file = Path::new(if cfg!(windows) { file } else { &slashes });
         if file.extension() != Some(OsStr::new("rs"))
-            || file.components().any(|c| matches!(c, Component::ParentDir))
+            || file.components().any(|c| {
+                matches!(c, Component::ParentDir)
+                    || matches!(c, Component::Normal(s) if s == OsStr::new(".nativeview"))
+            })
         {
             return None;
         }
@@ -162,5 +179,23 @@ mod tests {
         let roots = tree.roots(&["ws"]);
         assert_eq!(roots.find("app/src/link.rs"), None);
         assert!(roots.find("app/src/same.rs").is_some(), "a link inside the app is fine");
+    }
+
+    #[test]
+    fn nativeview_metadata_snapshots_are_never_returned() {
+        let tree = Tree::new("nativeview_dir");
+        tree.file("ws/app/.nativeview/bases/0123456789abcdef.rs", "fn snap() {}\n");
+        let roots = tree.roots(&["ws/app"]);
+        assert_eq!(
+            roots.find(".nativeview/bases/0123456789abcdef.rs"),
+            None,
+            ".nativeview base snapshots must never resolve as app sources"
+        );
+        let abs = tree
+            .0
+            .join("ws/app/.nativeview/bases/0123456789abcdef.rs")
+            .display()
+            .to_string();
+        assert_eq!(roots.find(&abs), None);
     }
 }

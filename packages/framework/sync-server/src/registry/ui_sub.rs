@@ -8,8 +8,8 @@ use bytes::Bytes;
 use nativeview_crdt::{CrdtRecord, PeerId, VersionVector};
 use nativeview_sync::{
     AllowAllPolicy, OutboundPacket, PeerPrincipal, PeerRole, People, Person, PresenceFrameView,
-    PresenceTable, RESERVED_SERVER_PEER_MIN, RoomHandle, RoomId, RoomPolicy, SessionId, SyncBody,
-    SyncDoc, SyncError, SyncFrame, SyncRejectReason,
+    PresenceTable, RoomHandle, RoomId, RoomPolicy, SessionId, SyncBody, SyncDoc, SyncError,
+    SyncFrame, SyncRejectReason,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -22,12 +22,6 @@ use crate::broker::RoomBrokerKind;
 
 /// Bounded per-UI-session room notification queue capacity.
 const UI_SUBSCRIPTION_CAP: usize = 128;
-
-/// Number of per-registry host-session slots in the low 16 bits (`0..=0xFFFF`).
-/// Combined with `RegistryShared::host_peer_prefix` in `0..=0xFFFE`, every UI host peer ID
-/// falls strictly inside `RESERVED_SERVER_PEER_MIN..RESERVED_SERVER_NODE_PEER_MIN`, guaranteeing
-/// zero collisions across cluster nodes and zero overlap with `RoomConfig::server_peer_id`.
-const HOST_PEER_LOCAL_MASK: u64 = 0xFFFF;
 
 pub(crate) struct RawUiSubscription {
     pub(crate) sub_id: u64,
@@ -166,25 +160,15 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let needs_sync_resync = Arc::new(AtomicBool::new(false));
         let needs_presence_resync = Arc::new(AtomicBool::new(false));
 
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard
-            .rooms
-            .get_mut(&room_id)
+        let room = self
+            .shared
+            .get_room(room_id)
             .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
 
         // The numbers start over after 65,536 sessions, and a restarted server may draw the prefix of
         // an earlier one. What was written then must keep its author.
-        let host_peer = (0..=HOST_PEER_LOCAL_MASK)
-            .map(|_| {
-                let offset = &self.shared.next_host_peer_offset;
-                let slot = offset.fetch_add(1, Ordering::Relaxed) & HOST_PEER_LOCAL_MASK;
-                PeerId::new(RESERVED_SERVER_PEER_MIN | (self.shared.host_peer_prefix << 16) | slot)
-            })
-            .find(|&peer| {
-                let taken = entry.ui_subs.iter().any(|s| s.principal.peer_id == peer);
-                !taken && entry.room.is_unused_peer(peer)
-            })
-            .ok_or(SyncServerError::PoolOverloaded)?;
+        let host_peer = self.shared.allocate_host_peer(&entry)?;
         let principal = entry
             .room
             .admit_hosted(person, host_peer, PeerRole::ThinClient)?;
@@ -242,11 +226,11 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     ) -> Result<(Vec<SyncFrame>, Vec<Bytes>), SyncServerError> {
         let mut sync_frames = Vec::new();
         let mut presence_frames: Vec<Bytes> = Vec::new();
-        let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard
-            .rooms
-            .get(&room_id)
+        let room = self
+            .shared
+            .get_room(room_id)
             .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let entry = room.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(vv) = local_vv {
             let people = entry.room.people().update_since(0, |_| true);
             sync_frames.push(SyncFrame::new(room_id, SyncBody::People(people)));
@@ -288,12 +272,12 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         let count = records.len();
         let units = sub.room_handle.units_among(&records);
         let mut frames = Vec::new();
+        let room = self
+            .shared
+            .get_room(room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
         let (accepted, people) = {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = guard
-                .rooms
-                .get_mut(&room_id)
-                .ok_or(SyncServerError::RoomNotFound(room_id))?;
+            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
             let own = entry.ui_subs.iter().find(|s| s.sub_id == sub.sub_id);
             let Some(principal) = own.map(|s| s.principal.clone()) else {
                 let reason = SyncRejectReason::AccessRevoked;
@@ -323,8 +307,8 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     }
 
     pub(crate) fn unsubscribe_ui(&self, room_id: RoomId, sub_id: u64) {
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.rooms.get_mut(&room_id) {
+        if let Some(room) = self.shared.get_room(room_id) {
+            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
             entry.ui_subs.retain(|s| s.sub_id != sub_id);
         }
     }

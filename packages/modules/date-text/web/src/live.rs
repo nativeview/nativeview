@@ -1,6 +1,9 @@
 //! The rows whose text changes with the clock, and the moment the next one changes.
 
-use nativeview_date_text::{DateText, DateTextMode, DateTextRef, StackTextBuf, next_date_text_change_ms};
+use nativeview_date_text::{
+    DateText, DateTextMode, DateTextRef, RelativeTimestampStyle, StackTextBuf,
+    next_date_text_change_ms_with_options,
+};
 
 /// Longest wait between two looks at the clock: the clock can jump (sleep, a corrected time),
 /// and a timer that waits for the next hour would show the old text until then.
@@ -12,19 +15,42 @@ struct LiveRow<K, E> {
     start_epoch_s: i64,
     target_epoch_s: i64,
     mode: DateTextMode,
+    relative_style: RelativeTimestampStyle,
+    time_zone: String,
+    locale: String,
     shown_epoch_s: i64,
+    next_due_ms: i64,
 }
 
 impl<K, E> LiveRow<K, E> {
     fn write<'b>(&self, epoch_s: i64, buf: &'b mut StackTextBuf) -> &'b str {
         buf.clear();
-        // A row that shows its fallback is not live.
-        DateText::format_into(self.start_epoch_s, self.target_epoch_s, self.mode, "", epoch_s, buf);
+        // A row that shows its fallback is not live; browser `Intl` offsets are resolved
+        // independently for `target_epoch_s` and `epoch_s` via `register_wasm_time_zone_resolver`.
+        DateText::format_into_with_options(
+            self.start_epoch_s,
+            self.target_epoch_s,
+            self.mode,
+            self.relative_style,
+            &self.time_zone,
+            &self.locale,
+            "",
+            epoch_s,
+            buf,
+        );
         buf.as_str()
     }
 
     fn next_change_ms(&self, now_ms: i64) -> Option<u32> {
-        next_date_text_change_ms(self.start_epoch_s, self.target_epoch_s, self.mode, true, now_ms)
+        next_date_text_change_ms_with_options(
+            self.start_epoch_s,
+            self.target_epoch_s,
+            self.mode,
+            self.relative_style,
+            &self.time_zone,
+            true,
+            now_ms,
+        )
     }
 }
 
@@ -45,17 +71,29 @@ impl<K: Copy + PartialEq, E> LiveTimes<K, E> {
         if !row.is_time_varying() {
             return;
         }
-        let live = LiveRow {
+        let mut live = LiveRow {
             key,
             element,
             start_epoch_s: row.start_epoch_s(),
             target_epoch_s: row.target_epoch_s(),
             mode: row.mode(),
+            relative_style: row.relative_style(),
+            time_zone: row.time_zone().to_owned(),
+            locale: row.locale().to_owned(),
             shown_epoch_s: now_ms.div_euclid(1_000),
+            next_due_ms: i64::MAX,
         };
-        if live.next_change_ms(now_ms).is_some() {
+        if let Some(delay_ms) = live.next_change_ms(now_ms) {
+            live.next_due_ms = now_ms.saturating_add(i64::from(delay_ms));
             self.rows.push(live);
         }
+    }
+
+    /// Returns `true` when at least one followed row has an already-due boundary crossing
+    /// (e.g. a countdown that expired between ticks) that must be flushed before rescheduling.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn has_overdue(&self, now_ms: i64) -> bool {
+        self.rows.iter().any(|row| row.next_due_ms <= now_ms)
     }
 
     pub(crate) fn remove(&mut self, key: K) {
@@ -77,14 +115,23 @@ impl<K: Copy + PartialEq, E> LiveTimes<K, E> {
                 write(&row.element, text);
             }
             row.shown_epoch_s = now_s;
-            row.next_change_ms(now_ms).is_some()
+            if let Some(delay_ms) = row.next_change_ms(now_ms) {
+                row.next_due_ms = now_ms.saturating_add(i64::from(delay_ms));
+                true
+            } else {
+                false
+            }
         });
     }
 
     /// Milliseconds until [`Self::tick`] has something to do; `None` without a live row.
+    /// Reuses each row's stored `next_due_ms` in O(1) per row without recomputing timezones.
+    /// Any row whose prior deadline `next_due_ms <= now_ms` has not yet been consumed returns `Some(0)`
+    /// so an expired countdown is never stranded at `0:01` by an unrelated follow/forget.
     pub(crate) fn wait_ms(&self, now_ms: i64) -> Option<u32> {
-        let next = self.rows.iter().filter_map(|row| row.next_change_ms(now_ms)).min()?;
-        Some(next.min(MAX_WAIT_MS))
+        let min_due = self.rows.iter().map(|row| row.next_due_ms).min()?;
+        let rem = min_due.saturating_sub(now_ms).max(0);
+        Some(u32::try_from(rem).unwrap_or(MAX_WAIT_MS).min(MAX_WAIT_MS))
     }
 }
 
@@ -183,5 +230,38 @@ mod tests {
             times.set(1, (), store.try_row::<DateText>(node).unwrap(), NOW * 1_000);
             assert_eq!(times.wait_ms(NOW * 1_000), None, "{mode:?} {fallback:?}");
         }
+    }
+
+    #[test]
+    fn overdue_countdown_is_not_stranded_by_unrelated_follow_or_forget() {
+        let mut times = LiveTimes::new();
+        // Countdown A expires at NOW + 1; currently showing `0:01` at NOW.
+        follow(&mut times, 1, NOW + 1, DateTextMode::BoundedCountdown, NOW * 1_000);
+        assert_eq!(times.wait_ms(NOW * 1_000), Some(1_000));
+
+        // At NOW + 1.2s (after A's deadline but before A's timer fired), unrelated row B is added
+        // and removed, cancelling the shared timeout. A must remain overdue (`wait_ms == Some(0)`).
+        let after_expiry_ms = (NOW + 1) * 1_000 + 200;
+        follow(&mut times, 2, NOW + 300, DateTextMode::Timer, after_expiry_ms);
+        assert!(times.has_overdue(after_expiry_ms));
+        assert_eq!(times.wait_ms(after_expiry_ms), Some(0));
+        times.remove(2);
+        assert!(times.has_overdue(after_expiry_ms));
+        assert_eq!(times.wait_ms(after_expiry_ms), Some(0));
+
+        // Flushing tick delivers the final `"0:00"` and drops A cleanly.
+        assert_eq!(ticked(&mut times, after_expiry_ms), ["0:00"]);
+        assert!(!times.has_overdue(after_expiry_ms));
+        assert_eq!(times.wait_ms(after_expiry_ms), None);
+    }
+
+    #[test]
+    fn wait_ms_reuses_stored_deadlines_across_multiple_rows() {
+        let mut times = LiveTimes::new();
+        follow(&mut times, 1, NOW + 7_200, DateTextMode::Relative, NOW * 1_000 + 250);
+        follow(&mut times, 2, NOW + 10, DateTextMode::Timer, NOW * 1_000 + 250);
+        assert_eq!(times.wait_ms(NOW * 1_000 + 250), Some(750));
+        assert_eq!(times.wait_ms(NOW * 1_000 + 600), Some(400));
+        assert_eq!(times.wait_ms((NOW + 1) * 1_000), Some(0));
     }
 }

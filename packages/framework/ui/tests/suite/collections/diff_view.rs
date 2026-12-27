@@ -2,11 +2,13 @@
 //! `DiffViewState`, `use_diff_view`, Unified/Split rendering, collapsible context, Light/Dark,
 //! density, and Web SSR).
 
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use nativeview_backend_web::WebBackend;
 use nativeview_interop::traits::UiDensity;
 use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_ui::components::diff_view::DiffViewLabels;
 use nativeview_ui::{
     compute_inline_diff, compute_line_diff, use_diff_view, DiffBlock, DiffRowKind, DiffSpanKind,
     DiffView, DiffViewHandle, DiffViewMode, DiffViewState, Theme, ThemeProvider,
@@ -257,4 +259,213 @@ fn diff_view_renders_unified_split_expand_hunk_nav_themes_and_ssr() {
             .build()
     });
     assert_ne!(h.bg(root), light_h.bg(light_h.find("diff-root")));
+}
+
+#[test]
+fn diff_view_default_labels_preserve_exact_english_copy() {
+    let defaults = DiffViewLabels::default();
+    assert_eq!(defaults.prev, "Prev");
+    assert_eq!(defaults.prev_aria, "Previous change hunk");
+    assert_eq!(defaults.next, "Next");
+    assert_eq!(defaults.next_aria, "Next change hunk");
+    assert_eq!(defaults.unified, "Unified");
+    assert_eq!(defaults.unified_aria, "Unified diff view");
+    assert_eq!(defaults.split, "Split");
+    assert_eq!(defaults.split_aria, "Split diff view");
+    assert_eq!(defaults.controls_aria, "Diff controls");
+    assert_eq!(defaults.hunk, "Hunk");
+    assert_eq!(defaults.no_changes, "No changes");
+    assert_eq!(defaults.empty, "No differences");
+    assert_eq!(defaults.default_old_label, "Original");
+    assert_eq!(defaults.default_new_label, "Modified");
+    assert_eq!(defaults.default_aria_label, "Diff view");
+    assert_eq!(defaults.format_hunk_counter(None, 0), "No changes");
+    assert_eq!(defaults.format_hunk_counter(Some(1), 3), "Hunk 2 / 3");
+    assert_eq!(defaults.format_expand(1), "Expand 1 unchanged line");
+    assert_eq!(defaults.format_expand(5), "Expand 5 unchanged lines");
+    assert_eq!(defaults.format_collapse(1), "Collapse 1 unchanged line");
+    assert_eq!(defaults.format_collapse(5), "Collapse 5 unchanged lines");
+
+    let empty_h = UiHarness::new(|| {
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                DiffView(test_id: "diff-default-empty", before: "", after: "")
+            }
+        }
+    });
+    assert_eq!(
+        empty_h.raw_str(empty_h.find("diff-default-empty"), "accessibilityLabel"),
+        Some("Diff view")
+    );
+    assert_eq!(
+        empty_h.raw_str(empty_h.find("diff-view-toolbar"), "accessibilityLabel"),
+        Some("Diff controls")
+    );
+    assert_eq!(empty_h.text_of("diff-prev-hunk"), "Prev");
+    assert_eq!(empty_h.text_of("diff-next-hunk"), "Next");
+    assert_eq!(empty_h.text_of("diff-mode-unified"), "Unified");
+    assert_eq!(empty_h.text_of("diff-mode-split"), "Split");
+    assert_eq!(empty_h.text_of("diff-hunk-counter"), "No changes");
+    assert_eq!(empty_h.text_of("diff-view-empty"), "No differences");
+}
+
+#[test]
+fn diff_view_custom_labels_render_across_toolbar_empty_split_and_collapsed_ranges() {
+    let custom_labels = DiffViewLabels {
+        prev: Cow::Borrowed("Back"),
+        prev_aria: Cow::Borrowed("Previous section"),
+        next: Cow::Borrowed("Forward"),
+        next_aria: Cow::Borrowed("Next section"),
+        unified: Cow::Borrowed("Combined"),
+        unified_aria: Cow::Borrowed("Combined view"),
+        split: Cow::Borrowed("Side-by-side"),
+        split_aria: Cow::Borrowed("Side-by-side view"),
+        controls_aria: Cow::Borrowed("Comparison controls"),
+        hunk: Cow::Borrowed("Section"),
+        no_changes: Cow::Borrowed("Unchanged"),
+        empty: Cow::Borrowed("Identical"),
+        default_old_label: Cow::Borrowed("Before"),
+        default_new_label: Cow::Borrowed("After"),
+        default_aria_label: Cow::Borrowed("Comparison region"),
+        expand_one: Cow::Borrowed("Show 1 hidden line"),
+        expand_many: Cow::Borrowed("Show {count} hidden lines"),
+        collapse_one: Cow::Borrowed("Hide 1 hidden line"),
+        collapse_many: Cow::Borrowed("Hide {count} hidden lines"),
+    };
+
+    // Build an input that produces both a 1-line collapsed range (between hunk 0 and hunk 1)
+    // and a multi-line collapsed range (trailing 4 lines) with context_lines = 1.
+    // Lines: 1 (changed), 2 (ctx), 3 (collapsed: 1 line), 4 (ctx), 5 (changed), 6 (ctx), 7..=10 (collapsed: 4 lines)
+    let old = (1..=10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let new = (1..=10)
+        .map(|i| {
+            if i == 1 || i == 5 {
+                format!("line {i} updated")
+            } else {
+                format!("line {i}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut h = UiHarness::new({
+        let labels = custom_labels.clone();
+        let old = old.clone();
+        let new = new.clone();
+        move || {
+            view! {
+                ThemeProvider(theme: Theme::LIGHT) {
+                    DiffView(
+                        test_id: "diff-custom",
+                        before: old,
+                        after: new,
+                        context_lines: 1,
+                        mode: DiffViewMode::Split,
+                        old_label: "Base",
+                        labels: labels,
+                    )
+                }
+            }
+        }
+    });
+
+    // Region & toolbar ARIA + visible labels.
+    assert_eq!(
+        h.raw_str(h.find("diff-custom"), "accessibilityLabel"),
+        Some("Comparison region")
+    );
+    assert_eq!(
+        h.raw_str(h.find("diff-view-toolbar"), "accessibilityLabel"),
+        Some("Comparison controls")
+    );
+    assert_eq!(h.text_of("diff-prev-hunk"), "Back");
+    assert_eq!(
+        h.raw_str(h.find("diff-prev-hunk"), "accessibilityLabel"),
+        Some("Previous section")
+    );
+    assert_eq!(h.text_of("diff-next-hunk"), "Forward");
+    assert_eq!(
+        h.raw_str(h.find("diff-next-hunk"), "accessibilityLabel"),
+        Some("Next section")
+    );
+    assert_eq!(h.text_of("diff-mode-unified"), "Combined");
+    assert_eq!(
+        h.raw_str(h.find("diff-mode-unified"), "accessibilityLabel"),
+        Some("Combined view")
+    );
+    assert_eq!(h.text_of("diff-mode-split"), "Side-by-side");
+    assert_eq!(
+        h.raw_str(h.find("diff-mode-split"), "accessibilityLabel"),
+        Some("Side-by-side view")
+    );
+    assert_eq!(h.text_of("diff-hunk-counter"), "Section 1 / 2");
+
+    // Split headers: explicit old_label + localized fallback default_new_label ("After").
+    let root_text = h.text_of("diff-custom");
+    assert!(root_text.contains("Base"));
+    assert!(root_text.contains("After"));
+
+    // Single-line collapsed toggle (range 0) and multi-line collapsed toggle (range 1).
+    assert_eq!(h.text_of("diff-expand-0"), "Show 1 hidden line");
+    assert_eq!(
+        h.raw_str(h.find("diff-expand-0"), "accessibilityLabel"),
+        Some("Show 1 hidden line")
+    );
+    assert_eq!(h.text_of("diff-expand-1"), "Show 4 hidden lines");
+    assert_eq!(
+        h.raw_str(h.find("diff-expand-1"), "accessibilityLabel"),
+        Some("Show 4 hidden lines")
+    );
+
+    // Expanding flips both text and ARIA label to collapse templates.
+    h.press("diff-expand-0");
+    h.press("diff-expand-1");
+    assert_eq!(h.text_of("diff-expand-0"), "Hide 1 hidden line");
+    assert_eq!(
+        h.raw_str(h.find("diff-expand-0"), "accessibilityLabel"),
+        Some("Hide 1 hidden line")
+    );
+    assert_eq!(h.text_of("diff-expand-1"), "Hide 4 hidden lines");
+    assert_eq!(
+        h.raw_str(h.find("diff-expand-1"), "accessibilityLabel"),
+        Some("Hide 4 hidden lines")
+    );
+
+    // Split fallback default_old_label ("Before") when only new_label is passed.
+    let old_fallback_h = UiHarness::new({
+        let labels = custom_labels.clone();
+        move || {
+            view! {
+                ThemeProvider(theme: Theme::LIGHT) {
+                    DiffView(
+                        test_id: "diff-old-fallback",
+                        before: "a",
+                        after: "b",
+                        mode: DiffViewMode::Split,
+                        new_label: "Target",
+                        labels: labels,
+                    )
+                }
+            }
+        }
+    });
+    let old_fallback_text = old_fallback_h.text_of("diff-old-fallback");
+    assert!(old_fallback_text.contains("Before"));
+    assert!(old_fallback_text.contains("Target"));
+
+    // Empty state uses custom empty + no_changes labels.
+    let empty_h = UiHarness::new(move || {
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                DiffView(
+                    test_id: "diff-custom-empty",
+                    before: "",
+                    after: "",
+                    labels: custom_labels,
+                )
+            }
+        }
+    });
+    assert_eq!(empty_h.text_of("diff-view-empty"), "Identical");
+    assert_eq!(empty_h.text_of("diff-hunk-counter"), "Unchanged");
 }

@@ -183,6 +183,17 @@ void test_navigation_hit_testing_and_measure() {
   assert(std::fabs(h - policy_default_height_px()) < 0.01f);
   // A toolkit control height replaces the policy height.
   assert(measure_segmented_control_leaf(in, w, h, 24.0f) && std::fabs(h - 24.0f) < 0.01f);
+  const auto ordinary = in.measure_text;
+  in.measure_text = [](void*, NvStrSlice, float, uint16_t, float, float* width, float* height) noexcept {
+    *width = 45.0f;
+    *height = 57.25f;
+  };
+  assert(measure_segmented_control_leaf(in, w, h));
+  assert(h == 58.0f + 2.0f * policy_inner_inset_px());
+  in.known_height = 22.0f;
+  assert(measure_segmented_control_leaf(in, w, h) && h == 22.0f);
+  in.known_height = std::numeric_limits<float>::quiet_NaN();
+  in.measure_text = ordinary;
   // Short labels floor each segment at the minimum segment width.
   write_field_str(row.data(), NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, 0u, 3u);
   assert(measure_segmented_control_leaf(in, w, h));

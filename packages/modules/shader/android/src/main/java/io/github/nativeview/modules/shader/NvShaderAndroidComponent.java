@@ -90,12 +90,26 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
         return runtimeCache;
     }
 
+    private boolean reducedMotion;
+
+    @Override
+    public void setReducedMotion(boolean reduced) {
+        if (reducedMotion == reduced) return;
+        reducedMotion = reduced;
+        final long now = nowUptimeMillis.getAsLong();
+        for (Integer id : liveNodes) {
+            final Entry entry = cache.get(id);
+            if (entry != null) entry.animClock.setReducedMotion(reduced, now);
+        }
+        syncTicker();
+    }
+
     public boolean hasLiveNodes() {
-        return !liveNodes.isEmpty();
+        return !reducedMotion && !liveNodes.isEmpty();
     }
 
     public int liveNodeCount() {
-        return liveNodes.size();
+        return reducedMotion ? 0 : liveNodes.size();
     }
 
     public boolean isTickScheduled() {
@@ -104,7 +118,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
 
     /** Invokes repaint invalidation for every actively running animated node. */
     public void invalidateLiveNodes(IntConsumer invalidator) {
-        if (invalidator == null || liveNodes.isEmpty()) return;
+        if (invalidator == null || !hasLiveNodes()) return;
         for (Integer nid : liveNodes) {
             invalidator.accept(nid);
         }
@@ -236,8 +250,9 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
             changed = true;
         }
 
-        final boolean running = entry.animClock.sync(timeS, flags, batchNowMs);
-        if (running) {
+        entry.animClock.setReducedMotion(reducedMotion, batchNowMs);
+        entry.animClock.sync(timeS, flags, batchNowMs);
+        if (ShaderFlags.isRunning(flags)) {
             liveNodes.add(nodeId);
         } else {
             liveNodes.remove(nodeId);
@@ -288,7 +303,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     }
 
     private void syncTicker() {
-        if (liveTickerEnabled && !liveNodes.isEmpty()) {
+        if (liveTickerEnabled && hasLiveNodes()) {
             scheduleFrameTick();
         } else {
             cancelFrameTick();
@@ -296,7 +311,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     }
 
     private void scheduleFrameTick() {
-        if (tickScheduled || !liveTickerEnabled || liveNodes.isEmpty() || lastInvalidate == null) return;
+        if (tickScheduled || !liveTickerEnabled || !hasLiveNodes() || lastInvalidate == null) return;
         if (mainHandler == null) {
             final Looper main = Looper.getMainLooper();
             if (main == null) return;
@@ -309,7 +324,7 @@ public final class NvShaderAndroidComponent implements NvAndroidPaintComponent {
     private void onFrameTick() {
         tickScheduled = false;
         final IntConsumer inv = lastInvalidate;
-        if (!liveTickerEnabled || liveNodes.isEmpty() || inv == null) return;
+        if (!liveTickerEnabled || !hasLiveNodes() || inv == null) return;
         invalidateLiveNodes(inv);
         scheduleFrameTick();
     }

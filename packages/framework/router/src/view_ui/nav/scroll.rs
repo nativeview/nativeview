@@ -6,8 +6,7 @@ use std::rc::Rc;
 
 use nativeview_view::{ScrollMemory, ScrollPosition};
 
-/// History entries whose offsets are kept.
-const MAX_ENTRIES: usize = 100;
+use crate::web::MAX_SCROLL_ENTRIES as MAX_ENTRIES;
 
 #[derive(Default)]
 struct Inner {
@@ -52,7 +51,7 @@ impl ScrollHistory {
         let mut out = String::new();
         for (entry, positions) in &self.0.borrow().entries {
             let _ = write!(out, "{entry}:");
-            for p in positions.iter().filter(|p| p.x != 0.0 || p.y != 0.0) {
+            for p in positions {
                 let _ = write!(out, "{:x},{},{};", p.container, p.x, p.y);
             }
             out.push('\n');

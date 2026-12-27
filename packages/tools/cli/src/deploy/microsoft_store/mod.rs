@@ -9,6 +9,7 @@
 //! 3. Read-only and credential-bearing fields (`fileUploadUrl`, `status`, `statusDetails`, `id`,
 //!    etc.) are stripped via [`payload::WritableStoreSubmission`] before `PUT .../submissions/{id}`.
 
+pub(crate) mod manifest;
 pub(crate) mod payload;
 
 #[cfg(test)]
@@ -33,8 +34,8 @@ use super::{
 };
 
 use payload::{
-    inspect_msix_arch_coverage, update_submission_packages, MsixArchCoverage,
-    WritableStoreSubmission,
+    inspect_msix_package, update_submission_packages, validate_incoming_against_app_identity,
+    MsixPackageDescriptor, WritableStoreSubmission,
 };
 
 const DEFAULT_LOGIN_BASE: &str = "https://login.microsoftonline.com";
@@ -313,9 +314,10 @@ fn deploy_microsoft_store_inner(
     let cfg = resolve_ms_store_config(opts, env)?;
     let artifacts = select_msix_artifacts(&opts.artifacts)?;
     // Fail closed BEFORE making any Partner Center API call if any package/bundle cannot be
-    // inspected for exact architecture coverage.
-    for art in &artifacts {
-        let _ = inspect_msix_arch_coverage(art)?;
+    // inspected for exact identity, architecture, and target device family coverage.
+    let mut incoming_descs = Vec::with_capacity(artifacts.len());
+    for &art in &artifacts {
+        incoming_descs.push((inspect_msix_package(art)?, art));
     }
     let access_token = fetch_entra_access_token(&provider.login_base, &cfg, opts, transport)?;
     let secrets = [&cfg.client_secret, &access_token];
@@ -356,6 +358,18 @@ fn deploy_microsoft_store_inner(
     let app_val: Value = get_app_resp.json().map_err(|e| {
         sanitize_secrets(&format!("invalid Partner Center resource JSON: {e}"), &secrets)
     })?;
+    let mut app_package_identity_name = app_val
+        .get("packageIdentityName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if app_package_identity_name.is_some() {
+        let _ = validate_incoming_against_app_identity(
+            &incoming_descs,
+            app_package_identity_name.as_deref(),
+        )?;
+    }
     if let Some(pending_id) = app_val
         .get(pending_key)
         .and_then(|p| p.get("id"))
@@ -432,12 +446,38 @@ fn deploy_microsoft_store_inner(
         ));
     }
 
-    // 4. Compute architecture-scoped package diff and strip read-only/SAS fields before PUT.
+    // 4. For flights without app identity on the flight resource, fetch the parent application
+    //    resource when existing flightPackages exist so packageIdentityName can be inherited.
+    if is_flight
+        && app_package_identity_name.is_none()
+        && submission
+            .get("flightPackages")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    {
+        let parent_app_url = format!("{api_base}/v1.0/my/applications/{app_enc}");
+        let parent_req = ms_authed_request(HttpMethod::Get, &parent_app_url, &access_token, opts);
+        let parent_resp =
+            send_deploy_request(transport, &parent_req, &opts.retry_policy, &secrets)?;
+        if parent_resp.is_success()
+            && let Ok(parent_val) = parent_resp.json::<Value>()
+        {
+            app_package_identity_name = parent_val
+                .get("packageIdentityName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+    }
+
+    // 5. Compute architecture-scoped package diff and strip read-only/SAS fields before PUT.
     let diff = update_submission_packages(
         &mut submission,
         is_flight,
         &artifacts,
         cfg.rollout_bps,
+        app_package_identity_name.as_deref(),
     )?;
     notes.push(diff.summary_line());
     let writable_payload = WritableStoreSubmission::from_cloned_submission(&submission)?.into_value();
@@ -509,30 +549,24 @@ impl DeployProvider for MicrosoftStoreDeployProvider {
             "preserve existing pending submission and abort if one exists (--replace-pending=false)"
         };
 
-        let mut incoming: Vec<(MsixArchCoverage, &DeployArtifact)> = Vec::with_capacity(artifacts.len());
+        let mut incoming: Vec<(MsixPackageDescriptor, &DeployArtifact)> =
+            Vec::with_capacity(artifacts.len());
         for &a in &artifacts {
-            incoming.push((inspect_msix_arch_coverage(a)?, a));
+            incoming.push((inspect_msix_package(a)?, a));
         }
         let added_desc: Vec<String> = incoming
             .iter()
-            .map(|(cov, a)| format!("{} ({})", a.filename, cov.describe()))
+            .map(|(desc, a)| format!("{} ({})", a.filename, desc.describe()))
             .collect();
         let mut arches = std::collections::BTreeSet::new();
-        for (cov, _) in &incoming {
-            match cov {
-                MsixArchCoverage::Single(k) => {
-                    arches.insert(k.as_str());
-                }
-                MsixArchCoverage::Bundle(set) => {
-                    for k in set {
-                        arches.insert(k.as_str());
-                    }
-                }
+        for (desc, _) in &incoming {
+            for k in desc.arches() {
+                arches.insert(k.as_str());
             }
         }
         let arch_list: Vec<&str> = arches.into_iter().collect();
         let replace_scope = format!(
-            "replace only existing packages matching arch [{}]; keep all other architectures and bundles",
+            "replace only existing packages matching compatible identity, target device family, and arch [{}]; keep all other architectures, families, and bundles",
             arch_list.join(", ")
         );
 

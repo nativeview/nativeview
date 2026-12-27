@@ -51,6 +51,9 @@ pub struct SharedTransition {
     /// Whether this node is an individual shared element or a zoom-presented destination container.
     #[effect(paint)]
     pub role: SharedTransitionRole,
+    /// Keep a destination presented until the app has approved a request to leave.
+    #[effect(paint)]
+    pub prevent_dismiss: bool,
 }
 
 const _: () = assert!(SharedTransition::DESC.words() == 3);

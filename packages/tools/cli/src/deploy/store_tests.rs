@@ -346,7 +346,7 @@ impl HttpTransport for ZipInspectingTransport {
 
 fn write_minimal_msix_zip(path: &Path, arch: &str) -> Vec<u8> {
     let xml = format!(
-        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="1.0.0.0" ProcessorArchitecture="{arch}"/></Package>"#
+        r#"<?xml version="1.0"?><Package><Identity Name="Acme.App" Publisher="CN=Acme" Version="1.0.0.0" ProcessorArchitecture="{arch}"/><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0"/></Dependencies></Package>"#
     );
     write_zip_entries(
         &[ZipEntryInput {
@@ -411,7 +411,13 @@ fn microsoft_store_public_submission_bundles_msix_preserves_pricing_and_commits(
                     "en-us": {"baseListing": {"title": "Acme"}}
                 },
                 "applicationPackages": [
-                    {"fileName": "Acme_0.9.0_x64.msix", "fileStatus": "Uploaded"}
+                    {
+                        "fileName": "Acme_0.9.0_x64.msix",
+                        "fileStatus": "Uploaded",
+                        "packageIdentityName": "Acme.App",
+                        "architecture": "x64",
+                        "targetDeviceFamilies": ["Windows.Desktop"]
+                    }
                 ]
             }),
             vec![],
@@ -634,4 +640,78 @@ fn exclusive_temp_files_use_strict_modes_and_entra_scrubs_urlencoded_secret() {
     let err = MicrosoftStoreDeployProvider::new().deploy(&opts, &env, &mut mock).unwrap_err();
     assert!(!err.contains(raw_secret), "raw secret leaked: {err}");
     assert!(!err.contains(&encoded_secret), "url-encoded secret leaked: {err}");
+}
+
+#[test]
+fn microsoft_store_live_bundle_submission_inherits_app_identity_and_nested_tdfs() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner_x64 = dir.path().join("Contoso_2.0.0_x64.msix");
+    let inner_xml = r#"<?xml version="1.0"?><Package><Identity Name="12345Contoso.MyApp" Publisher="CN=Contoso" Version="2.0.0.0" ProcessorArchitecture="x64"/><Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies></Package>"#;
+    write_zip_entries(
+        &[ZipEntryInput {
+            path: "AppxManifest.xml".to_owned(),
+            data: inner_xml.as_bytes().to_vec(),
+            unix_mode: 0o100_644,
+            compression: ZipCompression::Deflate,
+        }],
+        &inner_x64,
+    )
+    .unwrap();
+    let bundle = dir.path().join("Contoso_2.0.0.msixbundle");
+    let bundle_xml = r#"<?xml version="1.0"?><Bundle SchemaVersion="4.0" xmlns="http://schemas.microsoft.com/appx/2013/bundle"><Identity Name="12345Contoso.MyApp" Publisher="CN=Contoso" Version="2.0.0.0"/><Packages><Package Type="application" Architecture="x64" FileName="Contoso_2.0.0_x64.msix"/></Packages></Bundle>"#;
+    write_zip_entries(
+        &[
+            ZipEntryInput {
+                path: "AppxMetadata/AppxBundleManifest.xml".to_owned(),
+                data: bundle_xml.as_bytes().to_vec(),
+                unix_mode: 0o100_644,
+                compression: ZipCompression::Deflate,
+            },
+            ZipEntryInput {
+                path: "Contoso_2.0.0_x64.msix".to_owned(),
+                data: fs::read(&inner_x64).unwrap(),
+                unix_mode: 0o100_644,
+                compression: ZipCompression::Store,
+            },
+        ],
+        &bundle,
+    )
+    .unwrap();
+
+    let mut opts = DeployOptions::new(NvManifest::default(), "com.contoso.myapp", "MyApp", "2.0.0");
+    opts.artifacts = vec![DeployArtifact::from_path(&bundle).unwrap()];
+    opts.retry_policy = zero_delay_retry();
+    let env = MapEnv::from_pairs(&[
+        ("NV_MS_STORE_TENANT_ID", "t-live"),
+        ("NV_MS_STORE_CLIENT_ID", "c-live"),
+        ("NV_MS_STORE_CLIENT_SECRET", "s-live"),
+        ("NV_MS_STORE_APP_ID", "9NBLGGH4R315"),
+    ]);
+
+    let mut mock = MockHttpTransport::new();
+    mock.push_json(200, &json!({"access_token": "tok"}), vec![])
+        .push_json(200, &json!({"id": "9NBLGGH4R315", "packageIdentityName": "12345Contoso.MyApp"}), vec![])
+        .push_json(
+            201,
+            &json!({
+                "id": "sub-bundle-live",
+                "fileUploadUrl": "https://blob.core.windows.net/uploads/b.zip?sig=SAS",
+                "applicationPackages": [
+                    {"fileName": "Contoso_1.0.0_x64.msix", "architecture": "x64", "targetDeviceFamilies": ["Windows.Desktop min version 10.0.17763.0"], "fileStatus": "Uploaded"},
+                    {"fileName": "Contoso_1.0.0_arm64.msix", "architecture": "arm64", "targetDeviceFamilies": ["Windows.Desktop min version 10.0.17763.0"], "fileStatus": "Uploaded"}
+                ]
+            }),
+            vec![],
+        )
+        .push_json(201, &Value::Null, vec![])
+        .push_json(200, &json!({"id": "sub-bundle-live"}), vec![])
+        .push_json(202, &json!({"status": "CommitStarted"}), vec![]);
+
+    MicrosoftStoreDeployProvider::new().deploy(&opts, &env, &mut mock).unwrap();
+    let put_body = body_json(&mock.requests()[4].body);
+    let pkgs = put_body["applicationPackages"].as_array().unwrap();
+    assert_eq!(pkgs[0]["fileStatus"], json!("PendingDelete"));
+    assert_eq!(pkgs[1]["fileStatus"], json!("Uploaded"));
+    assert_eq!(pkgs[2]["fileName"], json!("Contoso_2.0.0.msixbundle"));
+    assert_eq!(pkgs[2]["fileStatus"], json!("PendingUpload"));
 }

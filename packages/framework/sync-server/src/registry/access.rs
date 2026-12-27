@@ -8,7 +8,7 @@ use nativeview_sync::{
 };
 
 use super::encode::{encode_peer_left_bytes, notify_ui_presence, notify_ui_sync};
-use super::{RegistryInner, RoomEntry, RoomRegistry};
+use super::{RegistryShared, RoomEntry, RoomRegistry};
 use crate::SyncServerError;
 use crate::broker::RoomBrokerKind;
 
@@ -32,7 +32,7 @@ impl<P: RoomPolicy> RoomEntry<P> {
     }
 
     /// Asks the policy again about the hosted sessions. Those without access end at once.
-    fn recheck_hosted(&mut self, person: Option<&PersonId>) {
+    pub(super) fn recheck_hosted(&mut self, person: Option<&PersonId>) {
         let room = &self.room;
         self.ui_subs.retain_mut(|sub| {
             let who = &sub.principal;
@@ -75,42 +75,69 @@ pub(super) fn encode_people(room_id: RoomId, update: PeopleUpdate) -> Option<Byt
         .ok()
 }
 
-impl<P: RoomPolicy> RegistryInner<P> {
-    /// Takes the sessions that lost their place out of the books.
-    pub(super) fn drop_sessions(
-        &mut self,
+impl<P: RoomPolicy + Send + 'static> RegistryShared<P> {
+    /// Takes sessions that lost their place out of `session_to_room` while the room's mutex is
+    /// still held, checking `room_gen` so a replaced room never evicts a successor room's route.
+    pub(super) fn drop_session_routes_locked(
+        &self,
         room_id: RoomId,
+        room_gen: u64,
         gone: &[(SessionId, PeerId)],
-        now_ms: u64,
     ) {
-        for (sid, peer) in gone {
-            if self.session_to_room.get(sid) == Some(&room_id) {
-                self.session_to_room.remove(sid);
+        if gone.is_empty() {
+            return;
+        }
+        let mut s2r = self
+            .session_to_room
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        if !self.is_current_room_gen(room_id, room_gen) {
+            return;
+        }
+        for (sid, _) in gone {
+            if s2r.get(sid) == Some(&room_id) {
+                s2r.remove(sid);
             }
-            if let Some(entry) = self.rooms.get_mut(&room_id) {
-                entry.notify_ui_left(room_id, *peer, now_ms);
+        }
+    }
+
+    /// Connections that are open since before a change must not bring the old name back.
+    pub(super) fn refresh_connections(&self, person: &Person, as_of_ms: u64) {
+        let mut conns = self.connections.write().unwrap_or_else(|e| e.into_inner());
+        for connection in conns.values_mut() {
+            if connection.person.id() == person.id() && connection.as_of_ms <= as_of_ms {
+                connection.person = person.clone();
+                connection.as_of_ms = as_of_ms;
             }
         }
     }
 
     /// Rechecks one room; see [`RoomRegistry::recheck_access`].
     pub(super) fn recheck_room(
-        &mut self,
+        &self,
         room_id: RoomId,
         person: Option<&PersonId>,
         now_ms: u64,
         outbound: Option<&mut Vec<(SessionId, OutboundPacket)>>,
     ) -> Vec<PeerId> {
-        let Some(entry) = self.rooms.get_mut(&room_id) else {
+        let Some(room) = self.get_room(room_id) else {
             return Vec::new();
         };
-        let gone = entry.room.recheck_access(person, now_ms);
-        entry.recheck_hosted(person);
-        if let Some(outbound) = outbound {
-            entry.room.drain_all_outbound(outbound);
-        }
-        let _ = entry.room.take_presence_ui_dirty();
-        self.drop_sessions(room_id, &gone, now_ms);
+        let gone = {
+            let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
+            let gone = entry.room.recheck_access(person, now_ms);
+            entry.recheck_hosted(person);
+            if let Some(outbound) = outbound {
+                entry.room.drain_all_outbound(outbound);
+            }
+            let _ = entry.room.take_presence_ui_dirty();
+            for &(sid, peer) in &gone {
+                entry.member_epochs.remove(&sid);
+                entry.notify_ui_left(room_id, peer, now_ms);
+            }
+            self.drop_session_routes_locked(room_id, entry.room_gen, &gone);
+            gone
+        };
         gone.into_iter().map(|(_, peer)| peer).collect()
     }
 
@@ -118,15 +145,19 @@ impl<P: RoomPolicy> RegistryInner<P> {
     /// refusal is the exception, it is what a former member hears last.
     pub(crate) fn fate(&self, sid: SessionId, packet: &OutboundPacket) -> PacketFate {
         let is_member = |room_id| {
-            self.rooms
-                .get(&room_id)
-                .is_some_and(|e| e.room.is_peer_joined(sid))
+            self.get_room(room_id)
+                .is_some_and(|r| r.lock().unwrap_or_else(|e| e.into_inner()).room.is_peer_joined(sid))
         };
         match packet.channel {
             OutboundChannel::ReliableSync => match SyncFrame::decode_header(&packet.payload) {
                 Ok(header) if is_member(header.room_id) => PacketFate::Send,
                 Ok(header) if header.op == SyncOp::SyncReject => {
-                    if self.session_to_room.contains_key(&sid) {
+                    if self
+                        .session_to_room
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains_key(&sid)
+                    {
                         PacketFate::Send
                     } else {
                         PacketFate::SendLast
@@ -142,7 +173,7 @@ impl<P: RoomPolicy> RegistryInner<P> {
     }
 }
 
-/// What to do with a packet on its way out ([`RegistryInner::fate`]).
+/// What to do with a packet on its way out ([`RegistryShared::fate`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PacketFate {
     /// Its session takes part in the room.
@@ -157,20 +188,16 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
     /// Notes who the server found behind a transport session, before its first frame. A session
     /// nobody was named for is [`Person::anonymous`].
     pub fn connect(&self, session_id: SessionId, person: Person, now_ms: u64) {
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         let connection = Connection::new(session_id, person, now_ms);
-        guard.connections.insert(session_id, connection);
+        self.shared
+            .connections
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id, connection);
     }
 
     /// Asks the [`RoomPolicy`] again what people may do, in one room or in all, after rights have
     /// changed. `None` for `person` asks about everybody.
-    ///
-    /// Whoever lost access is out when this returns, and their queued packets are gone. That covers
-    /// sessions the server hosts itself, and other server nodes are told to do the same. Clients
-    /// learn the reason and keep what they have not sent.
-    ///
-    /// The policy must see the new rights already: it is the only source of truth, also for the
-    /// next attempt to join. Returns the number of clients that are out on this node.
     pub fn recheck_access(
         &self,
         person: Option<&PersonId>,
@@ -198,14 +225,22 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         now_ms: u64,
         mut outbound: Option<&mut Vec<(SessionId, OutboundPacket)>>,
     ) -> Vec<(RoomId, PeerId)> {
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
         let rooms: Vec<RoomId> = match room {
             Some(room_id) => vec![room_id],
-            None => guard.rooms.keys().copied().collect(),
+            None => self
+                .shared
+                .rooms
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .keys()
+                .copied()
+                .collect(),
         };
         let mut gone = Vec::new();
         for room_id in rooms {
-            let peers = guard.recheck_room(room_id, person, now_ms, outbound.as_deref_mut());
+            let peers = self
+                .shared
+                .recheck_room(room_id, person, now_ms, outbound.as_deref_mut());
             gone.extend(peers.into_iter().map(|peer| (room_id, peer)));
         }
         gone
@@ -219,16 +254,14 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         now_ms: u64,
         outbound: &mut Vec<(SessionId, OutboundPacket)>,
     ) {
+        self.shared.refresh_connections(person, now_ms);
         let mut published = Vec::new();
-        {
-            let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-            guard.refresh_connections(person, now_ms);
-            for (&room_id, entry) in &mut guard.rooms {
-                if entry.room.describe_person(person, now_ms) {
-                    entry.room.drain_all_outbound(outbound);
-                    let update = entry.announce_people(room_id, true);
-                    published.extend(update.map(|bytes| (room_id, bytes)));
-                }
+        for (room_id, room_arc) in self.shared.snapshot_rooms() {
+            let mut entry = room_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if entry.room.describe_person(person, now_ms) {
+                entry.room.drain_all_outbound(outbound);
+                let update = entry.announce_people(room_id, true);
+                published.extend(update.map(|bytes| (room_id, bytes)));
             }
         }
         for (room_id, bytes) in published {
@@ -238,17 +271,12 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
 
     /// Encodes `room_id` for the server's own storage, with everything that has to survive a
     /// restart ([`nativeview_sync::Room::save`]).
-    ///
-    /// A server that keeps rooms goes through these steps again and again:
-    ///
-    /// 1. ask [`Self::unsaved_rooms`] which rooms changed,
-    /// 2. call this,
-    /// 3. store the bytes so that they survive a crash,
-    /// 4. call [`Self::confirm_saved`]. **Only now authors hear that their work is safe.**
     pub fn save_room(&self, room_id: RoomId) -> Result<SavedRoom, SyncServerError> {
-        let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = guard.rooms.get(&room_id);
-        let entry = entry.ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let room = self
+            .shared
+            .get_room(room_id)
+            .ok_or(SyncServerError::RoomNotFound(room_id))?;
+        let entry = room.lock().unwrap_or_else(|e| e.into_inner());
         Ok(entry.room.save()?)
     }
 
@@ -260,39 +288,32 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         mark: &SaveMark,
         outbound: &mut Vec<(SessionId, OutboundPacket)>,
     ) {
-        let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.rooms.get_mut(&room_id) {
-            entry.room.confirm_saved(mark);
-            entry.room.drain_all_outbound(outbound);
-        }
+        let Some(room) = self.shared.get_room(room_id) else {
+            return;
+        };
+        let mut entry = room.lock().unwrap_or_else(|e| e.into_inner());
+        entry.room.confirm_saved(mark);
+        entry.room.drain_all_outbound(outbound);
     }
 
     /// Rooms kept by the app ([`nativeview_sync::RoomStorage::App`]) that changed since the last
     /// [`Self::confirm_saved`].
     pub fn unsaved_rooms(&self) -> Vec<RoomId> {
-        let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let rooms = guard.rooms.iter();
-        rooms
-            .filter(|(_, entry)| entry.room.has_unsaved_changes())
-            .map(|(&room_id, _)| room_id)
-            .collect()
+        let mut out = Vec::new();
+        for (room_id, room_arc) in self.shared.snapshot_rooms() {
+            let entry = room_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if entry.room.has_unsaved_changes() {
+                out.push(room_id);
+            }
+        }
+        out
     }
 
     /// Decides what happens to outgoing packets, for all at the same moment.
     pub(crate) fn fates(&self, packets: &[(SessionId, OutboundPacket)]) -> Vec<PacketFate> {
-        let guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
-        packets.iter().map(|(sid, p)| guard.fate(*sid, p)).collect()
-    }
-}
-
-impl<P: RoomPolicy> RegistryInner<P> {
-    /// Connections that are open since before a change must not bring the old name back.
-    pub(super) fn refresh_connections(&mut self, person: &Person, as_of_ms: u64) {
-        for connection in self.connections.values_mut() {
-            if connection.person.id() == person.id() && connection.as_of_ms <= as_of_ms {
-                connection.person = person.clone();
-                connection.as_of_ms = as_of_ms;
-            }
-        }
+        packets
+            .iter()
+            .map(|(sid, p)| self.shared.fate(*sid, p))
+            .collect()
     }
 }

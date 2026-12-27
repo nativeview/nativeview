@@ -137,7 +137,6 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
         let om = Rc::clone(&om_c);
         let to = Rc::clone(&to_c);
         RouterProvider::new(MobileRoute::Home, move |route| {
-            *rc.borrow_mut() = Some(route.clone());
             let label = match route {
                 MobileRoute::Home => "Home".to_owned(),
                 MobileRoute::Detail { id } => format!("Detail:{id}"),
@@ -147,6 +146,7 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
             let nav = use_router::<MobileRoute>();
             let gd_n = Rc::clone(&gd);
             let om_n = Rc::clone(&om);
+            let home = *route == MobileRoute::Home;
             let to_n = Rc::clone(&to);
             Node::new()
                 .child(Text(label))
@@ -159,7 +159,7 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
                 )
                 .child(
                     Node::new()
-                        .with(table_fn(move |_, id| om_n.set(Some(id))))
+                        .with(table_fn(move |_, id| if home { om_n.set(Some(id)); }))
                         .on_press(move |_| {
                             let _ = nav.open_modal(MobileRoute::Sheet);
                         }),
@@ -187,6 +187,13 @@ fn system_back_bridge_drives_scene_fact_and_yields_to_top_layer_overlays() {
             mc.set(true);
             Text(format!("Modal:{m:?}"))
         })
+        .child(nativeview_view::LazyChildren::new(move || {
+            // A navigation can reverse while both screens are still mounted.
+            let route = use_route::<MobileRoute>();
+            let observed = rc.clone();
+            nativeview_reactive::create_effect(move || *observed.borrow_mut() = Some(route.get()));
+            (Outlet::new(), ModalHost::new())
+        }))
     });
 
     let mut rt = RuntimeBuilder::new()
@@ -495,6 +502,11 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
     surface.dispatch_events(up.as_validated());
     let _ = surface.reconcile(FrameId(4));
 
+    // The outgoing page completes its travel from the finger before disposal.
+    for frame in 5..80 {
+        surface.tick(frame * 16);
+        surface.reconcile(FrameId(frame));
+    }
     let final_texts = live_texts(surface.store());
     assert!(
         final_texts.contains(&"GESTURE:false|0.000".to_owned()),

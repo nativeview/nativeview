@@ -13,7 +13,7 @@ use std::borrow::Cow;
 
 use nativeview_reactive::{CopyProp, FlatStr, Memo, ReadSignal, Signal};
 
-pub use into::{markers, IntoProp};
+pub use into::{markers, IntoProp, PropConvertFrom};
 pub use into_opt::IntoOptProp;
 pub use opt_text::IntoOptTextProp;
 pub use style_spec::{style_markers, IntoStyleSpecProp};

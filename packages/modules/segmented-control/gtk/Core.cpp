@@ -263,6 +263,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   bool probe_native_segments(const NvLeafMeasureInput& input, float& out_w, float& out_h) const {
     GtkWidget* box = probe_.get([] { return make_segment_box(GTK_ACCESSIBLE_ROLE_RADIO_GROUP); });
     if (box == nullptr) return false;
+    probe_.apply_font(input);
     while (GtkWidget* child = gtk_widget_get_first_child(box)) gtk_box_remove(GTK_BOX(box), child);
     bool any = false;
     nv::segmented_control::for_each_segment_label(input, [&](std::string_view label) {

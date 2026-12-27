@@ -258,7 +258,9 @@ impl Patch {
     }
 
     /// Where the thing that starts at `offset` is after the changes. `None` when it was replaced.
-    pub(crate) fn map(&self, offset: usize) -> Option<usize> {
+    /// Maps a byte `offset` in the pre-patch text to its position after this patch, or `None` if
+    /// `offset` falls strictly inside a replaced range.
+    pub fn map(&self, offset: usize) -> Option<usize> {
         let mut moved = 0usize;
         for change in &self.0 {
             if offset < change.range.start {

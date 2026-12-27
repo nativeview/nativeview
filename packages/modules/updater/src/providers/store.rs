@@ -4,36 +4,46 @@
 use std::sync::Arc;
 
 use crate::error::UpdaterError;
-use crate::native::bridge::platform_bridge_check_store_update;
+use crate::native::bridge::platform_bridge_check_store_update_with_force;
 use crate::spec::{InstallOrigin, PayloadFormat, UpdateInfo, UpdateKind};
 use crate::spi::{CheckContext, ProviderCapabilities, UpdateProvider};
 
 /// Injectable store probe callback (`Ok(true)` = store update available).
 pub type StoreProbeFn = Arc<dyn Fn() -> Result<bool, UpdaterError> + Send + Sync>;
 
+/// Injectable store probe callback receiving `force_refresh` (`ctx.options.force`).
+pub type ForceStoreProbeFn = Arc<dyn Fn(bool) -> Result<bool, UpdaterError> + Send + Sync>;
+
 /// [`UpdateProvider`] querying the native platform store bridge for store-managed installs.
 pub struct PlatformStoreProvider {
     id: String,
     app_store_id: Option<String>,
     msix_appinstaller_uri: Option<String>,
-    probe: StoreProbeFn,
+    probe: ForceStoreProbeFn,
 }
 
 impl PlatformStoreProvider {
-    /// Creates a [`PlatformStoreProvider`] backed by [`platform_bridge_check_store_update`].
+    /// Creates a [`PlatformStoreProvider`] backed by [`platform_bridge_check_store_update_with_force`].
     #[must_use]
     pub fn new(app_store_id: Option<String>, msix_appinstaller_uri: Option<String>) -> Self {
         Self {
             id: "platform-store".to_owned(),
             app_store_id,
             msix_appinstaller_uri,
-            probe: Arc::new(platform_bridge_check_store_update),
+            probe: Arc::new(platform_bridge_check_store_update_with_force),
         }
     }
 
     /// Overrides the store probe function (useful for deterministic tests).
     #[must_use]
     pub fn with_probe(mut self, probe: StoreProbeFn) -> Self {
+        self.probe = Arc::new(move |_force| probe());
+        self
+    }
+
+    /// Overrides the store probe function with explicit `force_refresh` visibility.
+    #[must_use]
+    pub fn with_force_probe(mut self, probe: ForceStoreProbeFn) -> Self {
         self.probe = probe;
         self
     }
@@ -96,7 +106,7 @@ impl UpdateProvider for PlatformStoreProvider {
         if !is_store_origin(ctx.origin) {
             return Ok(None);
         }
-        match (self.probe)() {
+        match (self.probe)(ctx.options.force) {
             Ok(false) | Err(UpdaterError::Unsupported(_)) => Ok(None),
             Ok(true) => Ok(Some(UpdateInfo {
                 update_id: format!("store-{:?}-{}", ctx.origin, ctx.current_sequence.saturating_add(1)),

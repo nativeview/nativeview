@@ -14,6 +14,19 @@ use crate::slab::{
 };
 use crate::types::{into_shared_any, FetchTicket, QueryHandle, Shared};
 
+/// Outcome returned by [`QueryClient::fetch_handle_outcome`] and
+/// [`QueryClient::fetch_handle_outcome_with_retry`], distinguishing whether this specific fetch
+/// completion actually committed a new slot `data_version` (`committed_version: Some(v)`) versus
+/// returning cached/externally-superseded data (`committed_version: None`).
+#[derive(Debug)]
+pub struct FetchHandleOutcome<T> {
+    /// Current settled slot value after the fetch lifecycle completes, if present.
+    pub data: Option<Shared<T>>,
+    /// Exact slot `data_version` committed by this fetch completion, or `None` if the fetch was
+    /// superseded (e.g. by a concurrent `set_query_data`), deduplicated onto a leader, or unused.
+    pub committed_version: Option<u32>,
+}
+
 pub(crate) enum FetchStart {
     Started(FetchTicket, RawCall),
     Wait { completed_seq: u32, inv_ver: u64 },
@@ -149,10 +162,24 @@ impl<T, C> QueryClient<T, C> {
     where
         P: Procedure<Effect = Query>,
     {
+        self.complete_fetch_shared_with_version::<P>(ticket, result, raw_error)
+            .0
+    }
+
+    pub(crate) fn complete_fetch_shared_with_version<P>(
+        &self,
+        ticket: FetchTicket,
+        result: Result<CallReply<P::Output>, Shared<RpcError<P::Error>>>,
+        raw_error: Option<RawErrorWire>,
+    ) -> (bool, Option<u32>)
+    where
+        P: Procedure<Effect = Query>,
+    {
         let now_ms = self.inner.clock.now_ms();
-        let (accepted, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
+        let is_ok_result = result.is_ok();
+        let (accepted, committed_ver, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
             if !s.is_live(ticket.handle) {
-                return (false, None, Vec::new(), None, None);
+                return (false, None, None, Vec::new(), None, None);
             }
             let idx = ticket.handle.slot.index();
             let same_fetch =
@@ -166,7 +193,7 @@ impl<T, C> QueryClient<T, C> {
                 } else {
                     (None, Vec::new())
                 };
-                return (false, wake, waiters, None, None);
+                return (false, None, wake, waiters, None, None);
             }
             s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
             let meta = &mut s.metas[idx];
@@ -206,9 +233,10 @@ impl<T, C> QueryClient<T, C> {
                         None
                     };
                     let wake = s.mark_dirty(ticket.handle.slot);
+                    let committed_ver = Some(s.metas[idx].data_version);
                     let sync_payload =
                         crate::sync::prepare_slot_sync_emit(s, ticket.handle.slot, now_ms);
-                    (true, wake, waiters, job, sync_payload)
+                    (true, committed_ver, wake, waiters, job, sync_payload)
                 }
                 Err(ref err)
                     if matches!(
@@ -218,7 +246,7 @@ impl<T, C> QueryClient<T, C> {
                     ) =>
                 {
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, wake, waiters, None, None)
+                    (true, None, wake, waiters, None, None)
                 }
                 Err(shared_err) => {
                     if !meta.has_data() {
@@ -232,16 +260,28 @@ impl<T, C> QueryClient<T, C> {
                         ticket.fetch_gen,
                     ));
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, wake, waiters, None, None)
+                    (true, None, wake, waiters, None, None)
                 }
             }
         });
-        let recompute_wake = job.and_then(|j| self.recompute_jobs_outside_lock(vec![j]));
+        let (recompute_wake, recompute_ver, recompute_ownership_lost) = match job {
+            Some(j) => self.recompute_jobs_outside_lock_tracking(
+                vec![j],
+                (accepted && is_ok_result)
+                    .then_some((ticket.handle, ticket.fetch_gen, ticket.wildcard_epoch)),
+            ),
+            None => (None, None, false),
+        };
+        let final_ver = if accepted && is_ok_result && !recompute_ownership_lost {
+            recompute_ver.or(committed_ver)
+        } else {
+            None
+        };
         run_side_effects(recompute_wake.or(wake), waiters);
         if let Some((cb, emit)) = sync_payload {
             emit.dispatch(&cb, i64::try_from(now_ms).unwrap_or(i64::MAX));
         }
-        accepted
+        (accepted, final_ver)
     }
 
     /// Cancels an in-flight ticket when the driving future is dropped mid-`.await`, clearing
@@ -270,9 +310,19 @@ impl<T, C> QueryClient<T, C> {
     /// dirty so callers can fire ONE coalesced wake after releasing all locks.
     pub(crate) fn recompute_jobs_outside_lock(
         &self,
-        mut jobs: Vec<RecomputeJob>,
+        jobs: Vec<RecomputeJob>,
     ) -> Option<crate::state::WakeCallback> {
+        self.recompute_jobs_outside_lock_tracking(jobs, None).0
+    }
+
+    fn recompute_jobs_outside_lock_tracking(
+        &self,
+        mut jobs: Vec<RecomputeJob>,
+        track: Option<(QueryHandle, u32, u32)>,
+    ) -> (Option<crate::state::WakeCallback>, Option<u32>, bool) {
         let mut wake_out = None;
+        let mut tracked_ver = None;
+        let mut ownership_lost = false;
         while !jobs.is_empty() {
             let computed: Vec<(QuerySlotId, u32, u16, crate::types::SharedAny)> = jobs
                 .iter()
@@ -285,6 +335,10 @@ impl<T, C> QueryClient<T, C> {
                 for (slot, generation, rev, value) in computed {
                     let handle = QueryHandle { slot, generation };
                     if !s.is_live(handle) {
+                        if track.is_some_and(|(th, _, _)| th == handle) {
+                            ownership_lost = true;
+                            tracked_ver = None;
+                        }
                         continue;
                     }
                     let idx = slot.index();
@@ -292,6 +346,16 @@ impl<T, C> QueryClient<T, C> {
                         s.payloads[idx].effective_optimistic = Some(value);
                         if let Some(cb) = s.mark_dirty(slot) {
                             wake_cb = Some(cb);
+                        }
+                        if let Some((th, fgen, wepoch)) = track
+                            && th == handle
+                        {
+                            if s.metas[idx].fetch_gen == fgen && s.wildcard_epoch == wepoch {
+                                tracked_ver = Some(s.metas[idx].data_version);
+                            } else {
+                                ownership_lost = true;
+                                tracked_ver = None;
+                            }
                         }
                     } else if let Some(retry) =
                         prepare_recompute_job(slot, &mut s.metas[idx], &mut s.payloads[idx])
@@ -305,7 +369,7 @@ impl<T, C> QueryClient<T, C> {
                 wake_out = wake;
             }
         }
-        wake_out
+        (wake_out, tracked_ver, ownership_lost)
     }
 }
 

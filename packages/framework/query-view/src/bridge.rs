@@ -124,6 +124,12 @@ impl QueryBridge {
         self.provider_scope
     }
 
+    /// Returns the platform sleep handle used for retry backoff and periodic query polling.
+    #[inline]
+    pub(crate) fn sleep_handle(&self) -> SleepHandle {
+        self.sleep.clone()
+    }
+
     /// Allocates a `<QuerySuspense>` slot ID with the allocator `SsrBoundaryRegistry` uses, so
     /// client and server assign identical IDs in render order.
     pub(crate) fn allocate_suspense_id(&self, explicit_id: Option<&str>) -> String {

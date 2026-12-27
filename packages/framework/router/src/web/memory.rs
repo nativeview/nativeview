@@ -9,6 +9,7 @@ pub struct MemoryHistoryBackend {
     states: Vec<Option<EntryState>>,
     cursor: usize,
     origin: Option<String>,
+    window: Option<(i32, i32)>,
     push_count: usize,
     replace_count: usize,
     scroll_events: Vec<ScrollTarget>,
@@ -27,6 +28,7 @@ impl MemoryHistoryBackend {
             states: vec![None],
             cursor: 0,
             origin: None,
+            window: None,
             push_count: 0,
             replace_count: 0,
             scroll_events: Vec::new(),
@@ -39,6 +41,9 @@ impl MemoryHistoryBackend {
         self.origin = (!raw.is_empty()).then_some(raw);
         self
     }
+
+    /// Simulate a user scrolling the window.
+    pub fn scroll_window(&mut self, x: i32, y: i32) { self.window = Some((x, y)); }
 
     /// All recorded history entries.
     #[inline] pub fn entries(&self) -> &[String] { &self.entries }
@@ -111,6 +116,13 @@ impl HistoryBackend for MemoryHistoryBackend {
         self.scroll_events.push(ScrollTarget::Anchor(id.to_owned()));
         true
     }
-    fn scroll_to_top(&mut self) { self.scroll_events.push(ScrollTarget::Top); }
+    fn window_offset(&self) -> Option<(f64, f64)> {
+        self.window.map(|(x, y)| (f64::from(x), f64::from(y)))
+    }
+    fn restore_window(&mut self, x: f64, y: f64) { self.scroll_window(x as i32, y as i32); }
+    fn scroll_to_top(&mut self) {
+        if self.window.is_some() { self.scroll_window(0, 0); }
+        self.scroll_events.push(ScrollTarget::Top);
+    }
     fn origin(&self) -> Option<String> { self.origin.clone() }
 }

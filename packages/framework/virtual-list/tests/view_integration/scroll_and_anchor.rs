@@ -566,3 +566,37 @@ fn coalesced_batch_preserves_mvcp_when_tail_grows_or_viewport_resizes_in_same_ba
 }
 
 
+
+#[test]
+fn same_view_history_seek_updates_the_virtual_window_and_the_host_command() {
+    let memory = nativeview_view::ScrollMemory::new();
+    let context = memory.clone();
+    let handle = Rc::new(Cell::new(None));
+    let out = handle.clone();
+    let mut h = Harness::new(400.0, 300.0, move || {
+        nativeview_reactive::provide_context(context);
+        let ctrl = VirtualListController::with_count(500);
+        out.set(Some(ctrl));
+        VirtualList::builder().controller(ctrl).test_id("history")
+            .render_item(|_| Node::new().style(TypedStyle::new().height_px(40.0)).into_any_view())
+            .build()
+    });
+    h.pump_layout(4);
+    let ctrl = handle.get().unwrap();
+    let node = h.find("history");
+    let start = memory.capture();
+    assert_eq!(start.len(), 1);
+    h.dispatch_scroll(node, 0.0, 600.0, 16);
+    h.render();
+    let away = memory.capture();
+    assert_eq!(away[0].y, 600.0);
+    for offsets in [&start, &away] {
+        h.surface.in_root_scope(|| memory.restore(offsets));
+        h.render();
+        assert_eq!(h.find("history"), node);
+        assert_eq!(h.scroll_row(node).requested_scroll_y(), Some(offsets[0].y));
+        assert_eq!(h.surface.in_root_scope(|| ctrl.scroll_offset().get()), f64::from(offsets[0].y));
+    }
+    drop(h);
+    assert!(memory.capture().is_empty());
+}

@@ -261,6 +261,7 @@ fn local_component_exports(dep: &str) -> (&'static str, &'static [&'static str])
             ],
         ),
         "input" => ("input", &["Input"]),
+        "pin_input" | "pin-input" => ("pin_input", &["PinInput", "OtpInput"]),
         "separator" => ("separator", &["Separator"]),
         "progress" => ("progress", &["Progress"]),
         "gauge" => ("gauge", &["Gauge"]),

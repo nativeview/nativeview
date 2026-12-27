@@ -24,6 +24,7 @@ impl SyncClient {
     ) -> Result<CrdtRecord, SyncError> {
         let record = self.doc.edit_text(key, command, now_ms)?;
         self.queue_local_record(record.clone());
+        self.record_orphan_if_rejected(key);
         Ok(record)
     }
 

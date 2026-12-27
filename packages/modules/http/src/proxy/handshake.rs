@@ -6,29 +6,15 @@ use std::net::IpAddr;
 use crate::error::HttpError;
 use crate::framing::{GuardedWriter, IoGuard, into_http_err, trim_crlf};
 use crate::policy::{MAX_HEADER_LINE_BYTES, MAX_RESPONSE_HEADERS};
+use crate::spec::HttpHeader;
 use crate::url::ParsedUrl;
 
 use super::{ProxyEndpoint, ProxyProtocol};
 
 /// Encodes the value of a `Basic` `Proxy-Authorization` header.
 pub(crate) fn basic_credentials(user: &str, password: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let raw = format!("{user}:{password}");
     let mut out = String::from("Basic ");
-    for group in raw.as_bytes().chunks(3) {
-        let bits = group
-            .iter()
-            .chain([0, 0].iter())
-            .take(3)
-            .fold(0usize, |acc, &b| acc << 8 | usize::from(b));
-        for i in 0..4 {
-            out.push(if i <= group.len() {
-                char::from(ALPHABET[bits >> (18 - 6 * i) & 63])
-            } else {
-                '='
-            });
-        }
-    }
+    nativeview_codec::base64::encode_into(format!("{user}:{password}").as_bytes(), &mut out);
     out
 }
 
@@ -38,10 +24,10 @@ pub(crate) fn open_tunnel<S: Read + Write>(
     proxy: &ProxyEndpoint,
     target: &ParsedUrl,
     guard: IoGuard<'_>,
-) -> Result<(), HttpError> {
+) -> Result<Option<Vec<HttpHeader>>, HttpError> {
     match proxy.protocol {
         ProxyProtocol::Http => connect_http(stream, proxy, target, guard),
-        ProxyProtocol::Socks5 => connect_socks5(stream, proxy, target, guard),
+        ProxyProtocol::Socks5 => connect_socks5(stream, proxy, target, guard).map(|()| None),
     }
 }
 
@@ -79,7 +65,8 @@ fn connect_http<S: Read + Write>(
     proxy: &ProxyEndpoint,
     target: &ParsedUrl,
     guard: IoGuard<'_>,
-) -> Result<(), HttpError> {
+) -> Result<Option<Vec<HttpHeader>>, HttpError> {
+    let mut challenges = Vec::new();
     let host = if target.host.contains(':') {
         format!("[{}]", target.host)
     } else {
@@ -119,7 +106,18 @@ fn connect_http<S: Read + Write>(
                     .ok_or_else(|| refused("malformed response"))?;
                 status = Some(code);
             }
-            Some(200..=299) if text.is_empty() => return Ok(()),
+            Some(200..=299) if text.is_empty() => return Ok(None),
+            Some(407) if text.is_empty() => return Ok(Some(challenges)),
+            Some(407) => {
+                if let Some((name, value)) = text.split_once(':')
+                    && name.eq_ignore_ascii_case("proxy-authenticate")
+                {
+                    challenges.push(HttpHeader {
+                        name: name.into(),
+                        value: value.trim().into(),
+                    });
+                }
+            }
             Some(code) if text.is_empty() => {
                 return Err(refused(format_args!("HTTP {code}")));
             }

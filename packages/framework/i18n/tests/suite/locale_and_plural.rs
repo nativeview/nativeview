@@ -266,35 +266,39 @@ fn cldr_cardinal_english_german_dutch_swedish_spanish_italian_portuguese() {
         );
     }
 
-    // Spanish: `1` and `1.0` are `One`, `1_000_000` is `Many`
-    let es = loc("es-ES");
-    assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 1), PluralCategory::One);
-    assert_eq!(
-        plural_category(&es, PluralKind::Cardinal, PluralOperands::parse("1.0").unwrap()),
-        PluralCategory::One
-    );
-    assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
-    assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 2), PluralCategory::Other);
+    #[cfg(feature = "builtin-fallback")]
+    {
+        // Spanish: `1` and `1.0` are `One`, `1_000_000` is `Many`
+        let es = loc("es-ES");
+        assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 1), PluralCategory::One);
+        assert_eq!(
+            plural_category(&es, PluralKind::Cardinal, PluralOperands::parse("1.0").unwrap()),
+            PluralCategory::One
+        );
+        assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
+        assert_eq!(plural_category_for_int(&es, PluralKind::Cardinal, 2), PluralCategory::Other);
 
-    // Italian: `1` is `One`, `1.0` is `Other`, `1_000_000` is `Many`
-    let it = loc("it-IT");
-    assert_eq!(plural_category_for_int(&it, PluralKind::Cardinal, 1), PluralCategory::One);
-    assert_eq!(
-        plural_category(&it, PluralKind::Cardinal, PluralOperands::parse("1.0").unwrap()),
-        PluralCategory::Other
-    );
-    assert_eq!(plural_category_for_int(&it, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
+        // Italian: `1` is `One`, `1.0` is `Other`, `1_000_000` is `Many`
+        let it = loc("it-IT");
+        assert_eq!(plural_category_for_int(&it, PluralKind::Cardinal, 1), PluralCategory::One);
+        assert_eq!(
+            plural_category(&it, PluralKind::Cardinal, PluralOperands::parse("1.0").unwrap()),
+            PluralCategory::Other
+        );
+        assert_eq!(plural_category_for_int(&it, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
 
-    // Portuguese: `pt-BR` has 0 and 1 as `One`; `pt-PT` has only 1 (`v=0`) as `One`
-    let pt_br = loc("pt-BR");
-    let pt_pt = loc("pt-PT");
-    assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 0), PluralCategory::One);
-    assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 1), PluralCategory::One);
-    assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
-    assert_eq!(plural_category_for_int(&pt_pt, PluralKind::Cardinal, 0), PluralCategory::Other);
-    assert_eq!(plural_category_for_int(&pt_pt, PluralKind::Cardinal, 1), PluralCategory::One);
+        // Portuguese: `pt-BR` has 0 and 1 as `One`; `pt-PT` has only 1 (`v=0`) as `One`
+        let pt_br = loc("pt-BR");
+        let pt_pt = loc("pt-PT");
+        assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 0), PluralCategory::One);
+        assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 1), PluralCategory::One);
+        assert_eq!(plural_category_for_int(&pt_br, PluralKind::Cardinal, 1_000_000), PluralCategory::Many);
+        assert_eq!(plural_category_for_int(&pt_pt, PluralKind::Cardinal, 0), PluralCategory::Other);
+        assert_eq!(plural_category_for_int(&pt_pt, PluralKind::Cardinal, 1), PluralCategory::One);
+    }
 }
 
+#[cfg(feature = "builtin-fallback")]
 #[test]
 fn cldr_cardinal_french_cldr45() {
     let fr = loc("fr-FR");
@@ -317,6 +321,7 @@ fn cldr_cardinal_french_cldr45() {
     );
 }
 
+#[cfg(feature = "builtin-fallback")]
 #[test]
 fn cldr_cardinal_arabic_all_six_categories() {
     let ar = loc("ar-EG");
@@ -339,6 +344,7 @@ fn cldr_cardinal_arabic_all_six_categories() {
     );
 }
 
+#[cfg(feature = "builtin-fallback")]
 #[test]
 fn cldr_cardinal_polish_russian_ukrainian_czech_slovak_welsh_and_other_only() {
     // Polish
@@ -420,6 +426,7 @@ fn cldr_cardinal_polish_russian_ukrainian_czech_slovak_welsh_and_other_only() {
     }
 }
 
+#[cfg(feature = "builtin-fallback")]
 #[test]
 fn cldr_ordinal_rules() {
     let en = loc("en-US");

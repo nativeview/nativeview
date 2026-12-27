@@ -204,16 +204,13 @@ macro_rules! impl_http_hybrid_for_engine {
                 self.clear_cookies_impl(session_id)
             }
 
-            /// Only the platform's stack emits challenges.
+            /// Both transports share the same pending challenge registry.
             fn respond_auth_challenge(
                 &mut self,
                 challenge_id: u64,
                 decision: AuthChallengeDecision,
             ) -> Result<(), NvModStatus> {
                 let sessions = &self.inner.sessions;
-                if sessions.platform.is_none() {
-                    return Err(NvModStatus::Unsupported);
-                }
                 sessions.challenges.respond(challenge_id, decision)
             }
         }

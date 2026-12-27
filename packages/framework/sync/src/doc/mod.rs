@@ -4,6 +4,7 @@
 
 mod delta;
 mod gaps;
+mod maintenance;
 mod ops;
 mod says;
 mod slot;
@@ -11,7 +12,8 @@ mod snapshot;
 mod text;
 mod units;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_codec::{canonical_f32_bits, canonical_f64_bits};
 use nativeview_crdt::text::IdSpan;
@@ -20,6 +22,7 @@ use nativeview_crdt::{
 };
 
 pub(crate) use delta::record_state_key;
+pub use maintenance::DocCompactionStats;
 pub(crate) use ops::record_timestamp;
 pub(crate) use says::is_retractable;
 pub use slot::{
@@ -49,8 +52,18 @@ pub const DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER: usize = 1_024;
 /// Hard bound on distinct peers tracked in `out_of_order_seqs`.
 pub(crate) const MAX_TRACKED_OUT_OF_ORDER_PEERS: usize = 4_096;
 
+/// Bounded recent-mutation ring on [`SyncDoc`] for O(1) incremental structure caching.
+pub(crate) const MAX_RECENT_EDITS: usize = 64;
+
+static NEXT_DOC_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn next_doc_instance_id() -> u64 {
+    NEXT_DOC_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Convergent data-oriented CRDT document shared by offline-first peers and authoritative rooms.
 pub struct SyncDoc {
+    pub(crate) instance_id: u64,
     pub(crate) local_peer: PeerId,
     pub(crate) hlc: HlcClock,
     pub(crate) next_seq: u64,
@@ -70,6 +83,12 @@ pub struct SyncDoc {
     pub(crate) units: Units,
     /// Who says that which operations are in effect.
     pub(crate) says: Says,
+    /// Monotonic document mutation revision (incremented on every slot mutation or reset).
+    pub(crate) edit_rev: u64,
+    /// Bounded ring of recent `(state_key, rev)` mutations for O(1) incremental caches.
+    pub(crate) recent_edits: VecDeque<(StateKey, u64)>,
+    /// Causal frontier through which tombstones have been compacted away.
+    pub(crate) compacted_through: VersionVector,
 }
 
 impl SyncDoc {
@@ -90,6 +109,7 @@ impl SyncDoc {
         max_out_of_order_gaps_per_peer: usize,
     ) -> Self {
         Self {
+            instance_id: next_doc_instance_id(),
             local_peer,
             hlc: HlcClock::new(local_peer),
             next_seq: 1,
@@ -106,7 +126,80 @@ impl SyncDoc {
             returned_text: Vec::new(),
             units: Units::default(),
             says: Says::default(),
+            edit_rev: 0,
+            recent_edits: VecDeque::with_capacity(MAX_RECENT_EDITS),
+            compacted_through: VersionVector::new(),
         }
+    }
+
+    /// Unique monotonic process-local identity for this [`SyncDoc`] instance.
+    #[inline]
+    pub const fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// Monotonic local data version of `key`'s slot (`0` when the slot does not exist).
+    #[inline]
+    pub fn slot_data_version(&self, key: StateKey) -> u32 {
+        self.slot_for_key(key)
+            .map_or(0, |slot| self.meta[slot.index()].data_version)
+    }
+
+    /// Monotonic revision incremented on every slot mutation or reset (used by incremental caches).
+    #[inline]
+    pub const fn edit_rev(&self) -> u64 {
+        self.edit_rev
+    }
+
+    /// Monotonic revision of this document's [`Says`] table.
+    #[inline]
+    pub const fn says_revision(&self) -> u64 {
+        self.says.revision()
+    }
+
+    /// Causal frontier through which tombstones have been compacted in this document.
+    #[inline]
+    pub const fn compacted_through(&self) -> &VersionVector {
+        &self.compacted_through
+    }
+
+    /// Returns the distinct [`StateKey`]s mutated strictly after `since_rev`, or `None` if more
+    /// than [`MAX_RECENT_EDITS`] mutations (or a full reset) occurred since `since_rev`.
+    pub fn modified_keys_since(&self, since_rev: u64) -> Option<Vec<StateKey>> {
+        if since_rev == self.edit_rev {
+            return Some(Vec::new());
+        }
+        if since_rev > self.edit_rev {
+            return None;
+        }
+        let earliest = self.recent_edits.front()?.1;
+        if since_rev + 1 < earliest {
+            return None;
+        }
+        let mut out = Vec::new();
+        for &(key, rev) in &self.recent_edits {
+            if rev > since_rev && !out.contains(&key) {
+                out.push(key);
+            }
+        }
+        Some(out)
+    }
+
+    /// Records a slot mutation into the O(1) incremental edit ring.
+    #[inline]
+    pub(crate) fn note_slot_mutated(&mut self, key: StateKey) {
+        self.edit_rev = self.edit_rev.wrapping_add(1).max(1);
+        if self.recent_edits.len() >= MAX_RECENT_EDITS {
+            self.recent_edits.pop_front();
+        }
+        self.recent_edits.push_back((key, self.edit_rev));
+    }
+
+    /// Marks the entire document reset so incremental caches know to perform a full rebuild.
+    #[inline]
+    pub(crate) fn note_doc_reset(&mut self) {
+        self.edit_rev = self.edit_rev.wrapping_add(2).max(2);
+        self.recent_edits.clear();
     }
 
     /// Returns the local [`PeerId`] that owns this document.
@@ -454,6 +547,7 @@ impl SyncDoc {
     pub(crate) fn mark_slot_dirty(&mut self, slot: SyncSlotId) {
         let idx = slot.index();
         let meta = &mut self.meta[idx];
+        let state_key = meta.state_key;
         meta.data_version = meta.data_version.wrapping_add(1);
         meta.room_epoch = self.room_epoch;
         if (meta.flags & SLOT_FLAG_IN_DIRTY_QUEUE) == 0 {
@@ -464,5 +558,6 @@ impl SyncDoc {
             }
             self.dirty_slots.push(slot);
         }
+        self.note_slot_mutated(state_key);
     }
 }

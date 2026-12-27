@@ -27,6 +27,10 @@ const FALLBACK_VIEWPORT_WIDTH_DP: f32 = 390.0;
 /// visual preview transforms to descendants of [`super::RouterProvider`] / [`super::Tabs`].
 #[derive(Clone, Copy)]
 pub struct BackGestureState {
+    pub(super) action: LocalSignal<crate::NavigationAction>,
+    pub(super) config: LocalSignal<EdgeSwipeConfig>,
+    pub(super) release: LocalSignal<(f32, f32)>,
+    pub(super) measured: LocalSignal<f32>,
     active: Signal<bool>,
     progress: Signal<f32>,
     visual: LocalSignal<EdgeSwipeVisual>,
@@ -35,8 +39,14 @@ pub struct BackGestureState {
 }
 
 impl BackGestureState {
-    pub(crate) fn new_in_scope(scope: ScopeId, config: EdgeSwipeConfig) -> Self {
+    pub(crate) fn new_in_scope(
+        scope: ScopeId, config: EdgeSwipeConfig, action: LocalSignal<crate::NavigationAction>,
+    ) -> Self {
         Self {
+            action,
+            config: LocalSignal::new_in_scope(scope, config),
+            release: LocalSignal::new_in_scope(scope, (0.0, 0.0)),
+            measured: LocalSignal::new_in_scope(scope, 0.0),
             active: Signal::new_in_scope(scope, false),
             progress: Signal::new_in_scope(scope, 0.0),
             visual: LocalSignal::new_in_scope(scope, EdgeSwipeVisual::default()),
@@ -85,6 +95,7 @@ impl BackGestureState {
     #[inline]
     pub fn set_viewport_width(&self, width: f32) {
         if width.is_finite() && width > 0.0 {
+            self.measured.set_if_changed(width);
             self.viewport_bounds.with_untracked(|b| {
                 let (origin_x, _) = b.get();
                 b.set((origin_x, width));
@@ -96,6 +107,7 @@ impl BackGestureState {
     #[inline]
     pub fn set_viewport_bounds(&self, origin_x: f32, width: f32) {
         if origin_x.is_finite() && width.is_finite() && width > 0.0 {
+            self.measured.set_if_changed(width);
             self.viewport_bounds.with_untracked(|b| b.set((origin_x, width)));
         }
     }
@@ -103,8 +115,11 @@ impl BackGestureState {
     /// Updates the [`EdgeSwipeConfig`] (e.g. RTL or reduced-motion changes).
     #[inline]
     pub fn set_config(&self, config: EdgeSwipeConfig) {
-        self.machine
-            .with_untracked(|m| m.borrow_mut().set_config(config));
+        if self.config.peek() != config {
+            self.cancel();
+            self.machine.with_untracked(|m| m.borrow_mut().set_config(config));
+            self.config.set(config);
+        }
     }
 
     /// Applies an external predictive-back progress update (`0.0..=1.0`, e.g. from Android 14+
@@ -128,6 +143,8 @@ impl BackGestureState {
     fn sync_outcome(&self, outcome: EdgeSwipeOutcome) {
         match outcome {
             EdgeSwipeOutcome::Updated(vis) => {
+                let speed = self.machine.with_untracked(|m| m.borrow().velocity_dp_s());
+                self.release.set((vis.progress, speed));
                 batch(|| {
                     self.active.set(true);
                     self.progress.set(vis.progress);
@@ -313,8 +330,12 @@ pub(crate) fn wrap_edge_swipe_container<R: Routable>(
             let ev = ev_cx.event();
             let (origin_x, _) = gesture.viewport_bounds.with_untracked(|b| b.get());
             let outcome = gesture.machine.with_untracked(|m| {
-                m.borrow_mut()
-                    .pointer_up(ev.pointer_id(), ev.x() - origin_x, ev.y(), ev.timestamp().0)
+                let mut machine = m.borrow_mut();
+                let outcome = machine.pointer_up(ev.pointer_id(), ev.x() - origin_x, ev.y(), ev.timestamp().0);
+                if matches!(outcome, EdgeSwipeOutcome::Committed | EdgeSwipeOutcome::Cancelled) {
+                    gesture.release.set(machine.release);
+                }
+                outcome
             });
             if matches!(
                 outcome,

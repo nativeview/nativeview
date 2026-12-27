@@ -245,12 +245,13 @@ pub(crate) fn stage_linux_appdir_with_extras(
             bundle_is_assets_dir: false,
         })?;
     }
-    crate::build::package::updater_config::stage_updater_config_if_needed(
+    crate::build::package::updater_config::stage_updater_config_for_binary_if_needed(
         manifest,
         info,
         Some("linux"),
         Some(arch),
         host_modules,
+        Some(&binary_path),
         &bin_dir,
     )?;
 
@@ -361,26 +362,24 @@ pub(crate) fn package_linux_tar_zst(
             bundle_is_assets_dir: false,
         })?;
     }
-    crate::build::package::updater_config::stage_updater_config_if_needed(
+    crate::build::package::updater_config::stage_updater_config_for_binary_if_needed(
         spec.manifest,
         spec.info,
         Some("linux"),
         Some(spec.arch),
         spec.host_modules,
+        Some(&staged_bin),
         &stage,
     )?;
-    crate::build::package::updater_config::write_install_root_marker(
-        &stage,
-        &crate::build::package::updater_config::InstallRootDescriptor {
-            schema_version: 1,
-            app_id: app_id.clone(),
-            version: spec.info.package_version.clone(),
-            executable: executable.clone(),
-            lib_dir: Some("usr/lib".to_owned()),
-            target_kind: crate::build::package::updater_config::INSTALL_ROOT_TARGET_LINUX_DIR
-                .to_owned(),
-        },
-    )?;
+    let install_root_desc = crate::build::package::updater_config::InstallRootDescriptor::new(
+        app_id.clone(),
+        spec.info.package_version.clone(),
+        executable.clone(),
+        Some("usr/lib".to_owned()),
+        crate::build::package::updater_config::InstallRootTargetKind::LinuxInstallDir,
+    )
+    .map_err(|e| e.to_string())?;
+    crate::build::package::updater_config::write_install_root_marker(&stage, &install_root_desc)?;
     fs::write(
         stage.join(format!("{app_id}.desktop")),
         spec.manifest.emit_linux_desktop_entry(spec.info, &executable, &app_id),

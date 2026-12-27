@@ -563,10 +563,10 @@ fn every_nv_add_recipe_compiles_with_cargo_check() {
     let tmp = TempDir::new().expect("tempdir");
     let ui_dir = tmp.path().join("src/ui");
     let all_names: Vec<String> = BUILTIN_RECIPES.iter().map(|r| r.name.to_owned()).collect();
-    assert_eq!(all_names.len(), 44);
+    assert_eq!(all_names.len(), 45);
 
-    let report = run_add(&make_args(all_names, ui_dir)).expect("add all 44 recipes succeeds");
-    assert!(report.component_files.len() >= 44);
+    let report = run_add(&make_args(all_names, ui_dir)).expect("add all 45 recipes succeeds");
+    assert!(report.component_files.len() >= 45);
 
     // Build Cargo.toml using ONLY the exact crate_dependencies + ui_features reported by `nv add`.
     let deps = report

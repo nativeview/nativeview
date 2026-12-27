@@ -57,15 +57,10 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
         let parent = try_use_route_scope::<P>()
             .expect("nested Outlet mounted outside a screen of its parent route");
         let part = self.part;
-        let nested_entry = move |mut entry: RouteEntry<P>| {
-            let route = part(&mut entry.route)?.clone();
-            let views = entry.views.nested()?;
-            Some(RouteEntry { entry_id: entry.entry_id, route, views })
-        };
         RetainedOutlet {
             source: OutletSource {
-                entry: Rc::new(move || nested_entry(parent.entry.get())),
-                previous: Rc::new(|| None),
+                entry: Rc::new(move || project(parent.entry.get(), part)),
+                previous: Rc::new(move || previous(parent, part)),
                 tab_views: Rc::new(Vec::new),
                 ops_for: Rc::new(move |view| Rc::new(NestedOps { parent, part, view })),
                 scroll: None,
@@ -81,6 +76,16 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
         }
         .mount(cx, target);
     }
+}
+
+fn project<P: Routable, R: Routable>(mut entry: RouteEntry<P>, part: RoutePart<P, R>) -> Option<RouteEntry<R>> {
+    let route = part(&mut entry.route)?.clone();
+    Some(RouteEntry { entry_id: entry.entry_id, route, views: entry.views.nested()? })
+}
+
+fn previous<P: Routable, R: Routable>(parent: RouteScope<P>, part: RoutePart<P, R>) -> Option<RouteEntry<R>> {
+    let before = parent.ops()?.previous()?;
+    (before.views[0] == parent.entry.with(|e| e.views[0])).then(|| project(before, part)).flatten()
 }
 
 /// Operations of a nested screen: those of its parent, on its part of the parent's route.
@@ -99,6 +104,10 @@ impl<P: Routable, R: Routable> NestedOps<P, R> {
 }
 
 impl<P: Routable, R: Routable> RouteOps<R> for NestedOps<P, R> {
+    fn previous(&self) -> Option<RouteEntry<R>> {
+        previous(self.parent, self.part)
+    }
+
     fn href(&self, route: &R) -> String {
         self.whole(self.parent.entry.with(|e| e.route.clone()), route)
             .and_then(|whole| Some(self.parent.ops()?.href(&whole)))

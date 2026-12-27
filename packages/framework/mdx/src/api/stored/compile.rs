@@ -100,10 +100,10 @@ impl ApiIndex {
                     .items
                     .iter()
                     .filter(|it| usize::from(it.crate_idx) == crate_idx),
-                &mut |language, text| signatures.push((language, text)),
-                &mut |route, text| docs.push((route.to_owned(), text)),
+                &mut |language, text| signatures.push((language, text.to_owned())),
+                &mut |route, text| docs.push((route.to_owned(), text.to_owned())),
             );
-            for (language, signature) in signatures {
+            for (language, signature) in &signatures {
                 let key = snippet_key(language.as_str(), signature);
                 if stored.highlights.contains_key(&key) {
                     continue;
@@ -112,16 +112,16 @@ impl ApiIndex {
                 stored
                     .highlights
                     .insert(key, encode_highlight(&highlighted)?);
-                let scope = ApiScope::for_crate_in(Some(&krate.name), language);
+                let scope = ApiScope::for_crate_in(Some(&krate.name), *language);
                 // The UI links the highlighted text, which has no `\r`.
                 let source = highlighted_source(&highlighted, signature);
-                out.snippet(language, &source, self.resolve_code_refs(&source, &scope));
+                out.snippet(*language, &source, self.resolve_code_refs(&source, &scope));
             }
-            for (route, text) in docs {
+            for (route, text) in &docs {
                 if text.trim().is_empty() {
                     continue;
                 }
-                let page = self.compile_docs(&route, text);
+                let page = self.compile_docs(route, text);
                 for language in ApiLanguage::ALL {
                     let scope = ApiScope::for_crate_in(Some(&krate.name), language);
                     for_each_code(&page.blocks, language, &mut |code, is_block| {
@@ -133,7 +133,7 @@ impl ApiIndex {
                 }
                 stored
                     .docs
-                    .insert(snippet_key(&route, text), encode_docs(&page)?);
+                    .insert(snippet_key(route, text), encode_docs(&page)?);
             }
             stored.refs = out.refs;
             shard

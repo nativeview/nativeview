@@ -16,3 +16,12 @@ nv_define_apple_view_module(
 if(TARGET nv_shader_apple)
   target_link_libraries(nv_shader_apple PUBLIC nv::shader_cxx)
 endif()
+
+if(PROJECT_IS_TOP_LEVEL AND APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  enable_testing()
+  add_executable(nv_shader_apple_motion Tests/motion.mm)
+  set_target_properties(nv_shader_apple_motion PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+  target_compile_options(nv_shader_apple_motion PRIVATE -fobjc-arc)
+  target_link_libraries(nv_shader_apple_motion PRIVATE nv::shader_apple)
+  add_test(NAME nv_shader_apple_motion COMMAND nv_shader_apple_motion)
+endif()

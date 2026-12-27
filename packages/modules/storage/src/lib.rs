@@ -35,12 +35,16 @@
 pub mod spec;
 
 pub mod backend;
+pub mod channel;
+pub mod cookies;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod direct;
 pub mod engine;
+pub mod object_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runtime_service;
+pub mod session;
 #[cfg(all(feature = "cdylib", nv_runtime_module))]
 mod cdylib_exports;
 mod wal;
@@ -50,6 +54,17 @@ use core::fmt;
 use nativeview_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
+pub use channel::{
+    validate_broadcast_payload_len, validate_channel_name, BroadcastChannel, BroadcastMessage,
+    BroadcastPayload, BroadcastSubscription, LocalBroadcastHub, MAX_BROADCAST_PAYLOAD_BYTES,
+    MAX_CHANNEL_NAME_LEN,
+};
+pub use cookies::{
+    cookie_path_matches, decode_cookie_value, encode_cookie_value, format_http_date,
+    parse_cookie_header, serialize_set_cookie, validate_cookie_name, validate_cookie_options,
+    CookieBackend, CookieJar, CookieOptions, CookieOrigin, SameSite,
+    DEFAULT_MAX_COOKIES_PER_ORIGIN, MAX_COOKIE_BYTES,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     register_storage_devtools_plugin, storage_devtools_plugin, StorageDevToolsTarget,
@@ -57,11 +72,16 @@ pub use devtools::{
 };
 pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
+pub use object_store::{
+    prefix_upper_bound, validate_multi_batch, AsyncObjectStore, DurableObjectStore,
+    MemoryObjectStore, StorageFuture, StoreWriteOp,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime_service::{
     register_storage_direct_service, storage_runtime_service, unregister_storage_direct_service,
     wire_to_direct_storage_service, StorageRuntimeServiceHandle, StorageRuntimeServiceOps,
 };
+pub use session::SessionStorage;
 pub use spec::{
     default_execute_storage_batch, StorageBatch, StorageBatchIter, StorageBatchOpRef,
     StorageHybrid, NV_MOD_STORAGE_METHOD_DELETE, NV_MOD_STORAGE_METHOD_GET,
