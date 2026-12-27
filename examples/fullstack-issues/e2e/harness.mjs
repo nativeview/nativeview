@@ -7,9 +7,23 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  CdpClient,
+  capturePng as captureSharedPng,
+  connectFirstPage,
+  evalJs,
+  findChromeBinary,
+  launchHeadlessChrome as launchSharedChrome,
+  navigateAndWait,
+  pollUntil,
+  sleep,
+  stopChrome,
+  waitForEvent,
+} from "../../../scripts/e2e/chrome_cdp.mjs";
+
+export { CdpClient, evalJs, findChromeBinary, navigateAndWait, sleep, stopChrome, waitForEvent };
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,28 +63,6 @@ export function parseArgs(argv) {
     }
   }
   return { screenshotDir, skipBuild, releaseWasm };
-}
-
-export function findChromeBinary() {
-  const candidates = [
-    process.env.NV_CHROME_BIN,
-    process.env.CHROME_BIN,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  for (const cmd of ["google-chrome", "chromium", "chromium-browser"]) {
-    const r = spawnSync("which", [cmd], { encoding: "utf8" });
-    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
-  }
-  throw new Error("Chrome/Chromium binary not found. Set NV_CHROME_BIN.");
 }
 
 export function runChecked(cmd, args, cwd = REPO_ROOT, extraEnv = null) {
@@ -258,147 +250,32 @@ export function startIssuesServer(binPath, wasmDir, corsOrigin) {
   });
 }
 
-export function launchHeadlessChrome(chromeBin) {
-  return new Promise((resolve, reject) => {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nv-issues-e2e-chrome-"));
-    const proc = spawn(
-      chromeBin,
-      [
-        "--headless=new",
-        "--remote-debugging-port=0",
-        `--user-data-dir=${userDataDir}`,
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-default-apps",
-        "--disable-extensions",
-        "--disable-sync",
-        "--metrics-recording-only",
-        "--mute-audio",
-        "--window-size=1280,840",
-        "about:blank",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] }
-    );
-    let stderrBuf = "";
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try { proc.kill("SIGKILL"); } catch {}
-        reject(new Error(`Chrome launch timeout:\n${stderrBuf}`));
-      }
-    }, 15000);
-    proc.stderr.on("data", (c) => {
-      stderrBuf += c.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[^\s]+)/);
-      if (m && !settled) {
-        settled = true;
-        clearTimeout(timer);
-        resolve({ proc, userDataDir, debugPort: Number(m[2]) });
-      }
-    });
-    proc.on("exit", (code, sig) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited early (${code}/${sig}):\n${stderrBuf}`));
-      }
-    });
+export function launchHeadlessChrome(chromeBin, extraArgs = []) {
+  return launchSharedChrome(chromeBin, {
+    profilePrefix: "nv-issues-e2e-chrome-",
+    windowSize: "1280,840",
+    extraArgs,
   });
-}
-
-export class CdpClient {
-  constructor(wsUrl) {
-    this.wsUrl = wsUrl;
-    this.nextId = 1;
-    this.pending = new Map();
-    this.listeners = new Map();
-    this.ws = null;
-  }
-  async connect() {
-    await new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.wsUrl);
-      this.ws = ws;
-      ws.addEventListener("open", () => resolve());
-      ws.addEventListener("error", (ev) => reject(new Error(`CDP WS error: ${ev.message || "unknown"}`)));
-      ws.addEventListener("message", (ev) => {
-        const msg = JSON.parse(String(ev.data));
-        if (msg.id !== undefined) {
-          const e = this.pending.get(msg.id);
-          if (e) {
-            this.pending.delete(msg.id);
-            if (msg.error) e.reject(new Error(`CDP ${e.method}: ${JSON.stringify(msg.error)}`));
-            else e.resolve(msg.result);
-          }
-        } else if (msg.method) {
-          for (const fn of [...(this.listeners.get(msg.method) || [])]) fn(msg.params);
-        }
-      });
-    });
-  }
-  on(method, fn) {
-    if (!this.listeners.has(method)) this.listeners.set(method, []);
-    this.listeners.get(method).push(fn);
-  }
-  off(method, fn) {
-    const arr = this.listeners.get(method);
-    if (!arr) return;
-    const idx = arr.indexOf(fn);
-    if (idx >= 0) arr.splice(idx, 1);
-  }
-  send(method, params = {}) {
-    return new Promise((resolve, reject) => {
-      const id = this.nextId++;
-      this.pending.set(id, { resolve, reject, method });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-  close() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.close();
-  }
-}
-
-export async function evalJs(cdp, expression) {
-  const res = await cdp.send("Runtime.evaluate", {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (res.exceptionDetails) {
-    throw new Error(
-      `JS threw: ${res.exceptionDetails.text} ${JSON.stringify(res.exceptionDetails.exception || {})}`
-    );
-  }
-  return res.result ? res.result.value : undefined;
 }
 
 export async function waitFor(cdp, desc, fnSrc, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = null;
-  while (Date.now() < deadline) {
-    try {
-      const ok = await evalJs(cdp, `Boolean((${fnSrc})())`);
-      if (ok) return;
-    } catch (e) {
-      lastErr = e;
-    }
-    await new Promise((r) => setTimeout(r, 40));
+  try {
+    await pollUntil(desc, () => evalJs(cdp, `Boolean((${fnSrc})())`), {
+      timeoutMs,
+      intervalMs: 40,
+      swallowErrors: true,
+    });
+  } catch (err) {
+    const snap = await evalJs(
+      cdp,
+      `({ url: location.href, text: document.body?.innerText?.slice(0, 600), html: document.body?.innerHTML?.slice(0, 600) })`
+    ).catch(() => null);
+    throw new Error(`${err.message}\nSnapshot: ${JSON.stringify(snap, null, 2)}`);
   }
-  const snap = await evalJs(
-    cdp,
-    `({ url: location.href, text: document.body?.innerText?.slice(0, 600), html: document.body?.innerHTML?.slice(0, 600) })`
-  ).catch(() => null);
-  throw new Error(`Timed out waiting for: ${desc}\nLast err: ${lastErr}\nSnapshot: ${JSON.stringify(snap, null, 2)}`);
 }
 
 export async function openTab(debugPort) {
-  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
-  const page = targets.find((t) => t.type === "page");
-  if (!page) throw new Error("No Chrome page target found");
-  const cdp = new CdpClient(page.webSocketDebuggerUrl);
-  await cdp.connect();
+  const cdp = await connectFirstPage(debugPort);
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
   await cdp.send("Network.enable");
@@ -460,12 +337,7 @@ export async function watchCspViolations(cdp) {
 
 /** Polls a Node-side `predicate` (e.g. over recorded CDP events) until true or `timeoutMs`. */
 export async function waitUntil(desc, predicate, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await predicate()) return;
-    await new Promise((r) => setTimeout(r, 40));
-  }
-  throw new Error(`Timed out waiting for: ${desc}`);
+  await pollUntil(desc, predicate, { timeoutMs, intervalMs: 40 });
 }
 
 /** JS source counting `selector` matches across the document and every open shadow root. */
@@ -478,54 +350,6 @@ export const deepCountJs = (selector) => `(() => {
   walk(document);
   return n;
 })()`;
-
-export function waitForEvent(cdp, method, predicate = () => true, timeoutMs = 15000, desc = method) {
-  let timer = null;
-  let handler = null;
-  const cancel = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (handler !== null) {
-      cdp.off(method, handler);
-      handler = null;
-    }
-  };
-  const promise = new Promise((resolve, reject) => {
-    timer = setTimeout(() => {
-      cancel();
-      reject(new Error(`Timed out waiting for CDP event: ${desc}`));
-    }, timeoutMs);
-    handler = (params) => {
-      if (predicate(params)) {
-        cancel();
-        resolve(params);
-      }
-    };
-    cdp.on(method, handler);
-  });
-  // Suppress unhandledRejection if a timeout fires before the caller attaches `await`.
-  promise.catch(() => {});
-  return { promise, cancel };
-}
-
-export async function navigateAndWait(cdp, url, timeoutMs = 15000) {
-  const loaded = waitForEvent(
-    cdp,
-    "Page.loadEventFired",
-    () => true,
-    timeoutMs,
-    `Page.loadEventFired on ${url}`
-  );
-  try {
-    await cdp.send("Page.navigate", { url });
-    await loaded.promise;
-  } catch (err) {
-    loaded.cancel();
-    throw err;
-  }
-}
 
 /**
  * Navigates to `url` and resolves with the main document's `{ status, headers }` (lowercased
@@ -558,8 +382,6 @@ export async function navigateDocument(cdp, url, { waitLoad = true, timeoutMs = 
   }
 }
 
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 export async function setInputValue(cdp, selector, value) {
   await evalJs(
     cdp,
@@ -575,8 +397,7 @@ export async function setInputValue(cdp, selector, value) {
 }
 
 export async function capturePng(cdp, filePath) {
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
-  fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+  await captureSharedPng(cdp, filePath);
   console.log(`  [screenshot] ${filePath}`);
 }
 
