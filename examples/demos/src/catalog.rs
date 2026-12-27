@@ -13,6 +13,8 @@ pub enum DemoCategory {
     ControlsAndDials,
     /// Fragment shaders, procedural surfaces, and custom canvas demos.
     ShadersAndCanvas,
+    /// Grouped form controls, OTP inputs, and verification flows.
+    InputsAndForms,
 }
 
 impl DemoCategory {
@@ -23,6 +25,7 @@ impl DemoCategory {
         Self::CardsAndDeck,
         Self::ControlsAndDials,
         Self::ShadersAndCanvas,
+        Self::InputsAndForms,
     ];
 
     /// Stable URL-safe identifier for this category.
@@ -34,6 +37,7 @@ impl DemoCategory {
             Self::CardsAndDeck => "cards-and-deck",
             Self::ControlsAndDials => "controls-and-dials",
             Self::ShadersAndCanvas => "shaders-and-canvas",
+            Self::InputsAndForms => "inputs-and-forms",
         }
     }
 
@@ -46,6 +50,7 @@ impl DemoCategory {
             Self::CardsAndDeck => "Cards & Deck",
             Self::ControlsAndDials => "Controls & Dials",
             Self::ShadersAndCanvas => "Shaders & Canvas",
+            Self::InputsAndForms => "Inputs & Forms",
         }
     }
 
@@ -293,6 +298,39 @@ pub const DEMOS: &[DemoSpec] = &[
         ],
         source: include_str!("demos/shader_field.rs"),
         web_systems: &["shader", "glass", "gestures", "haptics", "motion"],
+    },
+    DemoSpec {
+        slug: "rolling-otp",
+        route: "/demos/rolling-otp",
+        title: "Rolling OTP Input",
+        tagline: "Grouped verification code input where digits roll into place with a gliding focus ring and validation states.",
+        category: DemoCategory::InputsAndForms,
+        default_frame: DemoFrame::Phone,
+        accent_hex: "#38BDF8",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "Primitives",
+                docs_route: "/docs/guides/primitives",
+            },
+            DemoPrimitiveRef {
+                label: "UI Components",
+                docs_route: "/docs/guides/ui-components",
+            },
+            DemoPrimitiveRef {
+                label: "Motion",
+                docs_route: "/docs/modules/motion",
+            },
+            DemoPrimitiveRef {
+                label: "Text Input",
+                docs_route: "/docs/modules/text-input",
+            },
+            DemoPrimitiveRef {
+                label: "Haptics",
+                docs_route: "/docs/modules/haptics",
+            },
+        ],
+        source: include_str!("demos/rolling_otp.rs"),
+        web_systems: &["motion", "text-input", "haptics"],
     },
 ];
 

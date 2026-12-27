@@ -5,6 +5,7 @@
 
 pub mod flight_search;
 pub mod fluid_sheet;
+pub mod rolling_otp;
 pub mod shader_field;
 pub mod shared_deck;
 pub mod tactile_dial;

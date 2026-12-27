@@ -30,6 +30,7 @@ pub fn build_demo_live(slug: &str) -> Option<AnyView> {
         "shared-deck" => Some(demos::shared_deck::view()),
         "tactile-dial" => Some(demos::tactile_dial::view()),
         "shader-field" => Some(demos::shader_field::view()),
+        "rolling-otp" => Some(demos::rolling_otp::view()),
         _ => None,
     }
 }
@@ -45,6 +46,7 @@ pub fn build_demo_preview(slug: &str) -> Option<AnyView> {
         "shared-deck" => Some(demos::shared_deck::preview()),
         "tactile-dial" => Some(demos::tactile_dial::preview()),
         "shader-field" => Some(demos::shader_field::preview()),
+        "rolling-otp" => Some(demos::rolling_otp::preview()),
         _ => None,
     }
 }
@@ -80,7 +82,7 @@ mod tests {
 
     #[test]
     fn catalog_entries_are_well_formed_and_unique() {
-        assert_eq!(DEMOS.len(), 5);
+        assert_eq!(DEMOS.len(), 6);
         let mut slugs = BTreeSet::new();
         let mut routes = BTreeSet::new();
 
