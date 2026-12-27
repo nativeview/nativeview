@@ -140,8 +140,7 @@ pub enum VersionTimelineAction {
 
 /// Parses a strict ISO-8601 calendar date (`YYYY-MM-DD`) into `(year, month, day)` with zero heap
 /// allocations, delegating proleptic Gregorian calendar validation to
-/// [`nativeview_primitives::craft::CivilDate::new`] while enforcing exact 10-byte `YYYY-MM-DD`
-/// syntax.
+/// [`nativeview_i18n::days_in_month`] while enforcing exact 10-byte `YYYY-MM-DD` syntax.
 #[inline]
 pub fn parse_iso_date(raw: &str) -> Option<(i32, u8, u8)> {
     let b = raw.trim().as_bytes();
@@ -151,8 +150,11 @@ pub fn parse_iso_date(raw: &str) -> Option<(i32, u8, u8)> {
     let y = parse_digits_u32(&b[0..4])? as i32;
     let m = parse_digits_u32(&b[5..7])? as u8;
     let d = parse_digits_u32(&b[8..10])? as u8;
-    let civil = nativeview_primitives::craft::CivilDate::new(y, m, d)?;
-    Some((civil.year, civil.month, civil.day))
+    let max_day = nativeview_i18n::days_in_month(y, m);
+    if max_day == 0 || d == 0 || d > max_day {
+        return None;
+    }
+    Some((y, m, d))
 }
 
 #[inline]

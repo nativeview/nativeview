@@ -175,17 +175,10 @@ pub fn PinInput(
                 tip_ctx,
             ))
         })
-        .on_focus({
-            let target = Some(base_id.clone());
-            move |()| {
-                TooltipTriggerContext::notify_focus_target(
-                    tip_ctx,
-                    untrack(|| disabled_copy.get()),
-                    target.clone(),
-                );
-                if let Some(cb) = on_focus {
-                    let _ = cb.try_call(());
-                }
+        .on_focus(move |()| {
+            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+            if let Some(cb) = on_focus {
+                let _ = cb.try_call(());
             }
         })
         .on_blur(move |()| {
