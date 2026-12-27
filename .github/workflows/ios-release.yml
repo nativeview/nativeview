@@ -211,6 +211,8 @@ jobs:
               args+=(--submit)
             elif [ "$INPUT_UPLOAD" = "true" ]; then
               args+=(--upload)
+            else
+              args+=(--export app-store-connect)
             fi
           else
             args+=(--xcode-only)

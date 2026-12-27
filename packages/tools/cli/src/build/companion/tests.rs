@@ -594,7 +594,11 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         &asc_opts,
     )
     .format_redacted();
-    assert!(arch_str.contains("archive") && arch_str.contains("-authenticationKeyPath /k.p8"));
+    assert!(
+        arch_str.contains("archive")
+            && arch_str.contains("CODE_SIGNING_ALLOWED=NO")
+            && !arch_str.contains("-allowProvisioningUpdates")
+    );
     let exp_str = build_ios_export_archive_command(
         Path::new("/a.xcarchive"),
         Path::new("/ExportOptions.plist"),
@@ -602,7 +606,11 @@ fn linux_appdir_staging_and_packaging_command_builders() {
         &asc_opts,
     )
     .format_redacted();
-    assert!(exp_str.contains("-exportArchive") && exp_str.contains("-authenticationKeyID KID1"));
+    assert!(
+        exp_str.contains("-exportArchive")
+            && exp_str.contains("-authenticationKeyPath /k.p8")
+            && exp_str.contains("-authenticationKeyID KID1")
+    );
     assert!(build_ios_sim_zip_command(Path::new("/a.app"), Path::new("/a.zip")).format_redacted().contains("ditto"));
     assert_eq!(
         build_makeappx_command(Path::new("/stage"), Path::new("/out.msix")).format_redacted(),

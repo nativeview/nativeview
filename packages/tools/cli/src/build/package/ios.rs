@@ -38,6 +38,17 @@ pub(crate) struct IosArchiveSigningOptions {
     pub asc_auth_key: Option<AscAuthKey>,
 }
 
+impl IosArchiveSigningOptions {
+    /// Returns `true` when archiving should defer Apple signing to `xcodebuild -exportArchive`
+    /// (Automatic Cloud Signing via an App Store Connect API key). Archiving unsigned with
+    /// post-archive ad-hoc entitlement stamping avoids minting an ephemeral `"Apple Development:
+    /// Created via API"` certificate on every CI run.
+    #[must_use]
+    pub(crate) fn defers_signing_to_export(&self) -> bool {
+        self.provisioning_profile_specifier.is_none() && self.asc_auth_key.is_some()
+    }
+}
+
 /// Converts a manifest [`nativeview_cli::manifest::IosExportMethod`] into [`IosExportMethod`].
 #[must_use]
 pub(crate) const fn export_method_from_manifest(
@@ -63,7 +74,7 @@ pub(crate) fn ios_sim_zip_path(out_dir: &Path, stem: &str, version: &str) -> Pat
     out_dir.join(format!("{stem}-v{version}-ios-sim.app.zip"))
 }
 
-fn plist_string_value(xml: &str, key: &str) -> Option<String> {
+pub(super) fn plist_string_value(xml: &str, key: &str) -> Option<String> {
     let key_tag = format!("<key>{key}</key>");
     let after_key = xml.split_once(&key_tag)?.1;
     let after_open = after_key.trim_start().strip_prefix("<string>")?;
@@ -242,9 +253,10 @@ pub(crate) fn build_ios_archive_command(
             &format!("PROVISIONING_PROFILE_SPECIFIER={profile}"),
             &format!("CODE_SIGN_IDENTITY={identity}"),
         ]);
+    } else if signing.defers_signing_to_export() {
+        cmd.arg("CODE_SIGNING_ALLOWED=NO");
     } else {
         cmd.arg("-allowProvisioningUpdates");
-        push_asc_auth_flags(&mut cmd, signing.asc_auth_key.as_ref());
     }
     cmd.args([&format!("DEVELOPMENT_TEAM={}", signing.team_id), "NV_SKIP_CARGO_PHASE=1", "archive"]);
     cmd
@@ -474,6 +486,13 @@ pub(crate) fn execute_ios_archive_and_export(
     } else {
         None
     };
+    if spec.signing.defers_signing_to_export() {
+        super::ios_cloud_archive::stamp_archived_bundles_for_export(
+            spec,
+            &archived_app,
+            app_clip.as_ref(),
+        )?;
+    }
 
     let mut export_dir_out = None;
     let mut ipa_path_out = None;
