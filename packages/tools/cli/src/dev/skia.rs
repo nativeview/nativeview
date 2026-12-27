@@ -322,6 +322,7 @@ mod tests {
             host_modules: Vec::new(),
             module_permissions: Vec::new(),
             path_deps: Vec::new(),
+            library_roots: Vec::new(),
         };
         let dylib = root.join("target/debug/libdemo.dylib");
         let plan = plan_desktop_dev_launch(

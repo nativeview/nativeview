@@ -28,6 +28,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Three-Level Library Ownership & Three-Way Updates (Studio Slice 3D)
+
+- **Three-level library ownership (`nativeview-cli::source::library`)**:
+  - **Level 2 (recipe copy via `for`)**: editing a class literal inside a non-watched `nativeview-ui` `recipe!` copies only that recipe into `src/ui/recipes/<slot>.rs` using `recipe! { pub struct <R> for <ui_crate>::recipes::<R> { ... } }`, wires `RecipeTheme::with_<slot>_recipe(...)` into `UiProvider` / `RecipeThemeProvider` / `ThemeProvider`, applies the class edit, and records `[ui.copied.<slot>_recipe]` in `nativeview.toml` + `.nativeview/bases/<hash>.rs` — all in one atomic `Project::apply_step` with Tier-2 build rollback and single-step undo.
+  - **Level 3 (component copy on first edit & closed enum opening)**: body edits or `AddVariant` on a copyable library component share the `nv add` rendering pipeline (`render_ui_component_file_for_crate`), rewrite app imports and qualified paths to the local module, record `[ui.copied.<item>]` origin metadata, and on `AddVariant` open closed library enums (`ButtonVariant`, `BadgeVariant`, `CardVariant`, `ToolbarVariant`) into app-owned enums (with `to_native_variant()` fallback for `NativeButton`) before delegating to `Project::add_variant` — all in one atomic step. Non-copyable multi-file engines (`Sheet`, `Slider`, marked in `nativeview_ui::source::COMPONENT_SOURCES`) and apps with existing `with_*_recipe` / `extend_*` overrides are refused cleanly with reasons and `file:line`.
+- **Origin tracking & three-way updates (`nv add --update` / `--update-all`)**: added `[ui.copied.*]` to `nativeview.toml` (`manifest::ui`), content-addressed base snapshots in `.nativeview/bases/<xxh64>.rs`, and linear-space Myers three-way merge `(base, local, upstream)` (`add::merge`) that merges non-overlapping edits cleanly (bumping `version` and `base_hash`) and emits standard `<<<<<<< local` / `=======` / `>>>>>>> upstream` conflict markers with non-zero exit on conflicts.
+- **DevTools customized status (`DEVTOOLS_WIRE_VERSION = 7`)**: added `SourceAnswer.customized` and a subtle customized-origin badge in the DevTools `Source` pane when inspecting a copied component or recipe.
+- **Enum re-export follow-up (`nativeview-edit`)**: `is_owned_tracked_item` now follows bounded `pub use` chains (including `self::`/`super::` inside inline modules) so tracked re-exported enum globs never trigger external-enum fallback.
+
+---
+
 ## First layout of nested native views
 
 - Taffy stops looking for individual inheritance roots once a full walk is scheduled. Before the first viewport, it also skips clearing ancestor caches that are still empty.

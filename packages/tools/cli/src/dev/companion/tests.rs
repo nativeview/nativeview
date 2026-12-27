@@ -343,6 +343,7 @@ fn launch_companion_for_session_fails_cleanly_when_pairing_is_inactive() {
             host_modules: Vec::new(),
             module_permissions: Vec::new(),
             path_deps: Vec::new(),
+            library_roots: Vec::new(),
         },
         sdk_root: None,
         manifest: NvManifest::default(),

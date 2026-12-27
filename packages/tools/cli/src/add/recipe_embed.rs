@@ -8,6 +8,7 @@ use super::rewrite::{
     apply_edits, expand_whole_line_span, insert_after_inner_docs, rewrite_ident_path,
     strip_recipe_sections, LineIndex,
 };
+use super::transform::rewrite_subcrates_for_ui_crate;
 
 /// Recipes whose `Props` carry declarative `skin` and `terminal` axes.
 const TUNED_RECIPES: &[&str] = &[
@@ -28,12 +29,15 @@ const TUNED_RECIPES: &[&str] = &[
 /// static `ThemeProvider`, reactive `ThemeProvider`, and `UiProvider` while honoring `skin` and
 /// `terminal` axes (C1).
 pub(super) fn embed_local_recipe(src: &str, recipe_name: &str, target_crate: &str) -> String {
+    if !src.contains(recipe_name) {
+        return src.to_owned();
+    }
     let Some(recipe_block) = extract_recipe_for_override(recipe_name, target_crate) else {
         return src.to_owned();
     };
     let mut out = strip_imported_recipe_idents(src, recipe_name, target_crate);
     out = rewrite_local_recipe_resolution(&out, recipe_name, target_crate);
-    out = ensure_recipe_macro_import(&out);
+    out = ensure_recipe_macro_import(&out, target_crate);
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -148,6 +152,48 @@ fn extract_none_resolve_arg<'a>(arm: &'a syn::Arm, recipe_name: &str) -> Option<
     mc.args.first()
 }
 
+/// Extracts the complete standalone `recipe! { pub struct <recipe_name> { ... } }` from
+/// `nativeview_ui::source` (retaining `slots:` and `default_variants:`) with `crate::` rewritten
+/// to `<target_crate>::`. Used when opening a closed library enum on a copied component.
+pub fn extract_standalone_recipe(recipe_name: &str, target_crate: &str) -> Option<String> {
+    for file in RECIPE_FILES {
+        let Ok(ast) = syn::parse_file(file) else {
+            continue;
+        };
+        let index = LineIndex::new(file);
+        for item in &ast.items {
+            let syn::Item::Macro(m) = item else {
+                continue;
+            };
+            if !m.mac.path.is_ident("recipe") {
+                continue;
+            }
+            if !macro_defines_struct(m.mac.tokens.clone(), recipe_name) {
+                continue;
+            }
+            let (s, e) = index.spanned_range(file, &m.mac);
+            let raw_block = &file[s..e];
+            let rewritten = rewrite_ident_path(raw_block, "crate", target_crate);
+            return Some(rewrite_subcrates_for_ui_crate(&rewritten, target_crate));
+        }
+    }
+    None
+}
+
+/// Renders a standalone Level-2 recipe override module (`src/ui/recipes/<slot>.rs`) using
+/// `recipe! { pub struct <recipe_name> for <target_crate>::recipes::<recipe_name> { ... } }`.
+pub fn render_standalone_recipe_file(recipe_name: &str, target_crate: &str) -> Option<String> {
+    let block = extract_recipe_for_override(recipe_name, target_crate)?;
+    let style_crate = if target_crate == "nativeview::ui" {
+        "nativeview::style"
+    } else {
+        "nativeview_style"
+    };
+    Some(format!(
+        "//! Local `{recipe_name}` override copied from `nativeview-ui`.\n\nuse {style_crate}::recipe;\n\n{block}\n"
+    ))
+}
+
 /// Extracts `recipe! { ... pub struct <recipe_name> { ... } }` from `nativeview_ui::source` and
 /// converts it to `recipe! { pub struct <recipe_name> for <target_crate>::recipes::<recipe_name> { ... } }`
 /// using `syn` + `proc_macro2` token spans.
@@ -177,6 +223,7 @@ pub fn extract_recipe_for_override(recipe_name: &str, target_crate: &str) -> Opt
             );
             converted = strip_recipe_sections(&converted, &["slots", "default_variants"]);
             converted = rewrite_ident_path(&converted, "crate", target_crate);
+            converted = rewrite_subcrates_for_ui_crate(&converted, target_crate);
             return Some(converted);
         }
     }
@@ -196,6 +243,23 @@ fn macro_defines_struct(stream: TokenStream, name: &str) -> bool {
     false
 }
 
+fn recipes_subtree<'a>(tree: &'a syn::UseTree, target_crate: &str) -> Option<&'a syn::UseTree> {
+    let mut cur = tree;
+    for seg in target_crate.split("::") {
+        let syn::UseTree::Path(p) = cur else {
+            return None;
+        };
+        if p.ident != seg {
+            return None;
+        }
+        cur = p.tree.as_ref();
+    }
+    let syn::UseTree::Path(rec) = cur else {
+        return None;
+    };
+    (rec.ident == "recipes").then_some(rec.tree.as_ref())
+}
+
 /// Removes `<RecipeName>` and `<RecipeName>Props` from `use <target_crate>::recipes::{ ... };`
 /// because the embedded `recipe! { pub struct <RecipeName> for ... }` defines them locally.
 fn strip_imported_recipe_idents(src: &str, recipe_name: &str, target_crate: &str) -> String {
@@ -210,21 +274,12 @@ fn strip_imported_recipe_idents(src: &str, recipe_name: &str, target_crate: &str
         let syn::Item::Use(u) = item else {
             continue;
         };
-        let syn::UseTree::Path(p1) = &u.tree else {
+        let Some(rec_tree) = recipes_subtree(&u.tree, target_crate) else {
             continue;
         };
-        if p1.ident != target_crate {
-            continue;
-        }
-        let syn::UseTree::Path(p2) = p1.tree.as_ref() else {
-            continue;
-        };
-        if p2.ident != "recipes" {
-            continue;
-        }
         let mut kept: Vec<String> = Vec::new();
         let mut removed_any = false;
-        collect_kept_recipe_imports(&p2.tree, recipe_name, &props_name, &mut kept, &mut removed_any);
+        collect_kept_recipe_imports(rec_tree, recipe_name, &props_name, &mut kept, &mut removed_any);
         if !removed_any {
             continue;
         }
@@ -276,19 +331,30 @@ fn collect_kept_recipe_imports(
     }
 }
 
-fn ensure_recipe_macro_import(src: &str) -> String {
+fn ensure_recipe_macro_import(src: &str, target_crate: &str) -> String {
+    let style_crate = if target_crate == "nativeview::ui" {
+        "nativeview::style"
+    } else {
+        "nativeview_style"
+    };
+    let fallback = format!("use {style_crate}::recipe;\n");
     let Ok(ast) = syn::parse_file(src) else {
-        return insert_after_inner_docs(src, "use nativeview_style::recipe;\n");
+        return insert_after_inner_docs(src, &fallback);
     };
     let index = LineIndex::new(src);
     for item in &ast.items {
         let syn::Item::Use(u) = item else {
             continue;
         };
-        let syn::UseTree::Path(p) = &u.tree else {
-            continue;
+        let matches_style = match &u.tree {
+            syn::UseTree::Path(p) if p.ident == "nativeview_style" => true,
+            syn::UseTree::Path(p) if p.ident == "nativeview" => matches!(
+                p.tree.as_ref(),
+                syn::UseTree::Path(p2) if p2.ident == "style"
+            ),
+            _ => false,
         };
-        if p.ident != "nativeview_style" {
+        if !matches_style {
             continue;
         }
         let (s, e) = index.spanned_range(src, u);
@@ -301,5 +367,5 @@ fn ensure_recipe_macro_import(src: &str) -> String {
             return apply_edits(src, vec![(insert_at, insert_at, "recipe, ".to_owned())]);
         }
     }
-    insert_after_inner_docs(src, "use nativeview_style::recipe;\n")
+    insert_after_inner_docs(src, &fallback)
 }

@@ -171,6 +171,95 @@ impl RegistryTarget {
     }
 }
 
+/// Category of a library item tracked under `[ui.copied.<key>]` in `nativeview.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CopiedItemKind {
+    /// Copy-in UI component (`src/ui/<name>.rs`).
+    Component,
+    /// Standalone Level-2 `recipe! ... for ...` override (`src/ui/recipes/<slot>.rs`).
+    Recipe,
+    /// Multi-component starter block (`src/ui/blocks/<name>.rs`).
+    Block,
+    /// Reactive hook (`src/ui/hooks/<name>.rs`).
+    Hook,
+    /// Design token / OKLCH theme pack (`src/ui/themes/<name>.rs`).
+    Theme,
+    /// Motion or visual effect (`src/ui/effects/<name>.rs`).
+    Effect,
+    /// Shared utility module.
+    Lib,
+}
+
+impl CopiedItemKind {
+    /// Canonical lowercase label stored in `nativeview.toml`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Component => "component",
+            Self::Recipe => "recipe",
+            Self::Block => "block",
+            Self::Hook => "hook",
+            Self::Theme => "theme",
+            Self::Effect => "effect",
+            Self::Lib => "lib",
+        }
+    }
+
+    /// Parses a manifest `kind` label.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "component" => Some(Self::Component),
+            "recipe" => Some(Self::Recipe),
+            "block" => Some(Self::Block),
+            "hook" => Some(Self::Hook),
+            "theme" => Some(Self::Theme),
+            "effect" => Some(Self::Effect),
+            "lib" => Some(Self::Lib),
+            _ => None,
+        }
+    }
+}
+
+/// Origin metadata for one copied component, recipe, or block under `[ui.copied.<key>]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedItemOrigin {
+    /// Source crate or registry namespace (e.g. `"nativeview-ui"`, `"nativeview-blocks"`, `"@acme"`).
+    pub crate_name: String,
+    /// Library or registry version at the time of copy / last clean update.
+    pub version: String,
+    /// Canonical item name (e.g. `"button"`, `"ButtonRecipe"`, `"auth-card"`).
+    pub item: String,
+    /// Category of the copied item.
+    pub kind: CopiedItemKind,
+    /// 16-char lowercase hex `xxh64` hash of the copied base snapshot.
+    pub base_hash: String,
+    /// Project-relative paths of files owned by this copied item (e.g. `["src/ui/button.rs"]`).
+    pub files: Vec<String>,
+    /// Optional per-file `xxh64` hashes for multi-file items (maps project-relative path -> hex hash).
+    pub file_hashes: BTreeMap<String, String>,
+    /// Original third-party registry spec when installed from a non-built-in source (e.g.
+    /// `"@acme/button"`, `"./registry/item.json"`, or `"https://.../item.json"`). `None` for
+    /// built-in `nativeview-ui` / `nativeview-blocks` items.
+    pub source: Option<String>,
+    /// UI crate import prefix used when rendering the copied item (e.g. `"nativeview::ui"` for
+    /// umbrella-crate apps; `None` defaults to `"nativeview_ui"`).
+    pub ui_crate: Option<String>,
+}
+
+impl CopiedItemOrigin {
+    /// Returns the base snapshot hash for project-relative file `rel_path`.
+    #[must_use]
+    pub fn hash_for_file(&self, rel_path: &str) -> Option<&str> {
+        if let Some(h) = self.file_hashes.get(rel_path) {
+            return Some(h.as_str());
+        }
+        if self.files.len() == 1 && self.files[0] == rel_path {
+            return Some(self.base_hash.as_str());
+        }
+        None
+    }
+}
+
 /// Validated `[ui]` section of `nativeview.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiSection {
@@ -183,6 +272,8 @@ pub struct UiSection {
     pub primitives: String,
     /// Named external registries (`"@namespace" => RegistryTarget`).
     pub registries: BTreeMap<String, RegistryTarget>,
+    /// Origin metadata for library items copied into this app (`[ui.copied.<key>]`).
+    pub copied: BTreeMap<String, CopiedItemOrigin>,
 }
 
 impl Default for UiSection {
@@ -192,8 +283,27 @@ impl Default for UiSection {
             preset: DEFAULT_UI_PRESET.to_owned(),
             primitives: DEFAULT_UI_PRIMITIVES.to_owned(),
             registries: BTreeMap::new(),
+            copied: BTreeMap::new(),
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCopiedItemOrigin {
+    #[serde(rename = "crate")]
+    crate_name: String,
+    version: String,
+    item: String,
+    kind: String,
+    base_hash: String,
+    files: Vec<String>,
+    #[serde(default)]
+    file_hashes: BTreeMap<String, String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    ui_crate: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,6 +329,19 @@ pub(super) struct RawUiSection {
     primitives: Option<String>,
     #[serde(default)]
     registries: BTreeMap<String, RawRegistryTarget>,
+    #[serde(default)]
+    copied: BTreeMap<String, RawCopiedItemOrigin>,
+}
+
+fn validate_xxh64_hex(field: &'static str, raw: &str) -> Result<String, ManifestError> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 16 || !trimmed.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!("expected 16 lowercase hex chars for base hash, got '{raw}'"),
+        });
+    }
+    Ok(trimmed.to_owned())
 }
 
 pub(super) fn parse_ui_section(
@@ -316,11 +439,68 @@ pub(super) fn parse_ui_section(
         );
     }
 
+    let mut copied = BTreeMap::new();
+    for (key, raw_origin) in raw.copied {
+        let trimmed_key = validate_non_empty_label("ui.copied", &key)?;
+        let crate_name = validate_non_empty_label("ui.copied.crate", &raw_origin.crate_name)?;
+        let version = validate_non_empty_label("ui.copied.version", &raw_origin.version)?;
+        let item = validate_non_empty_label("ui.copied.item", &raw_origin.item)?;
+        let kind = CopiedItemKind::parse(&raw_origin.kind).ok_or_else(|| {
+            ManifestError::InvalidField {
+                field: "ui.copied.kind",
+                reason: format!(
+                    "invalid copied item kind '{}' (expected component, recipe, block, hook, theme, effect, or lib)",
+                    raw_origin.kind
+                ),
+            }
+        })?;
+        let base_hash = validate_xxh64_hex("ui.copied.base_hash", &raw_origin.base_hash)?;
+        if raw_origin.files.is_empty() {
+            return Err(ManifestError::InvalidField {
+                field: "ui.copied.files",
+                reason: format!("copied entry '{trimmed_key}' must list at least one file"),
+            });
+        }
+        let mut files = Vec::with_capacity(raw_origin.files.len());
+        for f in &raw_origin.files {
+            files.push(validate_rel_path_inner("ui.copied.files", f, false)?);
+        }
+        let mut file_hashes = BTreeMap::new();
+        for (f, h) in &raw_origin.file_hashes {
+            let rel = validate_rel_path_inner("ui.copied.file_hashes", f, false)?;
+            let hex = validate_xxh64_hex("ui.copied.file_hashes", h)?;
+            file_hashes.insert(rel, hex);
+        }
+        let source = match raw_origin.source.as_deref() {
+            Some(s) => Some(validate_non_empty_label("ui.copied.source", s)?),
+            None => None,
+        };
+        let ui_crate = match raw_origin.ui_crate.as_deref() {
+            Some(u) => Some(validate_rust_path("ui.copied.ui_crate", u)?),
+            None => None,
+        };
+        copied.insert(
+            trimmed_key,
+            CopiedItemOrigin {
+                crate_name,
+                version,
+                item,
+                kind,
+                base_hash,
+                files,
+                file_hashes,
+                source,
+                ui_crate,
+            },
+        );
+    }
+
     Ok(Some(UiSection {
         dir,
         preset,
         primitives,
         registries,
+        copied,
     }))
 }
 

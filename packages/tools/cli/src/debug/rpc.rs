@@ -49,8 +49,12 @@ fn serve_hosts(sources: &SharedSources, requests: &Receiver<HostRequest>) {
 }
 
 impl DebugRpcState {
-    pub(crate) fn new(watched_roots: &[PathBuf]) -> Self {
-        let sources = SharedSources::new(watched_roots);
+    pub(crate) fn with_library_roots(
+        watched_roots: &[PathBuf],
+        library_roots: &[PathBuf],
+        app_root: Option<PathBuf>,
+    ) -> Self {
+        let sources = SharedSources::with_library_roots_and_app(watched_roots, library_roots, app_root);
         let (requests, incoming) = unbounded();
         let served = sources.clone();
         std::thread::spawn(move || serve_hosts(&served, &incoming));

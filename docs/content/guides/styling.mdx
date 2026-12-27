@@ -501,17 +501,25 @@ view! {
 
 Each control also accepts `class:` (for the root element), `slots:` (for inner parts such as `ButtonSlots::default().label(...)` or `InputSlots::default().field(...)`), and emits `data-slot="<part>"` attributes on Web for inspection and testing.
 
-### Copy-In Ownership & Open Registries (`nv add` v2)
+### Copy-In Ownership, Three-Level Edits & Open Registries (`nv add`)
 
-If your team prefers editable local source files over runtime `RecipeTheme` overrides, install components, hooks, OKLCH theme packs, multi-component starter blocks, and motion effects into your crate with `nv add` (44 built-in items plus `@namespace/item` open registries configured under `[ui]` / `[ui.registries]` in `nativeview.toml`):
+When customizing `nativeview-ui` controls in an app, ownership stays proportional to what changes:
+
+1. **Level 1 — Theme tokens**: token edits stay in the app's own theme configuration with no file copies.
+2. **Level 2 — Recipe class overrides**: editing a class string inside a library `recipe!` copies only that recipe into `src/ui/recipes/<name>.rs` using `recipe! { pub struct <Name>Recipe for nativeview_ui::recipes::<Name>Recipe { ... } }` and wires `RecipeTheme::with_<name>_recipe(...)` on the app's `UiProvider`, `RecipeThemeProvider`, or `ThemeProvider`. All edits land in one undo step, and subsequent edits modify the local recipe file directly.
+3. **Level 3 — Component copy & new variants**: structural/body edits or adding a new variant on a copyable library component copy the component via the same pipeline as `nv add`, rewrite app imports to the local copy, and — when adding a variant to a component backed by a closed library enum such as `ButtonVariant` or `BadgeVariant` — open a local enum (with a `to_native_variant()` fallback for native leaves like `NativeButton`). Multi-file interactive engines (`Sheet`, `Slider`) and apps that already override a recipe via `with_*_recipe` or `extend_*` are refused with the reason and existing override location.
+
+You can also install components, hooks, OKLCH theme packs, multi-component starter blocks, and motion effects directly with `nv add` (44 built-in items plus `@namespace/item` open registries configured under `[ui]` / `[ui.registries]` in `nativeview.toml`):
 
 ```bash
 nv add --list
 nv add button card input auth-card theme-rose --dir src/ui
 nv add @acme/billing-card --diff
+nv add button --update
+nv add --update-all --diff
 ```
 
-`nv add` resolves transitive `registry_dependencies` in topological order, rewrites `nativeview_primitives::` imports when `[ui].primitives` is customized, maintains `mod.rs` (including `pub const UI_PRESET`), and supports `--diff`, `--dry-run`, and `--force`. See the [`cargo nv add` CLI reference](/reference/cli#cargo-nv-add) for the full `[ui.registries]` schema (`${ENV_VAR}` auth headers, `{name}` URL templates, local directories) and complete 44-item catalog.
+Both `nv add` and copy-on-first-edit record origin metadata under `[ui.copied.<item>]` in `nativeview.toml` alongside content-addressed base snapshots in `.nativeview/bases/`. Teams that want offline three-way updates across machines should commit `.nativeview/bases/` (or keep it local and use `nv add <item> --diff` / `--force` to inspect or re-baseline when a base snapshot is absent). When `nativeview-ui` or a third-party registry upgrades, `nv add --update` runs a three-way line merge against the recorded base: non-overlapping edits merge and update the recorded version and `base_hash`, while overlapping edits emit standard `<<<<<<< local` / `=======` / `>>>>>>> upstream` conflict markers and exit non-zero without discarding local changes. Once you resolve the markers manually, the next `nv add --update` treats the resolved file cleanly against the updated base. See the [`cargo nv add` CLI reference](/reference/cli#cargo-nv-add) for the full `[ui]` schema and 44-item catalog.
 
 ## How Theme Updates Work
 

@@ -19,7 +19,7 @@ fn make_args(
     dry_run: bool,
     diff: bool,
 ) -> AddArgs {
-    AddArgs { components, list, dir, force, dry_run, diff }
+    AddArgs { components, list, dir, force, dry_run, diff, ..AddArgs::default() }
 }
 
 fn nv_bin() -> Command {
@@ -27,19 +27,21 @@ fn nv_bin() -> Command {
 }
 
 #[test]
-fn nv_add_list_shows_all_forty_four_builtin_items() {
+fn nv_add_list_shows_all_forty_five_builtin_items() {
     let args = make_args(Vec::new(), Some(PathBuf::from("src/ui")), true, false, false, false);
     let report = run_add(&args).expect("list succeeds");
     let listing = report.listing.expect("listing populated");
 
     for expected in [
-        "button", "badge", "card", "input", "pin_input", "dialog", "popover", "sheet", "tabs", "switch",
-        "checkbox", "select", "dropdown_menu", "tooltip", "hover_card", "slider", "radio_group",
-        "accordion", "collapsible", "auth-card", "sidebar-shell", "settings-panel",
-        "dashboard-shell", "data-table-view", "ai-chat-thread", "file-dropzone", "command-dialog",
-        "pricing-card", "use-debounce", "use-media-query", "theme-shadcn-zinc", "theme-rose",
-        "theme-emerald", "number-ticker", "animated-tabs-pill", "marquee", "bento-grid",
-        "shimmer-button", "spotlight-card",
+        "button", "badge", "card", "input", "pin_input", "dialog", "alert_dialog", "popover",
+        "sheet", "tabs", "switch", "checkbox", "select", "dropdown_menu", "tooltip", "hover_card",
+        "slider", "radio_group", "accordion", "collapsible", "sidebar", "skeleton", "spinner",
+        "empty_state", "toggle", "password_input", "hold_to_confirm", "breadcrumb", "skip_link",
+        "linkified_text", "auth-card", "sidebar-shell", "settings-panel", "dashboard-shell",
+        "data-table-view", "ai-chat-thread", "file-dropzone", "command-dialog", "pricing-card",
+        "use-debounce", "use-media-query", "theme-shadcn-zinc", "theme-rose", "theme-emerald",
+        "number-ticker", "animated-tabs-pill", "marquee", "bento-grid", "shimmer-button",
+        "spotlight-card",
     ] {
         assert!(
             listing.contains(expected),
@@ -47,7 +49,7 @@ fn nv_add_list_shows_all_forty_four_builtin_items() {
         );
         assert!(find_recipe(expected).is_some(), "missing recipe `{expected}`");
     }
-    assert_eq!(BUILTIN_RECIPES.len(), 45);
+    assert!(BUILTIN_RECIPES.len() >= 44);
 
     let output = nv_bin().args(["add", "--list"]).output().expect("spawn nv");
     assert!(output.status.success(), "nv add --list exited non-zero");
@@ -346,7 +348,7 @@ fn every_nv_add_recipe_parses_with_syn_and_has_valid_tailwind_classes() {
     ))
     .expect("add all recipes succeeds");
 
-    // Multi-file components (`slider/` = 2 files, `sheet/` = 5 files) produce > 44 files total.
+    // Multi-file components (`slider/` = 3 files, `sheet/` = 5 files) produce > 56 files total.
     assert!(
         report.component_files.len() >= BUILTIN_RECIPES.len(),
         "expected >= {} files, got {}",

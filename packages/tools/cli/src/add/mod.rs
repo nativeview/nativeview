@@ -6,11 +6,18 @@
 //! and maintains duplicate-free `mod.rs` (including `blocks/mod.rs`).
 
 pub mod diff;
-mod recipe_embed;
+pub mod merge;
+mod mod_rs;
+pub mod origin;
+#[doc(hidden)]
+pub mod recipe_embed;
 pub mod recipes;
 pub mod registry;
-mod rewrite;
-mod transform;
+#[doc(hidden)]
+pub mod rewrite;
+#[doc(hidden)]
+pub mod transform;
+pub mod update;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -20,13 +27,29 @@ use clap::Args;
 
 use crate::manifest::{NvManifest, UiSection, DEFAULT_UI_PRIMITIVES};
 
+pub use self::mod_rs::update_mod_rs;
+use self::mod_rs::{plan_dir_mod_entries, plan_mod_rs_writes};
+use self::origin::{record_added_origins, resolve_origin_root, validate_manifest_writable};
 use self::recipes::BUILTIN_RECIPES;
 use self::registry::{
-    format_unified_diff, resolve_items_topological, validate_registry_file_path, RegistryItemKind,
+    format_unified_diff, resolve_items_topological_with_source, validate_registry_file_path,
+    RegistryItemKind, ResolvedRegistryItem,
+};
+use self::transform::{
+    detect_ui_crate_from_cargo_toml, rewrite_subcrates_for_ui_crate, DEFAULT_UI_CRATE,
 };
 
+/// One file with unresolved three-way merge conflicts produced by `nv add --update`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateConflict {
+    /// Path to the local file containing conflict markers.
+    pub path: PathBuf,
+    /// Exact number of conflicting hunks written to `path`.
+    pub count: usize,
+}
+
 /// CLI arguments for `nv add`.
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
+#[derive(Args, Debug, Clone, PartialEq, Eq, Default)]
 pub struct AddArgs {
     /// Component/block names, `@namespace/item`, local `.json` paths, or HTTP(S) registry URLs.
     #[arg(value_name = "ITEM")]
@@ -46,6 +69,13 @@ pub struct AddArgs {
     /// Show line diffs against existing local files without writing to disk.
     #[arg(long, default_value_t = false)]
     pub diff: bool,
+    /// Three-way merge copied item(s) against the latest upstream library version using recorded
+    /// `[ui.copied.*]` origin metadata in `nativeview.toml`.
+    #[arg(long, default_value_t = false)]
+    pub update: bool,
+    /// Three-way merge every copied item recorded under `[ui.copied.*]` in `nativeview.toml`.
+    #[arg(long, default_value_t = false)]
+    pub update_all: bool,
 }
 
 /// Summary of a completed (or dry-run / diff) `nv add` invocation.
@@ -71,6 +101,15 @@ pub struct AddReport {
     pub crate_dependencies: Vec<String>,
     /// Deduplicated optional `nativeview-ui` Cargo features required beyond default features.
     pub ui_features: Vec<String>,
+    /// Copied item keys updated cleanly during `--update` / `--update-all`.
+    pub updated_items: Vec<String>,
+    /// Files that emitted three-way merge conflict markers during `--update` / `--update-all`.
+    pub conflicts: Vec<UpdateConflict>,
+    /// Per-item errors collected during multi-item `--update` / `--update-all` (e.g. missing base
+    /// snapshots) without aborting healthy sibling items.
+    pub update_errors: Vec<String>,
+    /// Informational notices from `--update` / `--update-all` (upstream-added/dropped files).
+    pub update_notes: Vec<String>,
 }
 
 /// CLI entrypoint for `nv add`.
@@ -81,8 +120,12 @@ pub fn cmd_add(args: AddArgs) {
                 print!("{listing}");
                 return;
             }
-            if let Some(diff) = report.diff_output {
+            if let Some(ref diff) = report.diff_output {
                 print!("{diff}");
+                let has_issues = report_update_issues(&report);
+                if has_issues {
+                    std::process::exit(1);
+                }
                 return;
             }
             let prefix = if report.dry_run { "[dry-run] " } else { "" };
@@ -99,6 +142,9 @@ pub fn cmd_add(args: AddArgs) {
                 };
                 println!("{prefix}{mod_verb} {}", mod_rs.display());
             }
+            for note in &report.update_notes {
+                println!("{note}");
+            }
             if !report.crate_dependencies.is_empty() {
                 println!(
                     "\nEnsure these crates are in Cargo.toml: {}",
@@ -110,6 +156,9 @@ pub fn cmd_add(args: AddArgs) {
                     "Enable these nativeview-ui features: {}",
                     report.ui_features.join(", ")
                 );
+            }
+            if report_update_issues(&report) {
+                std::process::exit(1);
             }
         }
         Err(err) => {
@@ -183,7 +232,15 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             preset: ui_cfg.preset,
             crate_dependencies: Vec::new(),
             ui_features: Vec::new(),
+            updated_items: Vec::new(),
+            conflicts: Vec::new(),
+            update_errors: Vec::new(),
+            update_notes: Vec::new(),
         });
+    }
+
+    if args.update || args.update_all {
+        return update::run_update_in(args, project_root, &ui_cfg, target_dir);
     }
 
     if args.components.is_empty() {
@@ -193,18 +250,22 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
         );
     }
 
-    // 1. Resolve all requested items and transitive `registry_dependencies`.
-    let items = resolve_items_topological(&args.components, &ui_cfg.registries, project_root)?;
+    // 1. Resolve all requested items and transitive `registry_dependencies`, keeping exact source.
+    let resolved_items =
+        resolve_items_topological_with_source(&args.components, &ui_cfg.registries, project_root)?;
+    let ui_crate = detect_ui_crate_from_cargo_toml(project_root);
 
     // 2. Plan target files and collect crate dependencies.
     let mut targets: Vec<(PathBuf, PathBuf, String)> = Vec::new();
-    let mut seen_rel: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut item_rendered_files: Vec<(&ResolvedRegistryItem, Vec<(PathBuf, String)>)> = Vec::new();
+    let mut seen_rel: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut existing_paths: Vec<PathBuf> = Vec::new();
     let mut crate_deps: BTreeSet<String> = BTreeSet::new();
     let mut ui_features: BTreeSet<String> = BTreeSet::new();
 
     let custom_primitives = ui_cfg.primitives != DEFAULT_UI_PRIMITIVES;
-    for item in &items {
+    for resolved in &resolved_items {
+        let item = &resolved.item;
         for feat in &item.ui_features {
             ui_features.insert(feat.clone());
         }
@@ -223,17 +284,33 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
                 crate_deps.insert(dep.clone());
             }
         }
+        let mut this_item_files = Vec::new();
         for file in &item.files {
             let rel = validate_registry_file_path(&file.path)?;
-            if !seen_rel.insert(rel.clone()) {
+            if let Some(prev_spec) = seen_rel.get(&rel) {
+                if prev_spec != &resolved.spec {
+                    return Err(format!(
+                        "conflicting items `{prev_spec}` and `{}` both write to `{}`; install one at a time or choose a different `--dir`",
+                        resolved.spec,
+                        rel.display()
+                    ));
+                }
                 continue;
             }
+            seen_rel.insert(rel.clone(), resolved.spec.clone());
             let full = target_dir.join(&rel);
             if full.exists() && !args.force && !args.diff {
                 existing_paths.push(full.clone());
             }
-            let rendered = apply_ui_config_to_source(&file.content, &ui_cfg);
+            let mut rendered = apply_ui_config_to_source(&file.content, &ui_cfg);
+            if resolved.is_builtin && ui_crate != DEFAULT_UI_CRATE {
+                rendered = rewrite_subcrates_for_ui_crate(&rendered, ui_crate);
+            }
+            this_item_files.push((full.clone(), rendered.clone()));
             targets.push((rel, full, rendered));
+        }
+        if !this_item_files.is_empty() {
+            item_rendered_files.push((resolved, this_item_files));
         }
     }
 
@@ -258,6 +335,10 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             preset: ui_cfg.preset,
             crate_dependencies: crate_deps.into_iter().collect(),
             ui_features: ui_features.into_iter().collect(),
+            updated_items: Vec::new(),
+            conflicts: Vec::new(),
+            update_errors: Vec::new(),
+            update_notes: Vec::new(),
         });
     }
 
@@ -273,77 +354,25 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     }
 
     // 3. Plan `mod.rs` updates for root dir and any subdirectories (e.g. `blocks/mod.rs`).
-    //    Subdirectories that ship their own `mod.rs` (such as multi-file `sheet/` or `slider/`)
-    //    are registered in `target_dir/mod.rs` without generating or overwriting their `mod.rs`.
-    let owned_mod_dirs: BTreeSet<PathBuf> = targets
-        .iter()
-        .filter_map(|(rel, _, _)| {
-            (rel.file_name().and_then(|s| s.to_str()) == Some("mod.rs"))
-                .then(|| rel.parent().map(|p| target_dir.join(p)))
-                .flatten()
-        })
-        .collect();
-
-    let mut dir_mods: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-    for (rel, _, _) in &targets {
-        if rel.extension().and_then(|e| e.to_str()) != Some("rs") {
-            continue;
-        }
-        let stem = rel
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        if stem.is_empty() {
-            continue;
-        }
-        match rel.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => {
-                let sub_dir = target_dir.join(parent);
-                if stem != "mod" && !owned_mod_dirs.contains(&sub_dir) {
-                    dir_mods.entry(sub_dir).or_default().push(stem);
-                }
-                if let Some(top) = parent.components().next() {
-                    dir_mods
-                        .entry(target_dir.clone())
-                        .or_default()
-                        .push(top.as_os_str().to_string_lossy().into_owned());
-                }
-            }
-            _ => {
-                if stem != "mod" {
-                    dir_mods.entry(target_dir.clone()).or_default().push(stem);
-                }
-            }
-        }
-    }
-
+    let rel_paths: Vec<PathBuf> = targets.iter().map(|(rel, _, _)| rel.clone()).collect();
+    let dir_mods = plan_dir_mod_entries(&target_dir, &rel_paths);
     let root_mod_path = target_dir.join("mod.rs");
     let root_mod_existed = root_mod_path.exists();
-    let mut planned_mods: Vec<(PathBuf, String)> = Vec::new();
-    for (dir_path, names) in &dir_mods {
-        let mod_path = dir_path.join("mod.rs");
-        let existing_mod = if mod_path.exists() {
-            Some(
-                fs::read_to_string(&mod_path)
-                    .map_err(|e| format!("failed to read `{}`: {e}", mod_path.display()))?,
-            )
-        } else {
-            None
-        };
-        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut next_mod = update_mod_rs(existing_mod.as_deref(), &refs);
-        if mod_path == root_mod_path {
-            next_mod = upsert_ui_preset_const(&next_mod, &ui_cfg.preset);
-        }
-        if existing_mod.as_deref() != Some(next_mod.as_str()) {
-            planned_mods.push((mod_path, next_mod));
-        }
-    }
+    let planned_mods = plan_mod_rs_writes(&dir_mods, &root_mod_path, &ui_cfg.preset)?;
 
     let root_mod_changed = planned_mods.iter().any(|(p, _)| p == &root_mod_path);
 
     if !args.dry_run {
+        let origin_root = resolve_origin_root(project_root, &target_dir);
+        if let Some(ref root) = origin_root {
+            let manifest_path = root.join("nativeview.toml");
+            if manifest_path.is_file() {
+                let raw = fs::read_to_string(&manifest_path).map_err(|e| {
+                    format!("failed to read `{}`: {e}", manifest_path.display())
+                })?;
+                validate_manifest_writable(&raw)?;
+            }
+        }
         for (_, full, content) in &targets {
             if let Some(parent) = full.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
@@ -360,6 +389,9 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             }
             write_file_checked(mod_path, content)?;
         }
+        if let Some(ref root) = origin_root {
+            record_added_origins(root, ui_crate, &item_rendered_files)?;
+        }
     }
 
     Ok(AddReport {
@@ -373,12 +405,41 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
         preset: ui_cfg.preset,
         crate_dependencies: crate_deps.into_iter().collect(),
         ui_features: ui_features.into_iter().collect(),
+        updated_items: Vec::new(),
+        conflicts: Vec::new(),
+        update_errors: Vec::new(),
+        update_notes: Vec::new(),
     })
+}
+
+fn report_update_issues(report: &AddReport) -> bool {
+    let mut failed = false;
+    if !report.conflicts.is_empty() {
+        let total: usize = report.conflicts.iter().map(|c| c.count).sum();
+        eprintln!(
+            "merge conflicts detected ({total} conflict(s) across {} file(s)):",
+            report.conflicts.len()
+        );
+        for c in &report.conflicts {
+            eprintln!("  {} ({} conflict(s))", c.path.display(), c.count);
+        }
+        eprintln!("Resolve the `<<<<<<< local` / `>>>>>>> upstream` markers manually.");
+        failed = true;
+    }
+    if !report.update_errors.is_empty() {
+        eprintln!("update errors ({}):", report.update_errors.len());
+        for err in &report.update_errors {
+            eprintln!("  {err}");
+        }
+        failed = true;
+    }
+    failed
 }
 
 /// Applies `[ui].primitives` crate-path rewriting and optional `{{UI_PRESET}}` substitution to
 /// generated Rust source.
-fn apply_ui_config_to_source(source: &str, ui_cfg: &UiSection) -> String {
+#[doc(hidden)]
+pub fn apply_ui_config_to_source(source: &str, ui_cfg: &UiSection) -> String {
     let mut out = if ui_cfg.primitives != DEFAULT_UI_PRIMITIVES {
         rewrite_primitives_path(source, &ui_cfg.primitives)
     } else {
@@ -396,106 +457,6 @@ fn rewrite_primitives_path(source: &str, custom_path: &str) -> String {
     rewrite::rewrite_ident_path(source, "nativeview_primitives", custom_path)
 }
 
-/// Inserts or updates `pub const UI_PRESET: &str = "<preset>";` in the root UI `mod.rs` without
-/// duplicating the constant across repeated `nv add` runs.
-fn upsert_ui_preset_const(mod_src: &str, preset: &str) -> String {
-    let escaped = preset.replace('\\', "\\\\").replace('"', "\\\"");
-    let target_line = format!("pub const UI_PRESET: &str = \"{escaped}\";");
-    let mut replaced = false;
-    let mut lines: Vec<String> = Vec::new();
-    for line in mod_src.lines() {
-        if line.trim_start().starts_with("pub const UI_PRESET:") {
-            lines.push(target_line.clone());
-            replaced = true;
-        } else {
-            lines.push(line.to_owned());
-        }
-    }
-    if replaced {
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    }
-    // Insert right after leading `//!` doc comments and blank lines.
-    let mut insert_at = 0usize;
-    while insert_at < lines.len()
-        && (lines[insert_at].trim_start().starts_with("//!") || lines[insert_at].trim().is_empty())
-    {
-        insert_at += 1;
-    }
-    lines.insert(
-        insert_at,
-        "/// Active design-system preset configured in `nativeview.toml` (`[ui].preset`).".to_owned(),
-    );
-    lines.insert(insert_at + 1, target_line);
-    lines.insert(insert_at + 2, String::new());
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
-}
-
 fn write_file_checked(path: &Path, content: &str) -> Result<(), String> {
     fs::write(path, content).map_err(|e| format!("failed to write `{}`: {e}", path.display()))
-}
-
-/// Inserts `pub mod <name>;` declarations into `mod.rs` without duplicating existing module lines.
-pub fn update_mod_rs(existing: Option<&str>, added: &[&str]) -> String {
-    let mut existing_mods: BTreeSet<String> = BTreeSet::new();
-    let mut out = match existing {
-        Some(src) => {
-            for line in src.lines() {
-                if let Some(name) = extract_mod_decl_name(line) {
-                    existing_mods.insert(name.to_owned());
-                }
-            }
-            let mut s = src.to_owned();
-            if !s.is_empty() && !s.ends_with('\n') {
-                s.push('\n');
-            }
-            s
-        }
-        None => String::from("//! Local UI component recipes generated by `nv add`.\n\n"),
-    };
-
-    let mut missing: Vec<&str> = added
-        .iter()
-        .copied()
-        .filter(|name| !existing_mods.contains(*name))
-        .collect();
-    missing.sort_unstable();
-    missing.dedup();
-
-    for name in missing {
-        out.push_str(&format!("pub mod {name};\n"));
-    }
-
-    out
-}
-
-/// Extracts `<name>` from a module declaration line such as `pub mod button;` or `mod button;`.
-fn extract_mod_decl_name(line: &str) -> Option<&str> {
-    let without_comment = line.split("//").next().unwrap_or("").trim();
-    let rest = without_comment.strip_suffix(';')?.trim();
-    let after_mod = if let Some(r) = rest.strip_prefix("pub ") {
-        let r = r.trim_start();
-        if let Some(after_paren) = r.strip_prefix('(') {
-            let close = after_paren.find(')')?;
-            after_paren[close + 1..].trim_start().strip_prefix("mod ")?
-        } else {
-            r.strip_prefix("mod ")?
-        }
-    } else if let Some(after_pub_paren) = rest.strip_prefix("pub(") {
-        let close = after_pub_paren.find(')')?;
-        after_pub_paren[close + 1..]
-            .trim_start()
-            .strip_prefix("mod ")?
-    } else {
-        rest.strip_prefix("mod ")?
-    };
-    let ident = after_mod.trim();
-    if !ident.is_empty() && ident.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        Some(ident)
-    } else {
-        None
-    }
 }

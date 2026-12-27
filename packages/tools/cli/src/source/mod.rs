@@ -7,6 +7,7 @@ pub(crate) mod commit;
 mod commit_tests;
 mod component;
 mod editor;
+pub(crate) mod library;
 mod serve;
 #[cfg(test)]
 mod tests;
@@ -22,14 +23,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nativeview_cargo::{canonicalize_preserving_missing, SourceRoots};
 use nativeview_edit::{
     component, component_has_recipe, enclosing_component, made_by_position, params, shared_styles,
-    DiskOp, Document, Edit, Input, Patch, Project, RollbackOutcome, StepId, StepOp,
+    DiskOp, Document, Patch, Project, RollbackOutcome, StepId, StepOp,
 };
-use nativeview_engine::devtools::{SourceAnswer, SourceChange, SourceEdit, SourcePlace};
+use nativeview_engine::devtools::{SourceAnswer, SourceEdit, SourcePlace};
 
-pub(crate) use cli::{parse_component_query, parse_place, print_answer, print_component_info, SourceAction};
+pub(crate) use cli::{
+    parse_component_query, parse_place, print_answer, print_component_info, SourceAction,
+};
+#[cfg(test)]
+pub(crate) use serve::request_awaits_build_verify;
 pub(crate) use serve::{
     effective_request_timeout_ms, Show, ShowReply, Started,
 };
+pub(crate) use text::{change_of, component_name_at_call, is_builtin_view_tag, required};
 
 /// Result of rolling back one or more specific [`StepId`]s in [`Sources`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,9 +53,34 @@ pub(crate) enum RollbackReport {
 pub(crate) struct SharedSources(Arc<Mutex<Sources>>);
 
 impl SharedSources {
+    #[cfg(test)]
     pub(crate) fn new(watched: &[PathBuf]) -> Self {
         let roots = SourceRoots::of_app(watched);
         Self(Arc::new(Mutex::new(Sources { roots, ..Sources::default() })))
+    }
+
+    /// Creates [`SharedSources`] watching `watched` while allowing read-only lookup of library
+    /// files under `extra_roots` (e.g. non-watched path dependencies of a standalone app).
+    #[cfg(test)]
+    pub fn with_library_roots(watched: &[PathBuf], extra_roots: &[PathBuf]) -> Self {
+        Self::with_library_roots_and_app(watched, extra_roots, None)
+    }
+
+    /// Creates [`SharedSources`] watching `watched`, allowing read-only lookup under `extra_roots`,
+    /// and recording the active app crate's `app_root` (from `AppContext::manifest_dir`) so
+    /// multi-crate workspaces always copy library items into the active app crate.
+    pub(crate) fn with_library_roots_and_app(
+        watched: &[PathBuf],
+        extra_roots: &[PathBuf],
+        app_root: Option<PathBuf>,
+    ) -> Self {
+        let roots = SourceRoots::of_app(watched).with_extra_roots(extra_roots.iter().cloned());
+        let app_root = app_root.map(|p| canonicalize_preserving_missing(&p));
+        Self(Arc::new(Mutex::new(Sources {
+            roots,
+            app_root,
+            ..Sources::default()
+        })))
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Sources> {
@@ -62,6 +93,8 @@ impl SharedSources {
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
     roots: SourceRoots,
+    /// Owning app crate directory when started from `nv dev` (`AppContext::manifest_dir`).
+    pub(super) app_root: Option<PathBuf>,
     project: Project,
     /// Parent directories newly created when a `StepOp::Created` file was committed (child-before-parent),
     /// so undoing that creation removes empty directories we created without touching pre-existing ones.
@@ -71,9 +104,9 @@ pub(crate) struct Sources {
 }
 
 /// A place in the text of now.
-struct Found {
-    path: PathBuf,
-    offset: usize,
+pub(super) struct Found {
+    pub(super) path: PathBuf,
+    pub(super) offset: usize,
 }
 
 impl Sources {
@@ -82,6 +115,9 @@ impl Sources {
         self.build += 1;
         let build = self.build;
         for (path, text) in files {
+            if library::is_nativeview_metadata_path(path) {
+                continue;
+            }
             if !self.project.contains(path) {
                 self.project.insert(path.clone(), text.as_str());
             }
@@ -103,6 +139,9 @@ impl Sources {
 
     /// Somebody saved `text` in the file `path`.
     pub(crate) fn saved(&mut self, path: &Path, text: &str) {
+        if library::is_nativeview_metadata_path(path) {
+            return;
+        }
         self.project.external_save(path, text);
     }
 
@@ -127,7 +166,7 @@ impl Sources {
     }
 
     /// The watched file of `place`.
-    fn file_of(&self, place: &SourcePlace) -> Result<PathBuf, String> {
+    pub(super) fn file_of(&self, place: &SourcePlace) -> Result<PathBuf, String> {
         let path = self
             .roots
             .find(&place.file)
@@ -139,7 +178,7 @@ impl Sources {
         Err(format!("{} belongs to a library. Copy the component into the app to change it", place.file))
     }
 
-    fn find(&self, place: &SourcePlace) -> Result<Found, String> {
+    pub(super) fn find(&self, place: &SourcePlace) -> Result<Found, String> {
         let path = self.file_of(place)?;
         let document = self.project.document(&path).expect("validated tracked file");
         // Without a line of the build it is the place in the text of now.
@@ -185,6 +224,7 @@ impl Sources {
         let defined = self
             .project
             .documents()
+            .filter(|(p, _)| library::is_app_rust_file(p))
             .filter_map(|(_, d)| Some(required(d.text(), component(d.text(), name)?)));
         match defined.collect::<Vec<_>>().as_slice() {
             [required] => Ok(required.clone()),
@@ -194,6 +234,12 @@ impl Sources {
 
     /// The file and its text with `edit`, which is not saved.
     pub(crate) fn preview(&self, edit: &SourceEdit) -> Result<(PathBuf, String), String> {
+        if library::resolve_library_file(self, &edit.place.file).is_some() {
+            return Err(format!(
+                "{} belongs to `nativeview-ui` and cannot be live-previewed before copying; save the edit to copy it into the app",
+                edit.place.file
+            ));
+        }
         let found = self.find(&edit.place)?;
         let document = self.project.document(&found.path).expect("validated tracked file");
         let patch = self.compute_patch(edit, document, found.offset)?;
@@ -321,6 +367,7 @@ impl Sources {
             let mut matches: Vec<(PathBuf, usize)> = self
                 .project
                 .documents()
+                .filter(|(p, _)| library::is_app_rust_file(p))
                 .filter_map(|(p, d)| Some((p.clone(), component(d.text(), &comp_name)?)))
                 .collect();
             if matches.len() == 1 {
@@ -471,7 +518,7 @@ impl Sources {
         }
     }
 
-    fn commit_checked(&mut self, disk_ops: &[DiskOp]) -> Result<commit::CommitOutcome, String> {
+    pub(super) fn commit_checked(&mut self, disk_ops: &[DiskOp]) -> Result<commit::CommitOutcome, String> {
         match commit::commit_disk_ops(disk_ops, &self.created_dirs) {
             Ok(outcome) => Ok(outcome),
             Err(commit::CommitError::ConcurrentModification(path)) => {
@@ -489,7 +536,7 @@ impl Sources {
         Ok(())
     }
 
-    fn sync_from_disk(&mut self, path: &Path) -> Result<(), String> {
+    pub(super) fn sync_from_disk(&mut self, path: &Path) -> Result<(), String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 self.project.external_save(path, &text);
@@ -548,7 +595,17 @@ impl Sources {
             can_undo: self.project.can_undo(),
             can_redo: self.project.can_redo(),
             shared,
+            customized: None,
         }
+    }
+
+    /// Returns a customized-origin label when the inspected component/recipe in `asked` is
+    /// recorded under `[ui.copied.*]` in the app's `nativeview.toml`.
+    pub(crate) fn customized_for(
+        &self,
+        asked: &[nativeview_engine::devtools::SourceQuestion],
+    ) -> Option<String> {
+        library::customized_label_for(self, asked)
     }
 
     /// Collects shared styles for the innermost component referenced in `asked` (matching the
@@ -573,67 +630,4 @@ impl Sources {
             })
             .collect()
     }
-}
-
-/// Built-in `view!` primitive/control tags that belong to their enclosing `#[component]` rather
-/// than an external library component.
-fn is_builtin_view_tag(name: &str) -> bool {
-    matches!(
-        name,
-        "Node"
-            | "Text"
-            | "LeafNode"
-            | "ScrollView"
-            | "Image"
-            | "Svg"
-            | "Canvas"
-            | "For"
-            | "Show"
-            | "Match"
-            | "Switch"
-            | "Fragment"
-            | "Slot"
-            | "Dynamic"
-            | "Portal"
-            | "LazyView"
-    )
-}
-
-fn component_name_at_call(text: &str, offset: usize) -> Option<String> {
-    let tables = nativeview_view_syntax::LexTables::tokenize(text).ok()?;
-    let lex = tables.lex(text);
-    let at = lex.tokens.binary_search_by_key(&offset, |t| t.start).ok()?;
-    let call = nativeview_view_syntax::parse_call(&lex, at).ok()?;
-    let name = match call.path_segments.as_slice() {
-        [.., comp, ctor] if ctor == "new" || ctor == "builder" => comp,
-        [.., comp] => comp,
-        _ => return None,
-    };
-    name.starts_with(|c: char| c.is_ascii_uppercase()).then(|| name.clone())
-}
-
-/// The inputs that every use has to give of the component whose name starts at `offset`.
-fn required(text: &str, offset: usize) -> Vec<String> {
-    params(text, offset).into_iter().flatten().filter(|p| !p.optional).map(|p| p.name).collect()
-}
-
-/// The edit, and the name of the input it is about.
-fn change_of(change: &SourceChange) -> Option<(Edit, Option<&str>)> {
-    Some(match change {
-        SourceChange::Classes { remove, add } => {
-            (Edit::Classes { remove: remove.clone(), add: add.clone() }, None)
-        }
-        SourceChange::Text(text) => (Edit::Text(text.clone()), None),
-        SourceChange::Type { input, text } => {
-            (Edit::Type { input: input.clone(), text: text.clone() }, input.as_deref())
-        }
-        SourceChange::Input { name, value } => {
-            (Edit::Set { input: Input::Named(name.clone()), value: value.clone() }, Some(name))
-        }
-        SourceChange::Argument { index, value } => {
-            (Edit::Set { input: Input::At(*index as usize), value: value.clone() }, None)
-        }
-        SourceChange::RemoveInput(name) => (Edit::Unset(name.clone()), Some(name)),
-        SourceChange::AddVariant { .. } => return None,
-    })
 }

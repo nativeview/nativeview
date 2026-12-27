@@ -75,7 +75,8 @@ pub use types::{
 };
 pub use web::{WebEngine, WebExtensionSection, WebFontSpec, WebSection};
 pub use ui::{
-    RegistryTarget, UiSection, DEFAULT_UI_DIR, DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
+    CopiedItemKind, CopiedItemOrigin, RegistryTarget, UiSection, DEFAULT_UI_DIR,
+    DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
 };
 pub use windows::{
     WindowsCapability, WindowsCapabilityKind, WindowsSection, DEFAULT_WINDOWS_MAX_VERSION_TESTED,

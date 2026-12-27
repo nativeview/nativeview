@@ -146,13 +146,25 @@ pub fn validate_registry_file_path(rel: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// A resolved [`RegistryItem`] paired with its originating CLI/registry spec and whether it came
+/// from the built-in `nativeview-ui` / `nativeview-blocks` catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRegistryItem {
+    /// Original spec that resolved this item (e.g. `"button"`, `"@acme/button"`, or `"./item.json"`).
+    pub spec: String,
+    /// `true` when loaded from the built-in catalog (`nativeview-ui` / `nativeview-blocks`).
+    pub is_builtin: bool,
+    /// Resolved item payload.
+    pub item: RegistryItem,
+}
+
 /// Loads one [`RegistryItem`] from a built-in name, `@namespace/item`, local file/dir, or HTTP(S)
-/// URL.
-pub fn load_registry_item(
+/// URL, returning `(item, is_builtin)`.
+fn load_registry_item_with_origin(
     spec: &str,
     registries: &BTreeMap<String, RegistryTarget>,
     project_root: &Path,
-) -> Result<RegistryItem, String> {
+) -> Result<(RegistryItem, bool), String> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
         return Err("empty component/registry spec".to_owned());
@@ -160,13 +172,13 @@ pub fn load_registry_item(
 
     // 1. Direct HTTP(S) URL
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return fetch_remote_item(trimmed, &BTreeMap::new());
+        return fetch_remote_item(trimmed, &BTreeMap::new()).map(|it| (it, false));
     }
 
     // 2. Direct local `.json` file path
     if trimmed.ends_with(".json") && (trimmed.starts_with('.') || trimmed.starts_with('/')) {
         let p = resolve_local_path(trimmed, project_root);
-        return parse_item_file(&p);
+        return parse_item_file(&p).map(|it| (it, false));
     }
 
     // 3. Named `@namespace/item` alias configured in `[ui.registries]`
@@ -182,12 +194,12 @@ pub fn load_registry_item(
                 "unknown registry namespace '{ns_key}'; configure it under `[ui.registries]` in nativeview.toml"
             ));
         };
-        return load_from_registry_target(target, item_name, project_root);
+        return load_from_registry_target(target, item_name, project_root).map(|it| (it, false));
     }
 
     // 4. Built-in default registry
     if let Some(item) = find_builtin_item(trimmed) {
-        return Ok(item);
+        return Ok((item, true));
     }
 
     let suggestion = suggest_item(trimmed)
@@ -196,6 +208,16 @@ pub fn load_registry_item(
     Err(format!(
         "unknown component or block '{trimmed}'.{suggestion} Run `nv add --list` to see available items."
     ))
+}
+
+/// Loads one [`RegistryItem`] from a built-in name, `@namespace/item`, local file/dir, or HTTP(S)
+/// URL.
+pub fn load_registry_item(
+    spec: &str,
+    registries: &BTreeMap<String, RegistryTarget>,
+    project_root: &Path,
+) -> Result<RegistryItem, String> {
+    load_registry_item_with_origin(spec, registries, project_root).map(|(item, _)| item)
 }
 
 fn load_from_registry_target(
@@ -334,15 +356,15 @@ pub fn parse_item_json(raw: &str, source: &str) -> Result<RegistryItem, String> 
 }
 
 /// Resolves a list of requested specs plus all transitive `registry_dependencies` in topological
-/// dependency-first order, detecting cycles and deduplicating repeated items.
-pub fn resolve_items_topological(
+/// dependency-first order, preserving each item's originating spec and built-in flag.
+pub fn resolve_items_topological_with_source(
     specs: &[String],
     registries: &BTreeMap<String, RegistryTarget>,
     project_root: &Path,
-) -> Result<Vec<RegistryItem>, String> {
+) -> Result<Vec<ResolvedRegistryItem>, String> {
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut visiting: Vec<String> = Vec::new();
-    let mut out: Vec<RegistryItem> = Vec::new();
+    let mut out: Vec<ResolvedRegistryItem> = Vec::new();
 
     for spec in specs {
         visit_spec(
@@ -355,6 +377,17 @@ pub fn resolve_items_topological(
         )?;
     }
     Ok(out)
+}
+
+/// Resolves a list of requested specs plus all transitive `registry_dependencies` in topological
+/// dependency-first order, detecting cycles and deduplicating repeated items.
+pub fn resolve_items_topological(
+    specs: &[String],
+    registries: &BTreeMap<String, RegistryTarget>,
+    project_root: &Path,
+) -> Result<Vec<RegistryItem>, String> {
+    resolve_items_topological_with_source(specs, registries, project_root)
+        .map(|items| items.into_iter().map(|r| r.item).collect())
 }
 
 /// Case-insensitive identity of a registry item name or spec (`visited` / `visiting` key).
@@ -370,9 +403,10 @@ fn visit_spec(
     project_root: &Path,
     visited: &mut BTreeSet<String>,
     visiting: &mut Vec<String>,
-    out: &mut Vec<RegistryItem>,
+    out: &mut Vec<ResolvedRegistryItem>,
 ) -> Result<(), String> {
-    let key = registry_key(spec.trim());
+    let trimmed = spec.trim();
+    let key = registry_key(trimmed);
     if visited.contains(&key) {
         return Ok(());
     }
@@ -380,14 +414,25 @@ fn visit_spec(
         return Err(format!("cyclic registry dependency detected involving '{spec}'"));
     }
     visiting.push(key.clone());
-    let item = load_registry_item(spec, registries, project_root)?;
+    let (item, is_builtin) = load_registry_item_with_origin(trimmed, registries, project_root)?;
     for dep in &item.registry_dependencies {
         visit_spec(dep, registries, project_root, visited, visiting, out)?;
     }
     visiting.pop();
-    if visited.insert(registry_key(&item.name)) {
+    // Deduplicate built-ins by canonical item name, and third-party items by their full spec so
+    // `@acme/button` never collides with built-in `button`.
+    let dedup_key = if is_builtin {
+        format!("builtin:{}", registry_key(&item.name))
+    } else {
+        format!("ext:{key}")
+    };
+    if visited.insert(dedup_key) {
         visited.insert(key);
-        out.push(item);
+        out.push(ResolvedRegistryItem {
+            spec: trimmed.to_owned(),
+            is_builtin,
+            item,
+        });
     }
     Ok(())
 }

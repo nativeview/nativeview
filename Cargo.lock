@@ -4248,6 +4248,7 @@ dependencies = [
  "nativeview-paint-effects",
  "nativeview-paint-effects-web",
  "nativeview-physics",
+ "nativeview-primitives",
  "nativeview-progress",
  "nativeview-progress-skia",
  "nativeview-progress-tui",
@@ -5351,6 +5352,7 @@ dependencies = [
  "tiny-skia 0.12.0",
  "tokio",
  "toml",
+ "toml_edit",
  "tungstenite",
  "usvg",
  "zstd",
@@ -13589,6 +13591,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

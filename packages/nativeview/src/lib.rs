@@ -208,6 +208,9 @@ pub use nativeview_i18n as i18n;
 /// Portable monotonic timers and debouncing across native and `wasm32`.
 #[cfg(any(feature = "ui", feature = "query"))]
 pub use nativeview_timer as timer;
+/// Headless accessible UI primitives (ARIA state machines, roving focus, top-layer overlays).
+#[cfg(feature = "ui")]
+pub use nativeview_primitives as primitives;
 /// OKLCH 4-polarity design system and accessible headless + styled UI primitives.
 #[cfg(feature = "ui")]
 pub use nativeview_ui as ui;

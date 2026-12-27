@@ -326,7 +326,7 @@ background = "#1E40FF"
         has_lockfile: true,
         host_modules: vec!["webview".into(), "camera".into()],
         module_permissions: Vec::new(),
-        path_deps: Vec::new(),
+        path_deps: Vec::new(), library_roots: Vec::new(),
     };
     ctx.apply_manifest_host_modules(&NvManifest::default());
     assert_eq!(ctx.host_modules, vec!["webview", "camera"]);
