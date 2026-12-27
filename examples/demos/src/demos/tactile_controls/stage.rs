@@ -57,7 +57,7 @@ pub const TACTILE_ACCENTS: [TactileAccent; 4] = [
     TactileAccent {
         slug: "cobalt",
         label: "Cobalt",
-        color: ColorRgba::rgb(37, 99, 235),
+        color: ColorRgba::rgb(59, 130, 246),
     },
     TactileAccent {
         slug: "emerald",

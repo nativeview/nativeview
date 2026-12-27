@@ -97,3 +97,16 @@ fn resolve_accent(u_accent: vec4<f32>) -> vec3<f32> {
     }
     return clamp(u_accent.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
 }
+
+// Hue-preserving luminous emissive lift for OLED ticks, LED cores, and backlit fader bars.
+// Preserves hue purity across all accents (Vermilion, Amber, Cobalt, Emerald) while lifting
+// lower-luminance blues so every swatch pops uniformly against pitch-black OLED glass.
+fn emissive_accent(accent: vec3<f32>, hot_core: f32) -> vec3<f32> {
+    let peak = max(max(accent.r, accent.g), max(accent.b, 0.001));
+    let vivid = accent / peak;
+    let lum = dot(accent, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let dark_lift = (1.0 - smoothstep(0.16, 0.58, lum)) * 0.24;
+    let warm = smoothstep(0.35, 0.75, vivid.r - vivid.b * 0.5);
+    let core_tint = mix(vec3<f32>(0.88, 0.96, 1.0), vec3<f32>(1.0, 0.84, 0.56), warm);
+    return mix(vivid, core_tint, clamp(hot_core + dark_lift, 0.0, 0.85));
+}

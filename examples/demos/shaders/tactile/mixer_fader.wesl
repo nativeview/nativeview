@@ -4,7 +4,8 @@
 // a recessed orange-red center hairline groove and directional cast shadow.
 
 import package::common::{
-    aa_fill, fmod_pos, over_pm, premul_rgba, resolve_accent, studio_camera, tactile_px, tactile_uv,
+    aa_fill, emissive_accent, fmod_pos, over_pm, premul_rgba, resolve_accent, studio_camera,
+    tactile_px, tactile_uv,
 };
 import package::sdf::{
     intersect_plane_z, intersect_sphere, sd_capsule2, sd_rbox3, smin,
@@ -110,8 +111,8 @@ fn shade_fader_floor(
         if (bar_top > -0.615) {
             let d_bar = sd_capsule2(xy, vec2<f32>(0.0, -0.625), vec2<f32>(0.0, bar_top), 0.022);
             let bar_cov = aa_fill(d_bar, px);
-            let core = smoothstep(0.024, 0.0, abs(xy.x));
-            let bar_rgb = mix(accent, vec3<f32>(1.0, 0.56, 0.24), core * 0.32);
+            let core = 1.0 - smoothstep(0.0, 0.024, abs(xy.x));
+            let bar_rgb = emissive_accent(accent, core * 0.30);
             // Warm glow spilling softly onto the black inner slot walls.
             let wall_glow = exp(-max(d_bar, 0.0) * 32.0) * 0.22;
             slot_col = slot_col + accent * wall_glow;
@@ -214,9 +215,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
                 let groove_sh = exp(-gy * gy) * 0.24 * (1.0 - line_cov);
                 col = col * (1.0 - groove_sh);
                 // Subtle warm orange reflection onto the concave metallic walls adjacent to the line.
-                let warm_spill = exp(-abs(q.y) * 28.0) * 0.10 * smoothstep(0.285, 0.24, abs(q.x));
+                let warm_spill = exp(-abs(q.y) * 28.0) * 0.10 * (1.0 - smoothstep(0.24, 0.285, abs(q.x)));
                 col = col + accent * warm_spill;
-                let line_rgb = mix(accent, vec3<f32>(1.0, 0.55, 0.24), smoothstep(0.012, 0.0, abs(q.y)) * 0.25);
+                let line_core = 1.0 - smoothstep(0.0, 0.012, abs(q.y));
+                let line_rgb = emissive_accent(accent, line_core * 0.24);
                 col = mix(col, line_rgb, line_cov);
             }
 

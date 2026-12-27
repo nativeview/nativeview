@@ -64,7 +64,7 @@ fn shade_knurled_wall(
     col = col + fres * env * 0.14 * valley_ao;
 
     // Subtle dark groove floor tint in grazing silhouettes so edges read like cut aluminum teeth.
-    let edge_dark = smoothstep(0.28, 0.05, ndotv) * (1.0 - ridge) * aa * 0.45;
+    let edge_dark = (1.0 - smoothstep(0.05, 0.28, ndotv)) * (1.0 - ridge) * aa * 0.45;
     col = col * (1.0 - edge_dark);
 
     return clamp(col, vec3<f32>(0.02), vec3<f32>(1.0));

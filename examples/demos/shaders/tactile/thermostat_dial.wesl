@@ -4,8 +4,8 @@
 // glowing warm amber-orange along the active arc (center left pure OLED black for crisp digits).
 
 import package::common::{
-    PI, TAU, aa_fill, aa_step, fmod_pos, over_pm, premul_rgba, resolve_accent, studio_camera,
-    tactile_px, tactile_uv, world_to_screen_angle,
+    PI, TAU, aa_fill, aa_step, emissive_accent, fmod_pos, over_pm, premul_rgba, resolve_accent,
+    studio_camera, tactile_px, tactile_uv, world_to_screen_angle,
 };
 import package::sdf::intersect_plane_z;
 import package::lighting::{ground_shadow_disc, light_dir_3d, studio_env};
@@ -76,18 +76,18 @@ fn shade_oled_face(
         let d_tick = max(arc_d - 0.0052, max(r_in - r, r - r_out));
         let cov = aa_fill(d_tick, px * 0.95);
 
-        // Active luminous warm orange arc with a refined 3-tick trailing fade right past v.
+        // Active luminous OLED arc with a refined 3-tick trailing fade right past v.
         let lit = 1.0 - smoothstep(v - 0.005, v + 0.055, frac);
-        let warm_orange = mix(accent, vec3<f32>(1.0, 0.49, 0.14), 0.34);
+        let oled_lit = emissive_accent(accent, 0.16 + tip_boost * 0.18);
         let dim_tick = vec3<f32>(0.135, 0.14, 0.155);
-        let tick_col = mix(dim_tick, warm_orange * (1.05 + tip_boost * 0.22), lit);
+        let tick_col = mix(dim_tick, oled_lit * (1.06 + tip_boost * 0.22), lit);
 
-        // Soft warm emissive OLED bloom halo behind the active ticks.
+        // Soft emissive OLED bloom halo behind the active ticks.
         let rh = (r - 0.435) / 0.068;
         let radial_halo = exp(-rh * rh);
         let arc_lit = 1.0 - smoothstep(v, v + 0.06, clamp(rel / sweep_a, 0.0, 1.2));
         let end_mask = smoothstep(-0.04, 0.02, rel) * (1.0 - smoothstep(sweep_a - 0.02, sweep_a + 0.04, rel));
-        col = col + warm_orange * radial_halo * arc_lit * end_mask * 0.11;
+        col = col + oled_lit * radial_halo * arc_lit * end_mask * 0.12;
 
         col = mix(col, clamp(tick_col, vec3<f32>(0.0), vec3<f32>(1.0)), cov);
     }
@@ -97,7 +97,7 @@ fn shade_oled_face(
     let glass_env = studio_env(reflect(-view_dir, dome_n), light3, 0.10, dark);
     let glint = smoothstep(0.05, 0.62, dot(xy, light3.xy)) * 0.045;
     // Crisp dark recess vignette right under the inner metallic lip.
-    let edge_ao = smoothstep(r_oled, r_oled - 0.022, r);
+    let edge_ao = 1.0 - smoothstep(r_oled - 0.022, r_oled, r);
     col = col * (0.55 + 0.45 * edge_ao) + glass_env * glint;
 
     return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));

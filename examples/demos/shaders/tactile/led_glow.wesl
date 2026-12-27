@@ -1,7 +1,7 @@
 // Recessed hardware status LED dimple (OFF: dark smoked glass cavity; ON: incandescent
 // orange-red core + inverse-square bloom spilling realistically onto adjacent brushed metal).
 
-import package::common::aa_fill;
+import package::common::{aa_fill, emissive_accent};
 
 // Returns premultiplied RGBA of the LED dimple + its recessed rim bevel.
 fn shade_led_dimple(
@@ -33,7 +33,7 @@ fn shade_led_dimple(
     let off_spec = pow(max(dot(normalize(vec3<f32>(delta_xy / max(r_led, 0.001), dome_z)), normalize(vec3<f32>(light2.x, light2.y, 1.2))), 1e-5), 18.0);
     let off_col = vec3<f32>(0.11, 0.085, 0.08) * (0.65 + 0.35 * dome_z) + vec3<f32>(0.36) * off_spec;
 
-    let hot_core = mix(accent, vec3<f32>(1.0, 0.78, 0.50), pow(max(dome_z, 1e-5), 2.2) * 0.68);
+    let hot_core = emissive_accent(accent, pow(max(dome_z, 1e-5), 2.2) * 0.68);
     let on_col = hot_core * (1.08 - 0.18 * rn * rn);
 
     let lens_col = mix(off_col, on_col, clamp(glow_on, 0.0, 1.0));

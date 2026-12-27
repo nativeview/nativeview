@@ -61,10 +61,10 @@ pub(crate) fn studio_cell_size(rect: Option<LayoutRect>) -> f32 {
         204.0
     } else if r.width >= 580.0 {
         ((r.width - 96.0) / 3.0).clamp(156.0, 196.0)
-    } else if r.width >= 360.0 {
-        ((r.width - 56.0) / 2.0).clamp(146.0, 184.0)
+    } else if r.width >= 300.0 {
+        ((r.width - 42.0) / 2.0).clamp(132.0, 178.0)
     } else {
-        (r.width - 40.0).clamp(124.0, 168.0)
+        (r.width - 32.0).clamp(116.0, 156.0)
     };
     if r.width >= 580.0 && r.height < 540.0 {
         let height_cap = ((r.height - 116.0) * 0.5).clamp(136.0, 204.0);
@@ -215,6 +215,7 @@ pub fn preview() -> AnyView {
 
 fn segment_tab(
     stage: TactileStageState,
+    compact: impl Fn() -> bool + Copy + 'static,
     test_id: &'static str,
     label: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
@@ -246,7 +247,7 @@ fn segment_tab(
                 TypedStyle::row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::Center)
-                    .padding_xy(11.0, 5.0)
+                    .padding_xy(if compact() { 7.5 } else { 11.0 }, if compact() { 4.0 } else { 5.0 })
                     .radius(999.0)
                     .cursor(CursorKind::Pointer)
                     .user_select(UserSelect::None)
@@ -290,7 +291,7 @@ fn segment_tab(
         }))
 }
 
-fn bar_divider(stage: TactileStageState) -> Node {
+fn bar_divider(stage: TactileStageState, compact: impl Fn() -> bool + Copy + 'static) -> Node {
     Node::new().style(move || {
         let sep = lerp_color(
             ColorRgba::rgba(15, 23, 42, 22),
@@ -299,13 +300,17 @@ fn bar_divider(stage: TactileStageState) -> Node {
         );
         TypedStyle::new()
             .width_px(1.0)
-            .height_px(16.0)
-            .margin_xy(3.0, 0.0)
+            .height_px(15.0)
+            .margin_xy(if compact() { 1.5 } else { 3.0 }, 0.0)
             .bg(sep)
     })
 }
 
-fn accent_dot(stage: TactileStageState, accent: TactileAccent) -> Node {
+fn accent_dot(
+    stage: TactileStageState,
+    compact: impl Fn() -> bool + Copy + 'static,
+    accent: TactileAccent,
+) -> Node {
     let is_selected = move || stage.target_accent() == accent.color;
     Node::new()
         .test_id(format!("tactile-accent-{}", accent.slug))
@@ -328,9 +333,10 @@ fn accent_dot(stage: TactileStageState, accent: TactileAccent) -> Node {
                 ColorRgba::rgba(248, 250, 252, 210),
                 stage.dark_value(),
             );
+            let outer = if compact() { 19.0 } else { 22.0 };
             let mut st = TypedStyle::row()
-                .width_px(22.0)
-                .height_px(22.0)
+                .width_px(outer)
+                .height_px(outer)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
                 .radius(999.0)
@@ -352,24 +358,29 @@ fn accent_dot(stage: TactileStageState, accent: TactileAccent) -> Node {
             }
         })
         .child(
-            Node::new().style(
+            Node::new().style(move || {
+                let inner = if compact() { 10.5 } else { 12.0 };
                 TypedStyle::new()
-                    .width_px(12.0)
-                    .height_px(12.0)
+                    .width_px(inner)
+                    .height_px(inner)
                     .radius(999.0)
                     .bg(accent.color)
-                    .pointer_events_none(),
-            ),
+                    .pointer_events_none()
+            }),
         )
 }
 
-fn studio_control_bar(stage: TactileStageState) -> Node {
+fn studio_control_bar(
+    stage: TactileStageState,
+    compact: impl Fn() -> bool + Copy + 'static,
+) -> Node {
     let angle_group = Node::new()
         .aria(AriaProps::new().role(AriaRole::TabList).label("Camera angle"))
         .style(TypedStyle::row().align_items(FlexAlign::Center).gap(2.0))
         .children((
             segment_tab(
                 stage,
+                compact,
                 "tactile-angle-flat",
                 "Flat",
                 move || !stage.is_tilted(),
@@ -377,6 +388,7 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
             ),
             segment_tab(
                 stage,
+                compact,
                 "tactile-angle-3d",
                 "3D",
                 move || stage.is_tilted(),
@@ -394,6 +406,7 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
         .children((
             segment_tab(
                 stage,
+                compact,
                 "tactile-studio-light",
                 "Light",
                 move || !stage.is_dark(),
@@ -401,6 +414,7 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
             ),
             segment_tab(
                 stage,
+                compact,
                 "tactile-studio-dark",
                 "Dark",
                 move || stage.is_dark(),
@@ -415,16 +429,16 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
                 .role(AriaRole::RadioGroup)
                 .label("Hardware indicator accent"),
         )
-        .style(
+        .style(move || {
             TypedStyle::row()
                 .align_items(FlexAlign::Center)
-                .gap(3.0)
-                .padding_xy(2.0, 0.0),
-        )
+                .gap(if compact() { 2.0 } else { 3.0 })
+                .padding_xy(if compact() { 1.0 } else { 2.0 }, 0.0)
+        })
         .children(
             TACTILE_ACCENTS
                 .into_iter()
-                .map(|acc| accent_dot(stage, acc).into_any_view())
+                .map(|acc| accent_dot(stage, compact, acc).into_any_view())
                 .collect::<Vec<_>>(),
         );
 
@@ -432,6 +446,7 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
         .test_id("tactile-studio-bar")
         .style(move || {
             let dk = stage.dark_value();
+            let is_compact = compact();
             let pill_bg = lerp_color(
                 ColorRgba::rgba(255, 255, 255, 232),
                 ColorRgba::rgba(26, 29, 36, 232),
@@ -451,8 +466,8 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
                 .flex_wrap(FlexWrap::Wrap)
-                .gap(4.0)
-                .padding_xy(8.0, 5.0)
+                .gap(if is_compact { 2.0 } else { 4.0 })
+                .padding_xy(if is_compact { 6.0 } else { 8.0 }, if is_compact { 4.0 } else { 5.0 })
                 .radius(999.0)
                 .bg(pill_bg)
                 .border(1.0, pill_border)
@@ -460,9 +475,9 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
         })
         .children((
             angle_group,
-            bar_divider(stage),
+            bar_divider(stage, compact),
             polarity_group,
-            bar_divider(stage),
+            bar_divider(stage, compact),
             accent_group,
         ))
 }
@@ -470,16 +485,23 @@ fn studio_control_bar(stage: TactileStageState) -> Node {
 /// Full interactive Tactile Hardware Controls studio showcase view.
 #[must_use]
 pub fn view() -> AnyView {
-    let stage = provide_tactile_stage(0.0, None, TACTILE_ACCENT_DEFAULT);
+    let stage = provide_tactile_stage(1.0, None, TACTILE_ACCENT_DEFAULT);
     let root_ref = use_node_ref();
     let root_rect = use_node_rect(root_ref);
     let cell_px = move || studio_cell_size(root_rect.get());
+    let is_compact = move || root_rect.get().is_some_and(|r| r.is_finite() && r.width > 1.0 && r.width < 430.0);
 
     let grid = Node::new()
         .test_id("tactile-controls-grid")
         .style(move || {
             let dim = cell_px();
-            let gap = if dim >= 190.0 { 22.0 } else { 14.0 };
+            let gap = if dim >= 190.0 {
+                22.0
+            } else if dim >= 158.0 {
+                14.0
+            } else {
+                10.0
+            };
             let three_col_max = dim * 3.0 + gap * 2.0 + 4.0;
             TypedStyle::row()
                 .width_pct(100.0)
@@ -537,18 +559,18 @@ pub fn view() -> AnyView {
         .child(
             SafeArea::new()
                 .edges(SafeAreaEdges::ALL)
-                .base_padding(EdgeInsets::all(16.0))
-                .nv_style(
+                .base_padding(EdgeInsets::all(12.0))
+                .nv_style(move || {
                     TypedStyle::col()
                         .width_pct(100.0)
                         .min_height_pct(100.0)
                         .flex_shrink(0.0)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center)
-                        .gap(18.0)
-                        .overflow(Overflow::Visible),
-                )
-                .children((studio_control_bar(stage), grid)),
+                        .gap(if is_compact() { 12.0 } else { 18.0 })
+                        .overflow(Overflow::Visible)
+                })
+                .children((studio_control_bar(stage, is_compact), grid)),
         )
         .into_any_view()
 }

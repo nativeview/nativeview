@@ -394,16 +394,30 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
         "stale post-drag suppression must expire so a later genuine Press toggles cleanly"
     );
 
-    // 4. TactileStage bar: toggle 3D angle, dark studio, and cobalt accent; advance ticks & inspect shader uniforms!
+    // 4. TactileStage bar: starts in 3D view; toggle Flat, dark studio, and cobalt accent, then back to 3D!
+    let btn_flat = find_by_test_id(&surface, "tactile-angle-flat");
     let btn_3d = find_by_test_id(&surface, "tactile-angle-3d");
     let btn_dark = find_by_test_id(&surface, "tactile-studio-dark");
     let btn_cobalt = find_by_test_id(&surface, "tactile-accent-cobalt");
-    dispatch_press(&mut surface, btn_3d, 11);
+    assert_eq!(
+        surface.store().try_row::<Accessibility>(btn_3d).expect("3d tab").selected(),
+        Some(AriaTriState::True),
+        "studio showcase should default to angled 3D perspective"
+    );
+    assert!(
+        matches!(
+            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
+            ShaderUniformValue::Float(tilt) if tilt > 0.95
+        ),
+        "initial uTilt must start at ~1.0 in 3D mode"
+    );
+
+    dispatch_press(&mut surface, btn_flat, 11);
     dispatch_press(&mut surface, btn_dark, 12);
     dispatch_press(&mut surface, btn_cobalt, 13);
 
     assert_eq!(
-        surface.store().try_row::<Accessibility>(btn_3d).expect("3d tab").selected(),
+        surface.store().try_row::<Accessibility>(btn_flat).expect("flat tab").selected(),
         Some(AriaTriState::True)
     );
     assert_eq!(
@@ -415,7 +429,7 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
         Some(AriaTriState::True)
     );
 
-    // Step animation frames so studio springs settle to target tilt/dark/accent.
+    // Step animation frames so studio springs settle to Flat / Dark / Cobalt.
     let mut now_ms = 500u64;
     for frame in 14..114u64 {
         let _ = surface.tick(now_ms);
@@ -426,9 +440,9 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
     assert!(
         matches!(
             read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
-            ShaderUniformValue::Float(tilt) if tilt > 0.9
+            ShaderUniformValue::Float(tilt) if tilt < 0.08
         ),
-        "uTilt must animate to ~1.0 in 3D mode"
+        "uTilt must animate to ~0.0 in Flat mode"
     );
     assert!(
         matches!(
@@ -441,6 +455,21 @@ fn interactive_keyboard_pointer_drag_haptics_and_stage_controls_work() {
         read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uAccent"),
         ShaderUniformValue::Color(TACTILE_ACCENTS[2].color),
         "uAccent must settle to Cobalt"
+    );
+
+    // Toggle back to 3D and verify spring returns to ~1.0.
+    dispatch_press(&mut surface, btn_3d, 115);
+    for frame in 116..216u64 {
+        let _ = surface.tick(now_ms);
+        surface.reconcile(FrameId(frame));
+        now_ms += 16;
+    }
+    assert!(
+        matches!(
+            read_shader_uniform(&surface, "tactile-knurled-knob-shader", "uTilt"),
+            ShaderUniformValue::Float(tilt) if tilt > 0.9
+        ),
+        "uTilt must animate back to ~1.0 in 3D mode"
     );
 }
 

@@ -126,8 +126,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             let n = calc_housing_normal(hp);
 
             let d_in = sd_stadium(hp.xy, 0.285, 0.305);
-            let is_cavity_floor = smoothstep(0.085, 0.048, hp.z) * smoothstep(0.015, -0.025, d_in);
-            let is_inner_wall = smoothstep(0.030, -0.015, d_in) * smoothstep(0.205, 0.160, hp.z);
+            let is_cavity_floor = (1.0 - smoothstep(0.048, 0.085, hp.z)) * (1.0 - smoothstep(-0.025, 0.015, d_in));
+            let is_inner_wall = (1.0 - smoothstep(-0.015, 0.030, d_in)) * (1.0 - smoothstep(0.160, 0.205, hp.z));
 
             // Matte ceramic white housing (light mode) vs sleek obsidian ceramic (dark mode).
             let shell_base = mix(vec3<f32>(0.945, 0.950, 0.960), vec3<f32>(0.155, 0.170, 0.200), k);

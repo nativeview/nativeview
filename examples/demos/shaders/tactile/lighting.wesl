@@ -31,7 +31,7 @@ fn studio_env(ref_dir: vec3<f32>, light3: vec3<f32>, roughness: f32, dark: f32) 
     let hb = (r.z - 0.14) / (0.19 + rough * 0.28);
     let horiz_band = exp(-hb * hb);
     let upper_dome = smoothstep(-0.08, 0.72, r.z);
-    let floor_bounce = smoothstep(0.10, -0.55, r.z);
+    let floor_bounce = 1.0 - smoothstep(-0.55, 0.10, r.z);
 
     let sky_light = mix(vec3<f32>(0.56, 0.58, 0.62), vec3<f32>(0.48, 0.52, 0.58), k);
     let dark_band = mix(vec3<f32>(0.095, 0.105, 0.120), vec3<f32>(0.065, 0.075, 0.095), k);
