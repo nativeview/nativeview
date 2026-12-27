@@ -27,6 +27,7 @@ use nativeview_abi::Key64;
 use crate::error::SanitizeError;
 use crate::policy::OriginPolicyProxy;
 
+pub use uri::OTA_VERIFIED_ASSET_BASE;
 pub(crate) use uri::{
     check_host_ssrf, is_loopback_host, normalize_asset_base, percent_decode_strict,
     starts_with_ascii_ci, validate_asset_rel, validate_http_or_https,
