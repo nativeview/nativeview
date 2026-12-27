@@ -174,6 +174,14 @@ pub use crate::components::{
 pub use crate::components::{SegmentedControl, Stepper, TimePicker};
 #[cfg(feature = "charts")]
 pub use crate::components::{ChartSelection, ChartView};
+pub use crate::components::{
+    parse_iso_date, use_document_reader, use_facet_rail, use_pagination, use_version_timeline,
+    ActiveFilterChip, DocumentReader, DocumentReaderAction, DocumentReaderHandle,
+    DocumentReaderState, FacetGroup, FacetOption, FacetRail, FacetRailHandle, FacetRailState,
+    OutlineItem, PageSlot, Pagination, PaginationHandle, PaginationState, ReaderBadge, ReaderBlock,
+    ReaderBlockRenderContext, RevisionStatus, RevisionStop, VersionTimeline, VersionTimelineAction,
+    VersionTimelineHandle, VersionTimelineMode, VersionTimelineState,
+};
 #[cfg(feature = "date-text")]
 pub use crate::components::{DateText, DateTextMode};
 #[cfg(feature = "gauge")]

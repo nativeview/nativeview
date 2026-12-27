@@ -9,6 +9,7 @@ pub mod data_grid;
 pub mod date;
 pub mod diff_view;
 pub mod document;
+pub mod document_reader;
 pub mod feedback;
 pub mod filter_bar;
 pub(crate) mod html_tables;
@@ -18,6 +19,7 @@ pub mod layout;
 pub mod live_feed;
 #[cfg(feature = "overlays")]
 pub mod overlays;
+pub mod pagination;
 pub mod pan;
 pub mod passage_links;
 pub mod primitives;
@@ -30,6 +32,7 @@ pub mod table;
 #[cfg(all(feature = "button", feature = "toggle"))]
 pub mod theme_studio;
 pub mod tree_view;
+pub mod version_timeline;
 #[cfg(feature = "virtual-list")]
 pub(crate) mod virtual_window;
 pub mod workbench;
@@ -359,4 +362,16 @@ pub use stage_board::{
 };
 pub use live_feed::{
     use_feed_navigation, FeedNavAction, FeedNavigationHandle, FeedNavigationState, LiveFeedBanner,
+};
+pub use version_timeline::{
+    parse_iso_date, use_version_timeline, RevisionStatus, RevisionStop, VersionTimeline,
+    VersionTimelineAction, VersionTimelineHandle, VersionTimelineMode, VersionTimelineState,
+};
+pub use document_reader::{
+    use_document_reader, DocumentReader, DocumentReaderAction, DocumentReaderHandle,
+    DocumentReaderState, OutlineItem, ReaderBadge, ReaderBlock, ReaderBlockRenderContext,
+};
+pub use pagination::{
+    use_facet_rail, use_pagination, ActiveFilterChip, FacetGroup, FacetOption, FacetRail,
+    FacetRailHandle, FacetRailState, PageSlot, Pagination, PaginationHandle, PaginationState,
 };
