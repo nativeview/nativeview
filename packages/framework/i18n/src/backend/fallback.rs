@@ -1,16 +1,20 @@
 //! Pure-Rust / minimal-invariant fallback dispatchers used by [`super::NativeI18nBackend`]
 //! when no platform-native implementation handles a capability or when a host API fails.
 
+use std::cmp::Ordering;
+
 #[cfg(feature = "builtin-fallback")]
 use super::{BuiltinI18nBackend, I18nBackend};
+use crate::collate::CollationOptions;
 use crate::format::{
-    CalendarDate, CalendarTime, DateStyle, LocaleMetadata, NumberFormatOptions, RelativeUnit,
-    TimeStyle, Weekday,
+    CalendarDate, CalendarTime, CompactDisplay, DateStyle, DurationParts, DurationStyle,
+    LocaleMetadata, NumberFormatOptions, RelativeUnit, TimeStyle, Weekday,
 };
 #[cfg(not(feature = "builtin-fallback"))]
-use crate::format::MeasurementSystem;
+use crate::format::{MeasurementSystem, currency_minor_units};
 use crate::locale::LocaleId;
 use crate::plural::{PluralCategory, PluralKind, PluralOperands};
+use crate::tz::ZonedDateTime;
 
 #[cfg(feature = "builtin-fallback")]
 #[inline]
@@ -26,10 +30,14 @@ pub(super) fn plural_category(
 #[inline]
 pub(super) fn plural_category(
     _locale: &LocaleId,
-    _kind: PluralKind,
-    _operands: PluralOperands,
+    kind: PluralKind,
+    operands: PluralOperands,
 ) -> PluralCategory {
-    PluralCategory::Other
+    if kind == PluralKind::Cardinal && operands.i == 1 && operands.v == 0 {
+        PluralCategory::One
+    } else {
+        PluralCategory::Other
+    }
 }
 
 #[cfg(feature = "builtin-fallback")]
@@ -172,4 +180,246 @@ pub(super) fn locale_metadata(_locale: &LocaleId) -> LocaleMetadata {
         currency_code: None,
         measurement_system: MeasurementSystem::Metric,
     }
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_currency_minor(
+    locale: &LocaleId,
+    amount_minor: i64,
+    currency: &str,
+) -> String {
+    BuiltinI18nBackend.format_currency_minor(locale, amount_minor, currency)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_currency_minor(
+    _locale: &LocaleId,
+    amount_minor: i64,
+    currency: &str,
+) -> String {
+    let minor = currency_minor_units(currency);
+    let neg = if amount_minor < 0 { "-" } else { "" };
+    let abs = amount_minor.unsigned_abs();
+    if minor == 0 {
+        format!("{neg}{currency} {abs}")
+    } else {
+        let scale = 10_u64.pow(minor);
+        let whole = abs / scale;
+        let frac = abs % scale;
+        let w = minor as usize;
+        format!("{neg}{currency} {whole}.{frac:0w$}")
+    }
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_zoned_date_time(
+    locale: &LocaleId,
+    zdt: &ZonedDateTime,
+    date_style: Option<DateStyle>,
+    time_style: Option<TimeStyle>,
+    show_time_zone: bool,
+) -> String {
+    BuiltinI18nBackend.format_zoned_date_time(locale, zdt, date_style, time_style, show_time_zone)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_zoned_date_time(
+    locale: &LocaleId,
+    zdt: &ZonedDateTime,
+    date_style: Option<DateStyle>,
+    time_style: Option<TimeStyle>,
+    show_time_zone: bool,
+) -> String {
+    let mut out = String::new();
+    if let Some(ds) = date_style {
+        out.push_str(&format_date(locale, zdt.date(), ds));
+    }
+    if let Some(ts) = time_style {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&format_time(locale, zdt.time(), ts));
+    }
+    if show_time_zone {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(zdt.abbreviation());
+    }
+    out
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_date_range(
+    locale: &LocaleId,
+    start: CalendarDate,
+    end: CalendarDate,
+    style: DateStyle,
+) -> String {
+    BuiltinI18nBackend.format_date_range(locale, start, end, style)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_date_range(
+    locale: &LocaleId,
+    start: CalendarDate,
+    end: CalendarDate,
+    style: DateStyle,
+) -> String {
+    if start == end {
+        format_date(locale, start, style)
+    } else {
+        format!(
+            "{} – {}",
+            format_date(locale, start, style),
+            format_date(locale, end, style)
+        )
+    }
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_time_range(
+    locale: &LocaleId,
+    start: CalendarTime,
+    end: CalendarTime,
+    style: TimeStyle,
+) -> String {
+    BuiltinI18nBackend.format_time_range(locale, start, end, style)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_time_range(
+    locale: &LocaleId,
+    start: CalendarTime,
+    end: CalendarTime,
+    style: TimeStyle,
+) -> String {
+    if start == end {
+        format_time(locale, start, style)
+    } else {
+        format!(
+            "{} – {}",
+            format_time(locale, start, style),
+            format_time(locale, end, style)
+        )
+    }
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_zoned_date_time_range(
+    locale: &LocaleId,
+    start: &ZonedDateTime,
+    end: &ZonedDateTime,
+    date_style: DateStyle,
+    time_style: TimeStyle,
+) -> String {
+    BuiltinI18nBackend.format_zoned_date_time_range(locale, start, end, date_style, time_style)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_zoned_date_time_range(
+    locale: &LocaleId,
+    start: &ZonedDateTime,
+    end: &ZonedDateTime,
+    date_style: DateStyle,
+    time_style: TimeStyle,
+) -> String {
+    format!(
+        "{} – {}",
+        format_zoned_date_time(locale, start, Some(date_style), Some(time_style), true),
+        format_zoned_date_time(locale, end, Some(date_style), Some(time_style), true)
+    )
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_date_time_skeleton(
+    locale: &LocaleId,
+    zdt: &ZonedDateTime,
+    skeleton: &str,
+) -> String {
+    BuiltinI18nBackend.format_date_time_skeleton(locale, zdt, skeleton)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_date_time_skeleton(
+    _locale: &LocaleId,
+    zdt: &ZonedDateTime,
+    _skeleton: &str,
+) -> String {
+    zdt.to_rfc3339()
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_compact_number(
+    locale: &LocaleId,
+    value: f64,
+    display: CompactDisplay,
+) -> String {
+    BuiltinI18nBackend.format_compact_number(locale, value, display)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_compact_number(
+    _locale: &LocaleId,
+    value: f64,
+    _display: CompactDisplay,
+) -> String {
+    format!("{value}")
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_compact_currency(
+    locale: &LocaleId,
+    amount: f64,
+    currency: &str,
+    display: CompactDisplay,
+) -> String {
+    BuiltinI18nBackend.format_compact_currency(locale, amount, currency, display)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_compact_currency(
+    _locale: &LocaleId,
+    amount: f64,
+    currency: &str,
+    _display: CompactDisplay,
+) -> String {
+    format!("{currency} {amount}")
+}
+
+#[cfg(feature = "builtin-fallback")]
+#[inline]
+pub(super) fn format_duration(
+    locale: &LocaleId,
+    parts: DurationParts,
+    style: DurationStyle,
+) -> String {
+    BuiltinI18nBackend.format_duration(locale, parts, style)
+}
+
+#[cfg(not(feature = "builtin-fallback"))]
+pub(super) fn format_duration(
+    _locale: &LocaleId,
+    parts: DurationParts,
+    _style: DurationStyle,
+) -> String {
+    format!("{}:{:02}:{:02}", parts.hours, parts.minutes, parts.seconds)
+}
+
+#[inline]
+pub(super) fn compare_localized(
+    locale: &LocaleId,
+    a: &str,
+    b: &str,
+    opts: CollationOptions,
+) -> Ordering {
+    crate::collate::builtin_compare_localized(locale, a, b, opts)
 }

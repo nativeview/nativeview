@@ -2,11 +2,31 @@
 //! reusing CLDR cardinal plural rules and locale integer formatting.
 
 #[cfg(feature = "builtin-fallback")]
+use crate::format::calendar::{
+    CalendarDate, DateStyle, NameWidth, TimeStyle, builtin_format_date, builtin_format_time,
+    month_name,
+};
+#[cfg(feature = "builtin-fallback")]
 use crate::format::number::builtin_format_integer;
 #[cfg(feature = "builtin-fallback")]
 use crate::locale::LocaleId;
 #[cfg(feature = "builtin-fallback")]
 use crate::plural::{PluralCategory, PluralKind, PluralOperands, builtin_plural_category};
+#[cfg(feature = "builtin-fallback")]
+use crate::tz::ZonedDateTime;
+
+/// Presentation style for relative timestamps.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RelativeTimestampStyle {
+    /// Compact duration form (`45s`, `5m`, `2h 15m`, `3d`).
+    #[default]
+    Compact = 0,
+    /// Natural localized progression: `<60s` `"just now"`, minutes (`"4m ago"`), same-day hours
+    /// (`"2h ago"`), local calendar-day `"yesterday"` / `"tomorrow"`, then `"Mar 3"` (same year)
+    /// or `"Mar 3, 2025"` (other years).
+    Natural = 1,
+}
 
 /// Unit for relative-time formatting.
 #[repr(u8)]
@@ -144,6 +164,17 @@ pub(crate) fn builtin_format_relative_time(
                 _ => format!("{prefix} {num} {}", ONE[unit.index()]),
             }
         }
+        "he" | "iw" => {
+            const ONE: [&str; 7] = ["שנייה", "דקה", "שעה", "יום", "שבוע", "חודש", "שנה"];
+            const TWO: [&str; 7] = ["שתי שניות", "שתי דקות", "שעתיים", "יומיים", "שבועיים", "חודשיים", "שנתיים"];
+            const MANY: [&str; 7] = ["שניות", "דקות", "שעות", "ימים", "שבועות", "חודשים", "שנים"];
+            let prefix = if past { "לפני" } else { "בעוד" };
+            match abs_u64 {
+                1 => format!("{prefix} {}", ONE[unit.index()]),
+                2 => format!("{prefix} {}", TWO[unit.index()]),
+                _ => format!("{prefix} {num} {}", MANY[unit.index()]),
+            }
+        }
         "ja" => {
             const UNITS: [&str; 7] = ["秒", "分", "時間", "日", "週間", "か月", "年"];
             let u = UNITS[unit.index()];
@@ -208,6 +239,7 @@ pub fn format_relative_time_auto(locale: &LocaleId, value: i64, unit: RelativeUn
             "zh" => "现在".to_owned(),
             "ko" => "지금".to_owned(),
             "ar" => "الآن".to_owned(),
+            "he" | "iw" => "עכשיו".to_owned(),
             _ => "now".to_owned(),
         },
         (RelativeUnit::Day, 0) => match lang {
@@ -223,6 +255,7 @@ pub fn format_relative_time_auto(locale: &LocaleId, value: i64, unit: RelativeUn
             "zh" => "今天".to_owned(),
             "ko" => "오늘".to_owned(),
             "ar" => "اليوم".to_owned(),
+            "he" | "iw" => "היום".to_owned(),
             _ => "today".to_owned(),
         },
         (RelativeUnit::Day, -1) => match lang {
@@ -238,6 +271,7 @@ pub fn format_relative_time_auto(locale: &LocaleId, value: i64, unit: RelativeUn
             "zh" => "昨天".to_owned(),
             "ko" => "어제".to_owned(),
             "ar" => "أمس".to_owned(),
+            "he" | "iw" => "אתמול".to_owned(),
             _ => "yesterday".to_owned(),
         },
         (RelativeUnit::Day, 1) => match lang {
@@ -253,8 +287,178 @@ pub fn format_relative_time_auto(locale: &LocaleId, value: i64, unit: RelativeUn
             "zh" => "明天".to_owned(),
             "ko" => "내일".to_owned(),
             "ar" => "غدًا".to_owned(),
+            "he" | "iw" => "מחר".to_owned(),
             _ => "tomorrow".to_owned(),
         },
         _ => builtin_format_relative_time(locale, value, unit),
+    }
+}
+
+/// Localized `"just now"` phrase for sub-minute natural relative timestamps.
+#[cfg(feature = "builtin-fallback")]
+pub(crate) fn just_now_label(locale: &LocaleId) -> &'static str {
+    match locale.language() {
+        "de" => "gerade eben",
+        "fr" => "à l’instant",
+        "es" => "ahora mismo",
+        "it" => "adesso",
+        "pt" => "agora mesmo",
+        "nl" => "zojuist",
+        "sv" => "just nu",
+        "pl" => "przed chwilą",
+        "ru" => "только что",
+        "uk" => "щойно",
+        "cs" => "právě teď",
+        "sk" => "práve teraz",
+        "ar" => "الآن",
+        "he" | "iw" => "ממש עכשיו",
+        "ja" => "たった今",
+        "zh" => "刚刚",
+        "ko" => "방금",
+        "tr" => "az önce",
+        "vi" => "vừa xong",
+        _ => "just now",
+    }
+}
+
+/// Formats the canonical natural relative timestamp comparing `target` against `now`:
+/// - `< 60s`: localized `"just now"`
+/// - `1m..59m`: compact localized minutes (`"4m ago"`, `"in 5m"`, `"vor 4 Min."`)
+/// - `1h..` on the **same local calendar day**: compact localized hours (`"2h ago"`, `"vor 3 Std."`)
+/// - Previous / next **local calendar day** in `target`'s timezone (DST-safe): localized
+///   `"yesterday"` / `"tomorrow"`
+/// - Older / further dates: localized calendar date omitting the year when
+///   `target.date().year == now.date().year` (`"Mar 15"`) and including it when different
+///   (`"Mar 15, 2025"`).
+#[cfg(feature = "builtin-fallback")]
+pub fn format_natural_relative_timestamp(
+    locale: &LocaleId,
+    target: &ZonedDateTime,
+    now: &ZonedDateTime,
+) -> String {
+    let diff_s = i128::from(target.epoch_seconds()) - i128::from(now.epoch_seconds());
+    let abs_s = diff_s.unsigned_abs();
+
+    if abs_s < 60 {
+        return just_now_label(locale).to_owned();
+    }
+    let future = diff_s > 0;
+    if abs_s < 3_600 {
+        return format_compact_natural_unit(locale, abs_s / 60, false, future);
+    }
+
+    // Evaluate calendar-day difference in `target`'s timezone (handles 23h/25h DST days accurately).
+    let now_in_target_tz = now
+        .with_time_zone(target.time_zone().clone())
+        .unwrap_or_else(|_| now.clone());
+    let day_diff = target.date().days_since_unix_epoch() - now_in_target_tz.date().days_since_unix_epoch();
+
+    if day_diff == 0 {
+        return format_compact_natural_unit(locale, abs_s / 3_600, true, future);
+    }
+    if day_diff == -1 {
+        return format_relative_time_auto(locale, -1, RelativeUnit::Day);
+    }
+    if day_diff == 1 {
+        return format_relative_time_auto(locale, 1, RelativeUnit::Day);
+    }
+
+    let target_date = target.date();
+    let same_year = target_date.year == now_in_target_tz.date().year;
+    if same_year {
+        format_month_day(locale, target_date)
+    } else {
+        builtin_format_date(locale, target_date, DateStyle::Medium)
+    }
+}
+
+#[cfg(feature = "builtin-fallback")]
+fn format_compact_natural_unit(locale: &LocaleId, count: u128, is_hour: bool, future: bool) -> String {
+    match locale.language() {
+        "de" => {
+            let u = if is_hour { "Std." } else { "Min." };
+            format!("{} {count} {u}", if future { "in" } else { "vor" })
+        }
+        "fr" => {
+            let u = if is_hour { "h" } else { "min" };
+            format!("{} {count} {u}", if future { "dans" } else { "il y a" })
+        }
+        "es" => {
+            let u = if is_hour { "h" } else { "min" };
+            format!("{} {count} {u}", if future { "en" } else { "hace" })
+        }
+        "ja" => {
+            let u = if is_hour { "時間" } else { "分" };
+            format!("{count}{u}{}", if future { "後" } else { "前" })
+        }
+        "zh" => {
+            let u = if is_hour { "小时" } else { "分钟" };
+            format!("{count}{u}{}", if future { "后" } else { "前" })
+        }
+        "ko" => {
+            let u = if is_hour { "시간" } else { "분" };
+            format!("{count}{u} {}", if future { "후" } else { "전" })
+        }
+        "he" | "iw" => {
+            let prefix = if future { "בעוד " } else { "לפני " };
+            match (is_hour, count) {
+                (false, 1) => format!("{prefix}דקה"),
+                (false, _) => format!("{prefix}{count} דק׳"),
+                (true, 1) => format!("{prefix}שעה"),
+                (true, 2) => format!("{prefix}שעתיים"),
+                (true, _) => format!("{prefix}{count} שע׳"),
+            }
+        }
+        "ar" | "pl" | "ru" => {
+            let sign: i64 = if future { 1 } else { -1 };
+            let unit = if is_hour { RelativeUnit::Hour } else { RelativeUnit::Minute };
+            builtin_format_relative_time(locale, sign * (count as i64), unit)
+        }
+        _ => {
+            let u = if is_hour { "h" } else { "m" };
+            if future {
+                format!("in {count}{u}")
+            } else {
+                format!("{count}{u} ago")
+            }
+        }
+    }
+}
+
+/// Formats an exact hover tooltip showing both the local zoned time and the UTC timestamp
+/// (e.g. `"Mar 15, 2026, 3:30:05 PM CET (2026-03-15 14:30:05 UTC)"` or `"Mar 15, 2026, 2:30:05 PM UTC"`).
+#[cfg(feature = "builtin-fallback")]
+pub fn format_timestamp_tooltip(locale: &LocaleId, target: &ZonedDateTime) -> String {
+    let local_date = builtin_format_date(locale, target.date(), DateStyle::Medium);
+    let local_time = builtin_format_time(locale, target.time(), TimeStyle::Medium);
+    let abbr = target.abbreviation();
+    if target.time_zone().is_utc() && target.offset_seconds() == 0 {
+        format!("{local_date}, {local_time} UTC")
+    } else {
+        let utc = target.to_utc();
+        let ud = utc.date();
+        let ut = utc.time();
+        format!(
+            "{local_date}, {local_time} {abbr} ({:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC)",
+            ud.year, ud.month, ud.day, ut.hour, ut.minute, ut.second
+        )
+    }
+}
+
+#[cfg(feature = "builtin-fallback")]
+fn format_month_day(locale: &LocaleId, date: CalendarDate) -> String {
+    let lang = locale.language();
+    let region = locale.region();
+    let abbr = month_name(locale, date.month, NameWidth::Abbreviated);
+    let d = date.day;
+    let m = date.month;
+    match (lang, region) {
+        ("en", Some("US") | None) => format!("{abbr} {d}"),
+        ("de", _) => format!("{d}. {abbr}"),
+        ("ja" | "zh", _) => format!("{m}月{d}日"),
+        ("ko", _) => format!("{m}월 {d}일"),
+        ("he" | "iw", _) => format!("{d} ב{abbr}"),
+        ("es" | "pt", _) => format!("{d} {abbr}"),
+        _ => format!("{d} {abbr}"),
     }
 }

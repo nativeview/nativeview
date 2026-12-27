@@ -29,6 +29,7 @@ pub(crate) fn months_for(lang: &str) -> &'static MonthNames {
         "cs" => &MONTHS_CS,
         "sk" => &MONTHS_SK,
         "ar" => &MONTHS_AR,
+        "he" | "iw" => &MONTHS_HE,
         "ja" => &MONTHS_JA,
         "zh" => &MONTHS_ZH,
         "ko" => &MONTHS_KO,
@@ -54,6 +55,7 @@ pub(crate) fn weekdays_for(lang: &str) -> &'static WeekdayNames {
         "cs" => &WEEKDAYS_CS,
         "sk" => &WEEKDAYS_SK,
         "ar" => &WEEKDAYS_AR,
+        "he" | "iw" => &WEEKDAYS_HE,
         "ja" => &WEEKDAYS_JA,
         "zh" => &WEEKDAYS_ZH,
         "ko" => &WEEKDAYS_KO,
@@ -232,6 +234,18 @@ static MONTHS_AR: MonthNames = MonthNames {
     narrow: ["ي", "ف", "م", "أ", "و", "ن", "ل", "غ", "س", "ك", "ب", "د"],
 };
 
+static MONTHS_HE: MonthNames = MonthNames {
+    wide: [
+        "ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני",
+        "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר",
+    ],
+    abbr: [
+        "ינו׳", "פבר׳", "מרץ", "אפר׳", "מאי", "יוני",
+        "יולי", "אוג׳", "ספט׳", "אוק׳", "נוב׳", "דצמ׳",
+    ],
+    narrow: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+};
+
 static MONTHS_JA: MonthNames = MonthNames {
     wide: [
         "1月", "2月", "3月", "4月", "5月", "6月",
@@ -389,6 +403,12 @@ static WEEKDAYS_AR: WeekdayNames = WeekdayNames {
     wide: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
     abbr: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
     narrow: ["ح", "ن", "ث", "ر", "خ", "ج", "س"],
+};
+
+static WEEKDAYS_HE: WeekdayNames = WeekdayNames {
+    wide: ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת"],
+    abbr: ["יום א׳", "יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת"],
+    narrow: ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"],
 };
 
 static WEEKDAYS_JA: WeekdayNames = WeekdayNames {

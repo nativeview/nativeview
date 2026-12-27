@@ -13,9 +13,10 @@
 use std::hint::black_box;
 
 use nativeview_i18n::{
-    BuiltinI18nBackend, CalendarDate, CalendarTime, DateStyle, I18nBackend, LocaleId,
-    MessageCatalog, NativeI18nBackend, NumberFormatOptions, PluralCategory, PluralKind,
-    PluralOperands, TimeStyle, Weekday, parse_message, plural_category, plural_category_for_int,
+    BuiltinI18nBackend, CalendarDate, CalendarTime, CollationOptions, DateStyle, I18nBackend,
+    LocaleId, MessageCatalog, NativeI18nBackend, NumberFormatOptions, PluralCategory, PluralKind,
+    PluralOperands, TimeStyle, Weekday, parse_message, parse_number, plural_category,
+    plural_category_for_int,
 };
 
 use nativeview_test_support::count_allocs;
@@ -232,4 +233,63 @@ fn message_format_into_and_warm_cached_formatting_are_zero_alloc() {
             "Warm cached NativeI18nBackend CoreFoundation formatting must perform 0 Rust heap allocs on Apple, did {apple_allocs}"
         );
     }
+}
+
+#[test]
+fn ascii_number_parsing_and_fallback_collation_are_zero_alloc() {
+    let en = LocaleId::parse("en-US").unwrap();
+    let de = LocaleId::parse("de-DE").unwrap();
+    let sv = LocaleId::parse("sv-SE").unwrap();
+    let opts_num = CollationOptions::default().with_numeric(true);
+    let opts_def = CollationOptions::default();
+
+    let ((n1, n2, c1, c2, c3), allocs) = count_allocs(|| {
+        let n1 = parse_number(black_box(&en), black_box("1,234,567.89")).unwrap();
+        let n2 = parse_number(black_box(&de), black_box("-1.234,50")).unwrap();
+        let c1 = BuiltinI18nBackend.compare_localized(
+            black_box(&en),
+            black_box("item2"),
+            black_box("item10"),
+            opts_num,
+        );
+        let c2 = BuiltinI18nBackend.compare_localized(
+            black_box(&sv),
+            black_box("z"),
+            black_box("å"),
+            opts_def,
+        );
+        let c3 = BuiltinI18nBackend.compare_localized(
+            black_box(&en),
+            black_box("café"),
+            black_box("cafe\u{0301}"),
+            opts_def,
+        );
+        (n1, n2, c1, c2, c3)
+    });
+
+    assert_eq!(n1, 1_234_567.89);
+    assert_eq!(n2, -1_234.50);
+    assert_eq!(c1, std::cmp::Ordering::Less);
+    assert_eq!(c2, std::cmp::Ordering::Less);
+    assert_eq!(c3, std::cmp::Ordering::Equal);
+    assert_eq!(
+        allocs, 0,
+        "ASCII parse_number and BuiltinI18nBackend::compare_localized must perform 0 heap allocs, did {allocs}"
+    );
+
+    // Warm TZif cache once, then assert steady-state offset lookup performs 0 Rust heap allocs.
+    let berlin = nativeview_i18n::TimeZoneId::parse("Europe/Berlin").unwrap();
+    let fixed = nativeview_i18n::TimeZoneId::parse("+05:30").unwrap();
+    let _ = berlin.offset_seconds_at_epoch(1_781_526_600);
+    let ((off_b, off_f), tz_allocs) = count_allocs(|| {
+        let a = berlin.offset_seconds_at_epoch(black_box(1_781_526_600));
+        let b = fixed.offset_seconds_at_epoch(black_box(1_781_526_600));
+        (a, b)
+    });
+    assert_eq!(off_b, 7_200);
+    assert_eq!(off_f, 19_800);
+    assert_eq!(
+        tz_allocs, 0,
+        "Warm TimeZoneId::offset_seconds_at_epoch must perform 0 Rust heap allocs, did {tz_allocs}"
+    );
 }

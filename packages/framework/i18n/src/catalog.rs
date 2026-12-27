@@ -2,19 +2,23 @@
 //! [`Translator<B = NativeI18nBackend>`] with fallback chain resolution,
 //! pseudo-localization mode, and missing-key diagnostics.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use crate::backend::{I18nBackend, NativeI18nBackend};
+use crate::collate::CollationOptions;
 use crate::error::{I18nError, MissingKeyDiagnostic};
 use crate::format::{
-    CalendarDate, CalendarTime, DateStyle, LocaleMetadata, NumberFormatOptions, RelativeUnit,
-    TimeStyle, Weekday,
+    CalendarDate, CalendarTime, CompactDisplay, DateStyle, DurationParts, DurationStyle,
+    LocaleMetadata, NumberFormatOptions, RelativeUnit, TimeStyle, Weekday,
 };
 use crate::locale::{IconMirrorPolicy, LocaleDirection, LocaleId};
 use crate::message::{ArgLookup, format_message_with_backend, parse_message};
 use crate::plural::{PluralCategory, PluralKind, PluralOperands};
+use crate::plural_labels::{PluralForms, format_plural_with_backend};
 use crate::pseudo::{PseudoLocaleOptions, PseudoLocalizer};
+use crate::tz::ZonedDateTime;
 
 /// Multi-locale catalog of ICU MessageFormat templates with syntax validation
 /// on insert and deterministic BCP-47 fallback lookup.
@@ -399,5 +403,98 @@ impl<B: I18nBackend> Translator<B> {
     #[inline]
     pub fn locale_metadata(&self) -> LocaleMetadata {
         self.backend.locale_metadata(&self.locale)
+    }
+
+    /// Formats an exact integer minor-unit currency amount for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_currency_minor(&self, amount_minor: i64, currency: &str) -> String {
+        self.backend
+            .format_currency_minor(&self.locale, amount_minor, currency)
+    }
+
+    /// Formats a [`ZonedDateTime`] for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_zoned_date_time(
+        &self,
+        zdt: &ZonedDateTime,
+        date_style: Option<DateStyle>,
+        time_style: Option<TimeStyle>,
+        show_time_zone: bool,
+    ) -> String {
+        self.backend.format_zoned_date_time(
+            &self.locale,
+            zdt,
+            date_style,
+            time_style,
+            show_time_zone,
+        )
+    }
+
+    /// Formats a calendar date range for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_date_range(
+        &self,
+        start: CalendarDate,
+        end: CalendarDate,
+        style: DateStyle,
+    ) -> String {
+        self.backend
+            .format_date_range(&self.locale, start, end, style)
+    }
+
+    /// Formats a wall-clock time range for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_time_range(
+        &self,
+        start: CalendarTime,
+        end: CalendarTime,
+        style: TimeStyle,
+    ) -> String {
+        self.backend
+            .format_time_range(&self.locale, start, end, style)
+    }
+
+    /// Formats a [`ZonedDateTime`] using a UTS #35 custom skeleton via `self.backend`.
+    #[inline]
+    pub fn format_date_time_skeleton(&self, zdt: &ZonedDateTime, skeleton: &str) -> String {
+        self.backend
+            .format_date_time_skeleton(&self.locale, zdt, skeleton)
+    }
+
+    /// Formats a compact number (`1.2K`, `54.2M`) for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_compact_number(&self, value: f64, display: CompactDisplay) -> String {
+        self.backend
+            .format_compact_number(&self.locale, value, display)
+    }
+
+    /// Formats a compact currency amount (`€54.2K`) for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_compact_currency(
+        &self,
+        amount: f64,
+        currency: &str,
+        display: CompactDisplay,
+    ) -> String {
+        self.backend
+            .format_compact_currency(&self.locale, amount, currency, display)
+    }
+
+    /// Formats a localized duration for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_duration(&self, parts: DurationParts, style: DurationStyle) -> String {
+        self.backend.format_duration(&self.locale, parts, style)
+    }
+
+    /// Compares two strings using the active locale's collation rules via `self.backend`.
+    #[inline]
+    pub fn compare_localized(&self, a: &str, b: &str, opts: CollationOptions) -> Ordering {
+        self.backend.compare_localized(&self.locale, a, b, opts)
+    }
+
+    /// Formats a pluralized label (`1 file`, `2 files`) for the active locale via `self.backend`.
+    #[inline]
+    pub fn format_plural(&self, count: i64, forms: PluralForms<'_>) -> String {
+        format_plural_with_backend(&self.backend, &self.locale, count, forms)
     }
 }

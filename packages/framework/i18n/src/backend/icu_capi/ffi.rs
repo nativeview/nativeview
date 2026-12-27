@@ -15,6 +15,8 @@ pub(super) type UNumberFormat = c_void;
 pub(super) type UDateFormat = c_void;
 pub(super) type UDateTimePatternGenerator = c_void;
 pub(super) type UCalendar = c_void;
+pub(super) type UEnumeration = c_void;
+pub(super) type UCollator = c_void;
 pub(super) type UPluralRules = c_void;
 pub(super) type URelativeDateTimeFormatter = c_void;
 pub(super) type UParseError = c_void;
@@ -63,9 +65,39 @@ pub(super) const UDAT_SHORT: i32 = 3;
 pub(super) const UDAT_NONE: i32 = -1;
 pub(super) const UDAT_PATTERN: i32 = -2;
 
-// `UCalendarType` / `UCalendarAttribute` (`<unicode/ucal.h>`)
+// `UCalendarType` / `UCalendarAttribute` / `UCalendarDateFields` (`<unicode/ucal.h>`)
 pub(super) const UCAL_GREGORIAN: i32 = 1;
 pub(super) const UCAL_FIRST_DAY_OF_WEEK: i32 = 1;
+#[cfg(target_os = "windows")]
+pub(super) const UCAL_ZONE_OFFSET: i32 = 15;
+#[cfg(target_os = "windows")]
+pub(super) const UCAL_DST_OFFSET: i32 = 16;
+
+// `UColAttribute` / `UColAttributeValue` (`<unicode/ucol.h>`)
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_CASE_FIRST: i32 = 2;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_STRENGTH: i32 = 5;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_NUMERIC_COLLATION: i32 = 7;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_ALTERNATE_HANDLING: i32 = 1;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_PRIMARY: i32 = 0;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_SECONDARY: i32 = 1;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_TERTIARY: i32 = 2;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_OFF: i32 = 16;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_ON: i32 = 17;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_SHIFTED: i32 = 20;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_LOWER_FIRST: i32 = 24;
+#[cfg(target_os = "windows")]
+pub(super) const UCOL_UPPER_FIRST: i32 = 25;
 
 // `UPluralType` (`<unicode/upluralrules.h>`)
 pub(super) const UPLURAL_TYPE_CARDINAL: i32 = 0;
@@ -183,6 +215,21 @@ pub(super) struct IcuApi {
     pub ucal_close: unsafe extern "C" fn(*mut UCalendar),
     pub ucal_get_attribute: unsafe extern "C" fn(*const UCalendar, i32) -> i32,
     pub ucal_set_gregorian_change: unsafe extern "C" fn(*mut UCalendar, UDate, *mut UErrorCode),
+    pub ucal_get_default_time_zone:
+        Option<unsafe extern "C" fn(*mut UChar, i32, *mut UErrorCode) -> i32>,
+    pub ucal_open_time_zones: Option<unsafe extern "C" fn(*mut UErrorCode) -> *mut UEnumeration>,
+    pub ucal_set_millis: Option<unsafe extern "C" fn(*mut UCalendar, UDate, *mut UErrorCode)>,
+    pub ucal_get: Option<unsafe extern "C" fn(*const UCalendar, i32, *mut UErrorCode) -> i32>,
+    pub uenum_unext:
+        Option<unsafe extern "C" fn(*mut UEnumeration, *mut i32, *mut UErrorCode) -> *const UChar>,
+    pub uenum_close: Option<unsafe extern "C" fn(*mut UEnumeration)>,
+    pub ucol_open: Option<unsafe extern "C" fn(*const c_char, *mut UErrorCode) -> *mut UCollator>,
+    pub ucol_close: Option<unsafe extern "C" fn(*mut UCollator)>,
+    pub ucol_set_attribute:
+        Option<unsafe extern "C" fn(*mut UCollator, i32, i32, *mut UErrorCode)>,
+    pub ucol_strcoll: Option<
+        unsafe extern "C" fn(*const UCollator, *const UChar, i32, *const UChar, i32) -> i32,
+    >,
     pub uplrules_open_for_type:
         unsafe extern "C" fn(*const c_char, i32, *mut UErrorCode) -> *mut UPluralRules,
     pub uplrules_close: unsafe extern "C" fn(*mut UPluralRules),
@@ -306,6 +353,16 @@ fn load_icu_api() -> Option<IcuApi> {
             ucal_close: load_sym(handle, c"ucal_close")?,
             ucal_get_attribute: load_sym(handle, c"ucal_getAttribute")?,
             ucal_set_gregorian_change: load_sym(handle, c"ucal_setGregorianChange")?,
+            ucal_get_default_time_zone: load_sym(handle, c"ucal_getDefaultTimeZone"),
+            ucal_open_time_zones: load_sym(handle, c"ucal_openTimeZones"),
+            ucal_set_millis: load_sym(handle, c"ucal_setMillis"),
+            ucal_get: load_sym(handle, c"ucal_get"),
+            uenum_unext: load_sym(handle, c"uenum_unext"),
+            uenum_close: load_sym(handle, c"uenum_close"),
+            ucol_open: load_sym(handle, c"ucol_open"),
+            ucol_close: load_sym(handle, c"ucol_close"),
+            ucol_set_attribute: load_sym(handle, c"ucol_setAttribute"),
+            ucol_strcoll: load_sym(handle, c"ucol_strcoll"),
             uplrules_open_for_type: load_sym(handle, c"uplrules_openForType")?,
             uplrules_close: load_sym(handle, c"uplrules_close")?,
             uplrules_select: load_sym(handle, c"uplrules_select")?,

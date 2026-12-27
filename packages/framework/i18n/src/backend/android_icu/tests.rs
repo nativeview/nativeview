@@ -230,3 +230,154 @@ fn registers_dispatches_retries_and_unregisters_cleanly() {
     register_android_icu_ops(None);
     assert!(system_locale().is_none());
 }
+
+unsafe extern "C" fn mock_ext_sys_tz(_: *mut c_void, out: *mut u8, cap: usize) -> isize {
+    // SAFETY: Test harness passes writable `out[..cap]`.
+    unsafe { write_bytes(b"Europe/Berlin", out, cap) }
+}
+
+unsafe extern "C" fn mock_ext_list_tz(_: *mut c_void, out: *mut u8, cap: usize) -> isize {
+    // SAFETY: Test harness passes writable `out[..cap]`.
+    unsafe { write_bytes(b"UTC\nEurope/Berlin\nAmerica/New_York", out, cap) }
+}
+
+unsafe extern "C" fn mock_ext_tz_off(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    _: i64,
+    out: *mut u8,
+    cap: usize,
+) -> isize {
+    // SAFETY: Test harness passes writable `out[..cap]`.
+    unsafe { write_bytes(b"7200\x1f1\x1fCEST", out, cap) }
+}
+
+unsafe extern "C" fn mock_ext_zoned(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    epoch_ms: i64,
+    _: *const u8,
+    _: usize,
+    ds: i8,
+    ts: i8,
+    show_tz: u8,
+    out: *mut u8,
+    cap: usize,
+) -> isize {
+    let s = format!("zoned:{epoch_ms}:{ds}:{ts}:{show_tz}");
+    // SAFETY: Test harness passes writable `out[..cap]`.
+    unsafe { write_bytes(s.as_bytes(), out, cap) }
+}
+
+unsafe extern "C" fn mock_ext_skel(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    epoch_ms: i64,
+    _: *const u8,
+    _: usize,
+    sk: *const u8,
+    sk_len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> isize {
+    // SAFETY: Caller passes valid UTF-8 skeleton bytes.
+    let skel = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(sk, sk_len)) };
+    let s = format!("skel:{epoch_ms}:{skel}");
+    // SAFETY: Test harness passes writable `out[..cap]`.
+    unsafe { write_bytes(s.as_bytes(), out, cap) }
+}
+
+unsafe extern "C" fn mock_ext_cmp(
+    _: *mut c_void,
+    _: *const u8,
+    _: usize,
+    a: *const u8,
+    a_len: usize,
+    b: *const u8,
+    b_len: usize,
+    _: u8,
+) -> i32 {
+    // SAFETY: Caller passes valid UTF-8 slices.
+    let sa = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(a, a_len)) };
+    // SAFETY: Caller passes valid UTF-8 slices.
+    let sb = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(b, b_len)) };
+    match sa.cmp(sb) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+static MOCK_EXT_OPS: AndroidIcuExtOps = AndroidIcuExtOps {
+    abi_version: ANDROID_ICU_EXT_OPS_ABI_VERSION,
+    ctx: ptr::null_mut(),
+    system_time_zone: Some(mock_ext_sys_tz),
+    list_time_zones: Some(mock_ext_list_tz),
+    time_zone_offset: Some(mock_ext_tz_off),
+    format_zoned_date_time: Some(mock_ext_zoned),
+    format_date_time_skeleton: Some(mock_ext_skel),
+    compare_localized: Some(mock_ext_cmp),
+};
+
+static BAD_EXT_OPS: AndroidIcuExtOps = AndroidIcuExtOps {
+    abi_version: 99,
+    ..MOCK_EXT_OPS
+};
+
+#[test]
+fn registers_and_dispatches_extended_tz_and_collation_ops() {
+    let _lock = TEST_GUARD.lock().expect("test lock");
+    register_android_icu_ext_ops(None);
+    assert!(!register_android_icu_ext_ops(Some(&BAD_EXT_OPS)));
+    assert!(system_time_zone().is_none());
+
+    assert!(register_android_icu_ext_ops(Some(&MOCK_EXT_OPS)));
+    assert_eq!(system_time_zone().as_deref(), Some("Europe/Berlin"));
+    assert_eq!(
+        list_time_zones().expect("mock time zones"),
+        vec!["UTC", "Europe/Berlin", "America/New_York"]
+    );
+    assert_eq!(
+        time_zone_offset_at("Europe/Berlin", 1_780_000_000),
+        Some((7200, true, "CEST".to_owned()))
+    );
+
+    let en = LocaleId::parse("en-US").expect("en-US");
+    let zdt = crate::tz::ZonedDateTime::from_epoch_seconds(1_000, crate::tz::TimeZoneId::utc())
+        .expect("utc zdt");
+    let mut out = String::new();
+    assert!(format_zoned_date_time_into(
+        &en,
+        &zdt,
+        Some(DateStyle::Short),
+        Some(TimeStyle::Short),
+        true,
+        &mut out
+    ));
+    assert_eq!(out, "zoned:1000000:0:0:1");
+
+    out.clear();
+    assert!(format_date_time_skeleton_into(&en, &zdt, "yMMMd", &mut out));
+    assert_eq!(out, "skel:1000000:yMMMd");
+
+    assert_eq!(
+        compare_localized(&en, "alpha", "beta", crate::collate::CollationOptions::default()),
+        Some(std::cmp::Ordering::Less)
+    );
+    // Options not natively handled by simple Collator strength fall back to None.
+    assert_eq!(
+        compare_localized(
+            &en,
+            "a2",
+            "a10",
+            crate::collate::CollationOptions::default().with_numeric(true)
+        ),
+        None
+    );
+
+    register_android_icu_ext_ops(None);
+    assert!(system_time_zone().is_none());
+}

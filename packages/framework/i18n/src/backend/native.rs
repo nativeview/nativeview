@@ -2,12 +2,16 @@
 //! (`CoreFoundation`), Windows (`icu.dll`), Android (`android.icu` bridge), and
 //! built-in CLDR fallback.
 
+use std::cmp::Ordering;
+
+use crate::collate::CollationOptions;
 use crate::format::{
-    CalendarDate, CalendarTime, DateStyle, LocaleMetadata, NumberFormatOptions, RelativeUnit,
-    TimeStyle, Weekday,
+    CalendarDate, CalendarTime, CompactDisplay, DateStyle, DurationParts, DurationStyle,
+    LocaleMetadata, NumberFormatOptions, RelativeUnit, TimeStyle, Weekday,
 };
 use crate::locale::LocaleId;
 use crate::plural::{PluralCategory, PluralKind, PluralOperands};
+use crate::tz::ZonedDateTime;
 
 #[cfg(target_os = "android")]
 use super::android_icu;
@@ -17,7 +21,7 @@ use super::fallback;
 #[cfg(target_os = "windows")]
 use super::icu_capi;
 #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
-use super::wasm_intl;
+use super::{wasm_intl, wasm_intl_ext};
 use super::I18nBackend;
 
 /// Platform-first default backend.
@@ -296,5 +300,183 @@ impl I18nBackend for NativeI18nBackend {
             return meta;
         }
         fallback::locale_metadata(locale)
+    }
+
+    fn format_currency_minor(&self, locale: &LocaleId, amount_minor: i64, currency: &str) -> String {
+        // Use exact integer decimal decomposition via fallback (0 float precision loss up to i64::MAX).
+        fallback::format_currency_minor(locale, amount_minor, currency)
+    }
+
+    fn format_zoned_date_time(
+        &self,
+        locale: &LocaleId,
+        zdt: &ZonedDateTime,
+        date_style: Option<DateStyle>,
+        time_style: Option<TimeStyle>,
+        show_time_zone: bool,
+    ) -> String {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(s) = wasm_intl_ext::format_zoned_date_time(
+            locale,
+            zdt,
+            date_style,
+            time_style,
+            show_time_zone,
+        ) {
+            return s;
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let mut out = String::with_capacity(48);
+            if apple_cf::format_zoned_date_time_into(
+                locale,
+                zdt,
+                date_style,
+                time_style,
+                show_time_zone,
+                &mut out,
+            ) {
+                return out;
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut out = String::with_capacity(48);
+            if icu_capi::format_zoned_date_time_into(
+                locale,
+                zdt,
+                date_style,
+                time_style,
+                show_time_zone,
+                &mut out,
+            ) {
+                return out;
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let mut out = String::with_capacity(48);
+            if android_icu::format_zoned_date_time_into(
+                locale,
+                zdt,
+                date_style,
+                time_style,
+                show_time_zone,
+                &mut out,
+            ) {
+                return out;
+            }
+        }
+        fallback::format_zoned_date_time(locale, zdt, date_style, time_style, show_time_zone)
+    }
+
+    fn format_date_range(
+        &self,
+        locale: &LocaleId,
+        start: CalendarDate,
+        end: CalendarDate,
+        style: DateStyle,
+    ) -> String {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(s) = wasm_intl_ext::format_date_range(locale, start, end, style) {
+            return s;
+        }
+        fallback::format_date_range(locale, start, end, style)
+    }
+
+    fn format_date_time_skeleton(
+        &self,
+        locale: &LocaleId,
+        zdt: &ZonedDateTime,
+        skeleton: &str,
+    ) -> String {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let mut out = String::with_capacity(48);
+            if apple_cf::format_date_time_skeleton_into(locale, zdt, skeleton, &mut out) {
+                return out;
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut out = String::with_capacity(48);
+            if icu_capi::format_date_time_skeleton_into(locale, zdt, skeleton, &mut out) {
+                return out;
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let mut out = String::with_capacity(48);
+            if android_icu::format_date_time_skeleton_into(locale, zdt, skeleton, &mut out) {
+                return out;
+            }
+        }
+        fallback::format_date_time_skeleton(locale, zdt, skeleton)
+    }
+
+    fn format_compact_number(
+        &self,
+        locale: &LocaleId,
+        value: f64,
+        display: CompactDisplay,
+    ) -> String {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(s) = wasm_intl_ext::format_compact_number(locale, value, display) {
+            return s;
+        }
+        fallback::format_compact_number(locale, value, display)
+    }
+
+    fn format_compact_currency(
+        &self,
+        locale: &LocaleId,
+        amount: f64,
+        currency: &str,
+        display: CompactDisplay,
+    ) -> String {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(s) = wasm_intl_ext::format_compact_currency(locale, amount, currency, display) {
+            return s;
+        }
+        fallback::format_compact_currency(locale, amount, currency, display)
+    }
+
+    fn format_duration(
+        &self,
+        locale: &LocaleId,
+        parts: DurationParts,
+        style: DurationStyle,
+    ) -> String {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(s) = wasm_intl_ext::format_duration(locale, parts, style) {
+            return s;
+        }
+        fallback::format_duration(locale, parts, style)
+    }
+
+    fn compare_localized(
+        &self,
+        locale: &LocaleId,
+        a: &str,
+        b: &str,
+        opts: CollationOptions,
+    ) -> Ordering {
+        #[cfg(all(target_arch = "wasm32", feature = "web-dom", not(feature = "cdylib")))]
+        if let Some(ord) = wasm_intl_ext::compare_localized(locale, a, b, opts) {
+            return ord;
+        }
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let Some(ord) = apple_cf::compare_localized(locale, a, b, opts) {
+            return ord;
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(ord) = icu_capi::compare_localized(locale, a, b, opts) {
+            return ord;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(ord) = android_icu::compare_localized(locale, a, b, opts) {
+            return ord;
+        }
+        fallback::compare_localized(locale, a, b, opts)
     }
 }

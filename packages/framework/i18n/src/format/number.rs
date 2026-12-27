@@ -8,11 +8,10 @@ use crate::format::number_types::{numbering_system_digits, push_digits_mapped};
 pub use crate::format::number_types::{
     Currency, LocaleMetadata, MeasurementSystem, NumberFormatOptions, NumberStyle, RoundingMode,
 };
-#[cfg(feature = "builtin-fallback")]
 use crate::locale::LocaleId;
 
-/// Locale-specific decimal and grouping symbols used by [`crate::BuiltinI18nBackend`].
-#[cfg(feature = "builtin-fallback")]
+/// Locale-specific decimal and grouping symbols (available across all feature sets for
+/// both formatting and localized parsing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberSymbols {
     /// Decimal separator (e.g. `"."` or `","`).
@@ -25,7 +24,6 @@ pub struct NumberSymbols {
     pub secondary_group: usize,
 }
 
-#[cfg(feature = "builtin-fallback")]
 impl NumberSymbols {
     /// Resolves CLDR decimal and grouping conventions for `locale` (honoring `-u-nu-*`).
     pub fn for_locale(locale: &LocaleId) -> Self {
@@ -529,12 +527,12 @@ fn currency_placement(locale: &LocaleId, symbol: &str) -> CurrencyPlacement {
 
 #[cfg(feature = "builtin-fallback")]
 fn resolve_currency_symbol<'a>(locale: &LocaleId, currency_code: &'a str) -> (&'a str, u32) {
-    if let Some(known) = Currency::from_code(currency_code) {
-        let sym = match (known, locale.region()) {
-            (Currency::Cad, Some("CA")) | (Currency::Aud, Some("AU")) => "$",
-            _ => known.symbol(),
+    if let Some(info) = super::currencies::currency_info(currency_code) {
+        let sym = match (info.code, locale.region()) {
+            ("CAD", Some("CA")) | ("AUD", Some("AU")) => "$",
+            _ => info.symbol,
         };
-        (sym, known.minor_units())
+        (sym, u32::from(info.minor_units))
     } else {
         (currency_code, 2)
     }
@@ -560,12 +558,16 @@ pub(crate) fn builtin_format_currency_code(
 }
 
 /// Formats an exact integer amount in currency minor units (e.g. cents for USD,
-/// yen for JPY, fils for KWD) with zero floating-point drift.
+/// yen for JPY, fils for KWD) with zero floating-point drift for any ISO-4217 currency code.
 #[cfg(feature = "builtin-fallback")]
-pub fn format_currency_minor(locale: &LocaleId, minor_amount: i64, currency: Currency) -> String {
+pub(crate) fn builtin_format_currency_minor_code(
+    locale: &LocaleId,
+    minor_amount: i64,
+    currency_code: &str,
+) -> String {
     let syms = NumberSymbols::for_locale(locale);
     let digits_map = numbering_system_digits(locale.numbering_system());
-    let (symbol, minor_units) = resolve_currency_symbol(locale, currency.as_code());
+    let (symbol, minor_units) = resolve_currency_symbol(locale, currency_code);
     let negative = minor_amount < 0;
     let abs = minor_amount.unsigned_abs();
 
@@ -590,8 +592,20 @@ pub fn format_currency_minor(locale: &LocaleId, minor_amount: i64, currency: Cur
     assemble_currency(locale, negative, &mag_str, symbol)
 }
 
+/// Formats an exact integer amount in currency minor units (e.g. cents for USD,
+/// yen for JPY, fils for KWD) with zero floating-point drift.
 #[cfg(feature = "builtin-fallback")]
-fn assemble_currency(locale: &LocaleId, negative: bool, magnitude: &str, symbol: &str) -> String {
+pub fn format_currency_minor(locale: &LocaleId, minor_amount: i64, currency: Currency) -> String {
+    builtin_format_currency_minor_code(locale, minor_amount, currency.as_code())
+}
+
+#[cfg(feature = "builtin-fallback")]
+pub(crate) fn assemble_currency(
+    locale: &LocaleId,
+    negative: bool,
+    magnitude: &str,
+    symbol: &str,
+) -> String {
     let sign = if negative { "-" } else { "" };
     match currency_placement(locale, symbol) {
         CurrencyPlacement::PrefixAdjacent => format!("{sign}{symbol}{magnitude}"),

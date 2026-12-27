@@ -66,6 +66,39 @@ pub enum I18nError {
         /// Second of minute (`0..=59`).
         second: u8,
     },
+    /// Unknown or malformed IANA timezone identifier or UTC offset string.
+    InvalidTimeZone {
+        /// Raw timezone string that failed validation or resolution.
+        input: String,
+    },
+    /// Ambiguous local wall time during a fall-back DST fold when `Disambiguation::Reject` is used.
+    AmbiguousLocalTime {
+        /// IANA timezone identifier or offset string.
+        time_zone: String,
+        /// Earlier UTC offset in seconds (typically DST).
+        earlier_offset_seconds: i32,
+        /// Later UTC offset in seconds (typically standard time).
+        later_offset_seconds: i32,
+    },
+    /// Nonexistent local wall time inside a spring-forward DST gap when `Disambiguation::Reject` is used.
+    NonexistentLocalTime {
+        /// IANA timezone identifier or offset string.
+        time_zone: String,
+        /// Offset in seconds before the gap.
+        before_offset_seconds: i32,
+        /// Offset in seconds after the gap.
+        after_offset_seconds: i32,
+    },
+    /// Malformed localized calendar date string.
+    InvalidDateInput {
+        /// Raw date string that could not be parsed.
+        input: String,
+    },
+    /// Malformed localized currency amount or unrecognized currency symbol/code.
+    InvalidCurrencyInput {
+        /// Raw currency string that could not be parsed.
+        input: String,
+    },
     /// Unclosed `{` in an ICU MessageFormat template.
     UnmatchedOpenBrace {
         /// Byte offset of the unclosed `{`.
@@ -166,6 +199,25 @@ impl fmt::Display for I18nError {
             } => {
                 write!(f, "invalid wall-clock time {hour:02}:{minute:02}:{second:02}")
             }
+            Self::InvalidTimeZone { input } => write!(f, "invalid time zone '{input}'"),
+            Self::AmbiguousLocalTime {
+                time_zone,
+                earlier_offset_seconds,
+                later_offset_seconds,
+            } => write!(
+                f,
+                "ambiguous local time in '{time_zone}' (offsets {earlier_offset_seconds}s / {later_offset_seconds}s)"
+            ),
+            Self::NonexistentLocalTime {
+                time_zone,
+                before_offset_seconds,
+                after_offset_seconds,
+            } => write!(
+                f,
+                "nonexistent local time in '{time_zone}' (spring-forward gap {before_offset_seconds}s -> {after_offset_seconds}s)"
+            ),
+            Self::InvalidDateInput { input } => write!(f, "invalid date input '{input}'"),
+            Self::InvalidCurrencyInput { input } => write!(f, "invalid currency input '{input}'"),
             Self::UnmatchedOpenBrace { offset } => {
                 write!(f, "unmatched '{{' at byte offset {offset}")
             }
