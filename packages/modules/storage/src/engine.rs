@@ -230,6 +230,72 @@ impl KvStore {
         out
     }
 
+    /// Scans entries in `[start, end)` in lexicographical byte order up to `limit.min(MAX_BATCH_OPS)`.
+    #[must_use]
+    pub fn scan_range(
+        &self,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+        limit: u32,
+    ) -> Vec<StorageEntry> {
+        let cap = (limit as usize).min(MAX_BATCH_OPS);
+        if cap == 0 || matches!((start, end), (Some(s), Some(e)) if s >= e) {
+            return Vec::new();
+        }
+        let lo = start.map_or(Bound::Unbounded, Bound::Included);
+        let hi = end.map_or(Bound::Unbounded, Bound::Excluded);
+        let mut out = Vec::new();
+        for (k, v) in self.entries.range::<[u8], _>((lo, hi)) {
+            out.push(StorageEntry {
+                key: k.clone(),
+                value: v.clone(),
+            });
+            if out.len() >= cap {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Counts live keys matching `prefix` without cloning values.
+    #[must_use]
+    pub fn count_prefix(&self, prefix: &[u8]) -> u64 {
+        let mut count = 0u64;
+        for (k, _) in self
+            .entries
+            .range::<[u8], _>((Bound::Included(prefix), Bound::Unbounded))
+        {
+            if !k.starts_with(prefix) {
+                break;
+            }
+            count = count.saturating_add(1);
+        }
+        count
+    }
+
+    /// Lists up to `limit.min(MAX_BATCH_OPS)` keys matching `prefix` without cloning values.
+    #[must_use]
+    pub fn keys_with_prefix(&self, prefix: &[u8], limit: u32) -> Vec<Vec<u8>> {
+        let cap = (limit as usize).min(MAX_BATCH_OPS);
+        if cap == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (k, _) in self
+            .entries
+            .range::<[u8], _>((Bound::Included(prefix), Bound::Unbounded))
+        {
+            if !k.starts_with(prefix) {
+                break;
+            }
+            out.push(k.clone());
+            if out.len() >= cap {
+                break;
+            }
+        }
+        out
+    }
+
     pub fn commit_batch(&mut self, ops: &[StorageWriteOp]) -> Result<(), StorageError> {
         validate_batch(ops)?;
         if ops.is_empty() {

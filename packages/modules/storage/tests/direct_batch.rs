@@ -4,13 +4,16 @@
 //! - Mid-batch validation failure at op `k` fails fast with exact `op_index == Some(k)`
 //! - `WireStorageClient` + `dispatch_storage_wire` round-trip and disk reopen durability.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::sync::Mutex;
 
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{BatchError, BatchReplyTable, NvModStatus};
 use nativeview_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
-use nativeview_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, STORAGE_WAL_FILE_EXT};
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_storage::{KvStore, STORAGE_WAL_FILE_EXT};
+use nativeview_storage::{DirectStorageEngine, StorageBatch, StorageHybrid};
 
 struct LocalStorageTransport(Mutex<DirectStorageEngine>);
 
@@ -37,6 +40,7 @@ impl ByteTransport for LocalStorageTransport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn storage_batch_coalesces_64_writes_into_one_wal_frame_and_survives_disk_reopen() {
     let dir = std::env::temp_dir().join(format!(

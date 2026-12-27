@@ -8,12 +8,17 @@ fn main() {}
 mod native {
     use std::fs;
     use std::hint::black_box;
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use criterion::{criterion_group, BatchSize, BenchmarkId, Criterion};
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nativeview_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
-    use nativeview_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, StorageWriteOp};
+    use nativeview_storage::{
+        AsyncObjectStore, BroadcastChannel, CookieBackend, CookieJar, CookieOptions,
+        DirectStorageEngine, DurableObjectStore, KvStore, LocalBroadcastHub, SessionStorage,
+        StorageBatch, StorageHybrid, StorageWriteOp,
+    };
 
     struct InlineBenchTransport(Mutex<DirectStorageEngine>);
 
@@ -256,6 +261,42 @@ mod native {
             });
         }
         g_read.finish();
+
+        // Extended APIs: SessionStorage, CookieJar, DurableObjectStore, BroadcastChannel delivery.
+        let session = SessionStorage::isolated();
+        session.put_str("ui", "route", "/workspace/inspector").expect("seed session");
+        c.bench_function("storage_session_get_str", |b| {
+            b.iter(|| black_box(session.get_str("ui", black_box("route")).expect("session get")));
+        });
+
+        let jar = CookieJar::default();
+        let c_opts = CookieOptions::new();
+        jar.set("locale", "en-US", &c_opts).expect("seed cookie");
+        c.bench_function("storage_cookie_jar_get", |b| {
+            b.iter(|| black_box(jar.get(black_box("locale")).expect("cookie get")));
+        });
+
+        let obj_db = DurableObjectStore::in_memory("bench_db").expect("open obj_db");
+        obj_db.put("docs", b"doc:1", &payload_64).poll_now().expect("ready").expect("seed doc");
+        c.bench_function("storage_object_store_get_64b", |b| {
+            b.iter(|| {
+                let v = obj_db.get("docs", black_box(b"doc:1")).poll_now().expect("ready").expect("get");
+                black_box(v.map(|b| b.len()))
+            });
+        });
+
+        let hub = LocalBroadcastHub::new();
+        let tx = BroadcastChannel::open_in(Arc::clone(&hub), "bench:ch").expect("open tx");
+        let rx = BroadcastChannel::open_in(Arc::clone(&hub), "bench:ch").expect("open rx");
+        let rx_hits = Arc::new(AtomicUsize::new(0));
+        let rx_hits_c = Arc::clone(&rx_hits);
+        let _sub = rx.subscribe(move |_| { rx_hits_c.fetch_add(1, Ordering::Relaxed); }).expect("sub");
+        c.bench_function("storage_broadcast_post_text_1_sub", |b| {
+            b.iter(|| {
+                tx.post_text(black_box("sync:invalidate")).expect("post");
+                black_box(rx_hits.load(Ordering::Relaxed))
+            });
+        });
     }
 
     criterion_group!(benches, bench_storage_hot_paths);
