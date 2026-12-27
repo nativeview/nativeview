@@ -54,9 +54,10 @@ bool paint_date_text_impl(QPainter& p, const QRectF& bounds, const date_text::Da
       std::abs(bounds.right()) > kMaxFloat || std::abs(bounds.bottom()) > kMaxFloat) {
     return false;
   }
-  char buf[64]{};
-  const std::string_view text = date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode,
-                                                        entry.fallback, now_epoch_s, buf);
+  char buf[128]{};
+  const std::string_view text =
+      date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode, entry.relative_style,
+                              entry.time_zone, entry.locale, entry.fallback, now_epoch_s, buf);
   if (text.empty()) return false;
 
   QPainterSaveGuard save(p);

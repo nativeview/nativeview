@@ -145,11 +145,15 @@ final class NativeViewDateTextAppleTests: XCTestCase {
         func encodeRow(start: Int64, target: Int64, mode: NvDateTextTables.Values.DateTextMode, fb: (UInt32, UInt32)) -> [UInt32] {
             let s = UInt64(bitPattern: start)
             let t = UInt64(bitPattern: target)
-            return [
-                UInt32(truncatingIfNeeded: s), UInt32(truncatingIfNeeded: s >> 32),
-                UInt32(truncatingIfNeeded: t), UInt32(truncatingIfNeeded: t >> 32),
-                mode.rawValue, fb.0, fb.1,
-            ]
+            var words = [UInt32](repeating: 0, count: NvDateTextTables.DateText.words)
+            words[0] = UInt32(truncatingIfNeeded: s)
+            words[1] = UInt32(truncatingIfNeeded: s >> 32)
+            words[2] = UInt32(truncatingIfNeeded: t)
+            words[3] = UInt32(truncatingIfNeeded: t >> 32)
+            words[4] = mode.rawValue
+            words[5] = fb.0
+            words[6] = fb.1
+            return words
         }
 
         let t0: Int64 = 1_700_000_000
@@ -242,7 +246,9 @@ final class NativeViewDateTextAppleTests: XCTestCase {
     func testOutOfRangeModeDiscriminantsAndTruncatedTableWords() throws {
         // Out-of-range 3-bit DateTextMode discriminants (6, 7) normalize cleanly to `.timer`.
         for rawMode: UInt32 in [6, 7] {
-            let rowWords: [UInt32] = [0, 0, 100, 0, rawMode, 0, 0]
+            var rowWords = [UInt32](repeating: 0, count: NvDateTextTables.DateText.words)
+            rowWords[2] = 100
+            rowWords[4] = rawMode
             try rowWords.withUnsafeBufferPointer { rwp in
                 let table = try XCTUnwrap(TableReader(
                     key: NvDateTextTables.DateText.key,

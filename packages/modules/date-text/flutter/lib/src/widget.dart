@@ -16,7 +16,10 @@ final class NvDateText extends StatefulWidget {
     this.startEpochS = 0,
     this.targetEpochS = 0,
     this.mode = NvDateTextMode.timer,
+    this.relativeStyle = NvRelativeTimestampStyle.compact,
     this.fallback = '',
+    this.timeZone = '',
+    this.locale = '',
     this.style,
     this.textAlign = TextAlign.start,
     this.borderRadius = 0.0,
@@ -93,8 +96,17 @@ final class NvDateText extends StatefulWidget {
   /// Formatting mode (`NvDateTextMode.*`).
   final int mode;
 
+  /// Relative presentation style (`NvRelativeTimestampStyle.*`).
+  final int relativeStyle;
+
   /// Verbatim fallback text when required anchors are unset.
   final String fallback;
+
+  /// Optional timezone (`""` = UTC, `"local"`, or fixed offset `"±HH:MM"`).
+  final String timeZone;
+
+  /// Optional BCP-47 locale tag (`""` = English default).
+  final String locale;
 
   /// Optional text style (merged with `DefaultTextStyle.of(context).style`).
   final TextStyle? style;
@@ -138,22 +150,37 @@ final class _NvDateTextState extends State<NvDateText> {
       startEpochS: BigInt.from(widget.startEpochS),
       targetEpochS: BigInt.from(widget.targetEpochS),
       mode: widget.mode,
+      relativeStyle: widget.relativeStyle,
+      timeZone: widget.timeZone,
+      locale: widget.locale,
       fallback: widget.fallback,
       nowEpochS: _nowEpochS(),
     );
   }
 
   void _syncTimer() {
-    if (_isLive) {
-      _timer ??= Timer.periodic(widget.tickInterval, (_) {
-        if (mounted) {
-          setState(() {});
-        }
-      });
-    } else {
-      _timer?.cancel();
+    _timer?.cancel();
+    _timer = null;
+    if (!_isLive) return;
+    final delayMs = nextDateTextChangeMs(
+      startEpochS: BigInt.from(widget.startEpochS),
+      targetEpochS: BigInt.from(widget.targetEpochS),
+      mode: widget.mode,
+      relativeStyle: widget.relativeStyle,
+      timeZone: widget.timeZone,
+      fallback: widget.fallback,
+      nowEpochS: _nowEpochS(),
+    );
+    if (delayMs == null) return;
+    final dur = widget.tickInterval.inMilliseconds > delayMs
+        ? widget.tickInterval
+        : Duration(milliseconds: delayMs);
+    _timer = Timer(dur, () {
       _timer = null;
-    }
+      if (!mounted) return;
+      setState(() {});
+      _syncTimer();
+    });
   }
 
   @override
@@ -188,8 +215,14 @@ final class _NvDateTextState extends State<NvDateText> {
     );
     final dir = Directionality.maybeOf(context) ?? TextDirection.ltr;
 
+    final anchor = widget.targetEpochS != 0 ? widget.targetEpochS : widget.startEpochS;
+    final tip = anchor != 0
+        ? formatDateTextTooltip(BigInt.from(anchor), timeZone: widget.timeZone, locale: widget.locale)
+        : null;
+
     return Semantics(
       label: text.isNotEmpty ? text : null,
+      hint: tip,
       child: CustomPaint(
         painter: _NvDateTextCustomPainter(
           text: text,

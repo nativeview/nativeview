@@ -2,7 +2,7 @@ import {
   defineNvDateTextElement,
   type NvDateTextElement,
 } from './element.ts';
-import type { DateTextModeInput } from './format.ts';
+import type { DateTextModeInput, RelativeTimestampStyleInput } from './format.ts';
 
 export interface NvDateTextProps {
   /** Optional start anchor in Unix epoch seconds (`0` = unset). */
@@ -15,6 +15,12 @@ export interface NvDateTextProps {
   targetEpochMs?: number | bigint;
   /** Formatting mode (`NvDateTextMode` or `'timer' | 'bounded-countdown' | 'relative' | 'time' | 'date' | 'offset'`). */
   mode?: DateTextModeInput;
+  /** Relative presentation style (`'compact'` default or `'natural'`). */
+  relativeStyle?: RelativeTimestampStyleInput;
+  /** Optional IANA timezone (`'Europe/Berlin'`), fixed offset (`'+02:00'`), `'local'`, or `''` (UTC). */
+  timeZone?: string;
+  /** Optional BCP-47 locale tag (`'en-US'`, `'de-DE'`, ...). */
+  locale?: string;
   /** Fallback text rendered when required epoch anchors are unset. */
   fallback?: string;
   /** Optional pinned Unix epoch seconds for deterministic rendering/tests. */
@@ -52,6 +58,9 @@ export function applyNvDateTextProps(el: NvDateTextElement, props: NvDateTextPro
     el.targetEpochS = props.targetEpochS;
   }
   if (props.mode !== undefined) el.mode = props.mode;
+  el.relativeStyle = props.relativeStyle ?? 'compact';
+  el.timeZone = props.timeZone ?? '';
+  el.locale = props.locale ?? '';
   if (props.fallback !== undefined) el.fallback = props.fallback;
   if (props.nowEpochS !== undefined) el.nowEpochS = props.nowEpochS;
 }
@@ -85,6 +94,9 @@ export function createNvDateText<ElementResult = unknown>(
       props.startEpochMs,
       props.targetEpochMs,
       props.mode,
+      props.relativeStyle,
+      props.timeZone,
+      props.locale,
       props.fallback,
       props.nowEpochS,
     ]);
@@ -128,6 +140,9 @@ export function NvDateText(props: NvDateTextStandaloneProps): unknown {
     props.startEpochMs,
     props.targetEpochMs,
     props.mode,
+    props.relativeStyle,
+    props.timeZone,
+    props.locale,
     props.fallback,
     props.nowEpochS,
   ]);

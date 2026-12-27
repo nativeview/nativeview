@@ -4,7 +4,7 @@
 use std::hint::black_box;
 
 use nativeview_backend_tui::{CellMetrics, CellTextMeasurer, TuiBackend};
-use nativeview_date_text::{DateTextMode, DateTextValue};
+use nativeview_date_text::{DateTextMode, DateTextValue, RelativeTimestampStyle};
 use nativeview_date_text_tui::DateTextTuiMeasureHook;
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, TextStyle};
@@ -39,7 +39,10 @@ fn build_scene(countdown_target: i64, timer_start: i64, long_fallback: &str) -> 
                 start_epoch_s: start,
                 target_epoch_s: target,
                 mode,
+                relative_style: RelativeTimestampStyle::Compact,
                 fallback: fb.to_owned(),
+                time_zone: String::new(),
+                locale: String::new(),
             }
             .write(&mut tx, id);
             ids.push(id);
@@ -49,7 +52,10 @@ fn build_scene(countdown_target: i64, timer_start: i64, long_fallback: &str) -> 
             start_epoch_s: 0,
             target_epoch_s: 0,
             mode: DateTextMode::Timer,
+            relative_style: RelativeTimestampStyle::Compact,
             fallback: long_fallback.to_owned(),
+            time_zone: String::new(),
+            locale: String::new(),
         }
         .write(&mut tx, fb_id);
         ids.push(fb_id);

@@ -90,7 +90,138 @@ std::string_view format_compact_into(uint64_t total_secs, char *buf, size_t cap,
   return std::string_view(buf, off + written);
 }
 
+int32_t resolve_cf_tz_offset_s(std::string_view tz_id, int64_t epoch_s) noexcept {
+  if (tz_id.empty() || tz_id == "UTC" || tz_id == "Z" || tz_id == "Etc/UTC" || tz_id == "GMT") return 0;
+  CFTimeZoneRef tz = nullptr;
+  if (tz_id == "local" || tz_id == "system") {
+    tz = CFTimeZoneCopySystem();
+  } else {
+    CFStringRef name = CFStringCreateWithBytes(
+        kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(tz_id.data()),
+        static_cast<CFIndex>(tz_id.size()), kCFStringEncodingUTF8, false);
+    if (name != nullptr) {
+      tz = CFTimeZoneCreateWithName(kCFAllocatorDefault, name, true);
+      CFRelease(name);
+    }
+  }
+  if (tz != nullptr) {
+    const CFAbsoluteTime at = static_cast<CFAbsoluteTime>(epoch_s) - kCFAbsoluteTimeIntervalSince1970;
+    const int32_t off = static_cast<int32_t>(CFTimeZoneGetSecondsFromGMT(tz, at));
+    CFRelease(tz);
+    return off;
+  }
+  return 0;
+}
+
+int64_t sat_add_i64(int64_t a, int32_t b) noexcept {
+  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+  return a + b;
+}
+
+std::string_view primary_lang_apple(std::string_view loc) noexcept {
+  while (!loc.empty() && static_cast<unsigned char>(loc.front()) <= ' ') loc.remove_prefix(1u);
+  size_t end = 0u;
+  while (end < loc.size() && loc[end] != '-' && loc[end] != '_' && static_cast<unsigned char>(loc[end]) > ' ') ++end;
+  return end > 0u ? loc.substr(0u, end) : std::string_view("en");
+}
+
+bool eq_ci_2(std::string_view a, const char *b) noexcept {
+  const std::string_view bv(b);
+  if (a.size() != bv.size()) return false;
+  for (size_t i = 0u; i < a.size(); ++i) {
+    unsigned char ca = static_cast<unsigned char>(a[i]);
+    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + 32u);
+    if (ca != static_cast<unsigned char>(bv[i])) return false;
+  }
+  return true;
+}
+
+std::string_view format_natural_relative_into(int64_t target_epoch_s, int64_t now_epoch_s, std::string_view time_zone,
+                                              std::string_view locale, char *buf, size_t cap) noexcept {
+  const uint64_t abs_s = abs_diff_i64(target_epoch_s, now_epoch_s);
+  const bool future = target_epoch_s > now_epoch_s;
+  const std::string_view lang = primary_lang_apple(locale);
+  const bool is_de = eq_ci_2(lang, "de");
+  const bool is_ar = eq_ci_2(lang, "ar");
+  const bool is_he = eq_ci_2(lang, "he") || eq_ci_2(lang, "iw");
+  int n = 0;
+  auto fmt_unit = [&](unsigned long long c, bool is_hour) -> int {
+    if (is_de) return std::snprintf(buf, cap, "%s %llu %s", future ? "in" : "vor", c, is_hour ? "Std." : "Min.");
+    if (eq_ci_2(lang, "fr")) return std::snprintf(buf, cap, "%s %llu %s", future ? "dans" : "il y a", c, is_hour ? "h" : "min");
+    if (eq_ci_2(lang, "es")) return std::snprintf(buf, cap, "%s %llu %s", future ? "en" : "hace", c, is_hour ? "h" : "min");
+    if (eq_ci_2(lang, "ja")) return std::snprintf(buf, cap, "%llu%s%s", c, is_hour ? "時間" : "分", future ? "後" : "前");
+    if (eq_ci_2(lang, "zh")) return std::snprintf(buf, cap, "%llu%s%s", c, is_hour ? "小时" : "分钟", future ? "后" : "前");
+    if (eq_ci_2(lang, "ko")) return std::snprintf(buf, cap, "%llu%s %s", c, is_hour ? "시간" : "분", future ? "후" : "전");
+    if (is_ar) {
+      const char *p = future ? "خلال " : "منذ ";
+      const unsigned long long n100 = c % 100ull;
+      if (c == 1ull) return std::snprintf(buf, cap, "%s%s", p, is_hour ? "ساعة" : "دقيقة");
+      if (c == 2ull) return std::snprintf(buf, cap, "%s%s", p, is_hour ? "ساعتين" : "دقيقتين");
+      if (n100 >= 3ull && n100 <= 10ull) return std::snprintf(buf, cap, "%s%llu %s", p, c, is_hour ? "ساعات" : "دقائق");
+      return std::snprintf(buf, cap, "%s%llu %s", p, c, is_hour ? "ساعة" : "دقيقة");
+    }
+    if (is_he) {
+      const char *p = future ? "בעוד " : "לפני ";
+      if (c == 1ull) return std::snprintf(buf, cap, "%s%s", p, is_hour ? "שעה" : "דקה");
+      if (is_hour && c == 2ull) return std::snprintf(buf, cap, "%sשעתיים", p);
+      return std::snprintf(buf, cap, "%s%llu %s", p, c, is_hour ? "שע׳" : "דק׳");
+    }
+    return future ? std::snprintf(buf, cap, "in %llu%c", c, is_hour ? 'h' : 'm')
+                  : std::snprintf(buf, cap, "%llu%c ago", c, is_hour ? 'h' : 'm');
+  };
+  auto pick3 = [&](const char *en, const char *de, const char *fr, const char *es, const char *ja,
+                   const char *zh, const char *ko, const char *ar, const char *he) -> std::string_view {
+    if (is_de) return de;
+    if (eq_ci_2(lang, "fr")) return fr;
+    if (eq_ci_2(lang, "es")) return es;
+    if (eq_ci_2(lang, "ja")) return ja;
+    if (eq_ci_2(lang, "zh")) return zh;
+    if (eq_ci_2(lang, "ko")) return ko;
+    if (is_ar) return ar;
+    if (is_he) return he;
+    return en;
+  };
+  if (abs_s < 60u) {
+    return pick3("just now", "gerade eben", "à l’instant", "ahora mismo", "たった今", "刚刚", "방금", "الآن", "ממש עכשיו");
+  } else if (abs_s < 3600u) {
+    n = fmt_unit(static_cast<unsigned long long>(abs_s / 60u), false);
+  } else {
+    const int64_t ts = sat_add_i64(target_epoch_s, resolve_cf_tz_offset_s(time_zone, target_epoch_s));
+    const int64_t ns = sat_add_i64(now_epoch_s, resolve_cf_tz_offset_s(time_zone, now_epoch_s));
+    auto floor_days = [](int64_t s) noexcept { return (s / 86400) - (s % 86400 < 0 ? 1 : 0); };
+    const int64_t day_diff = floor_days(ts) - floor_days(ns);
+    if (day_diff == 0) {
+      n = fmt_unit(static_cast<unsigned long long>(abs_s / 3600u), true);
+    } else if (day_diff == -1) {
+      return pick3("yesterday", "gestern", "hier", "ayer", "昨日", "昨天", "어제", "أمس", "אתמול");
+    } else if (day_diff == 1) {
+      return pick3("tomorrow", "morgen", "demain", "mañana", "明日", "明天", "내일", "غدًا", "מחר");
+    } else {
+      const UtcDateTime tc = utc_components(ts);
+      const UtcDateTime nc = utc_components(ns);
+      static constexpr const char *kEnM[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+      static constexpr const char *kDeM[12] = {"Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."};
+      static constexpr const char *kFrM[12] = {"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."};
+      static constexpr const char *kEsM[12] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"};
+      static constexpr const char *kArM[12] = {"يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"};
+      static constexpr const char *kHeM[12] = {"ינו׳", "פבר׳", "מרץ", "אפר׳", "מאי", "יוני", "יולי", "אוג׳", "ספט׳", "אוק׳", "נוב׳", "דצמ׳"};
+      const uint32_t mi = (tc.month >= 1u && tc.month <= 12u) ? (tc.month - 1u) : 0u;
+      const bool sy = tc.year == nc.year;
+      if (is_de) n = sy ? std::snprintf(buf, cap, "%u. %s", tc.day, kDeM[mi]) : std::snprintf(buf, cap, "%u. %s %lld", tc.day, kDeM[mi], static_cast<long long>(tc.year));
+      else if (eq_ci_2(lang, "fr") || eq_ci_2(lang, "es")) { const char *m = eq_ci_2(lang, "fr") ? kFrM[mi] : kEsM[mi]; n = sy ? std::snprintf(buf, cap, "%u %s", tc.day, m) : std::snprintf(buf, cap, "%u %s %lld", tc.day, m, static_cast<long long>(tc.year)); }
+      else if (eq_ci_2(lang, "ja") || eq_ci_2(lang, "zh")) n = sy ? std::snprintf(buf, cap, "%u月%u日", tc.month, tc.day) : std::snprintf(buf, cap, "%lld年%u月%u日", static_cast<long long>(tc.year), tc.month, tc.day);
+      else if (eq_ci_2(lang, "ko")) n = sy ? std::snprintf(buf, cap, "%u월 %u일", tc.month, tc.day) : std::snprintf(buf, cap, "%lld년 %u월 %u일", static_cast<long long>(tc.year), tc.month, tc.day);
+      else if (is_ar) n = sy ? std::snprintf(buf, cap, "%u %s", tc.day, kArM[mi]) : std::snprintf(buf, cap, "%u %s %lld", tc.day, kArM[mi], static_cast<long long>(tc.year));
+      else if (is_he) n = sy ? std::snprintf(buf, cap, "%u ב%s", tc.day, kHeM[mi]) : std::snprintf(buf, cap, "%u ב%s %lld", tc.day, kHeM[mi], static_cast<long long>(tc.year));
+      else n = sy ? std::snprintf(buf, cap, "%s %u", kEnM[mi], tc.day) : std::snprintf(buf, cap, "%s %u, %lld", kEnM[mi], tc.day, static_cast<long long>(tc.year));
+    }
+  }
+  return n > 0 ? std::string_view(buf, std::min(static_cast<size_t>(n), cap - 1u)) : std::string_view();
+}
+
 std::string_view format_date_text_into(int64_t start_epoch_s, int64_t target_epoch_s, uint32_t mode,
+                                       uint32_t relative_style, std::string_view time_zone, std::string_view locale,
                                        std::string_view fallback, int64_t now_epoch_s, char *buf, size_t cap) noexcept {
   switch (mode) {
     case NV_DATE_TEXT_MODE_TIMER:
@@ -108,6 +239,9 @@ std::string_view format_date_text_into(int64_t start_epoch_s, int64_t target_epo
 
     case NV_DATE_TEXT_MODE_RELATIVE:
       if (target_epoch_s == 0 && !fallback.empty()) return fallback;
+      if (relative_style == NV_RELATIVE_TIMESTAMP_STYLE_NATURAL) {
+        return format_natural_relative_into(target_epoch_s, now_epoch_s, time_zone, locale, buf, cap);
+      }
       return format_compact_into(abs_diff_i64(target_epoch_s, now_epoch_s), buf, cap);
 
     case NV_DATE_TEXT_MODE_OFFSET: {
@@ -119,14 +253,14 @@ std::string_view format_date_text_into(int64_t start_epoch_s, int64_t target_epo
 
     case NV_DATE_TEXT_MODE_TIME: {
       if (target_epoch_s == 0 && !fallback.empty()) return fallback;
-      const UtcDateTime dt = utc_components(target_epoch_s);
+      const UtcDateTime dt = utc_components(sat_add_i64(target_epoch_s, resolve_cf_tz_offset_s(time_zone, target_epoch_s)));
       const int n = std::snprintf(buf, cap, "%02u:%02u", dt.hour, dt.minute);
       return n > 0 ? std::string_view(buf, std::min(static_cast<size_t>(n), cap - 1u)) : std::string_view();
     }
 
     case NV_DATE_TEXT_MODE_DATE: {
       if (target_epoch_s == 0 && !fallback.empty()) return fallback;
-      const UtcDateTime dt = utc_components(target_epoch_s);
+      const UtcDateTime dt = utc_components(sat_add_i64(target_epoch_s, resolve_cf_tz_offset_s(time_zone, target_epoch_s)));
       int n = 0;
       if (dt.year < 0) {
         const uint64_t y_abs = uint64_t{0} - static_cast<uint64_t>(dt.year);
@@ -298,7 +432,10 @@ struct DateTextNodeState {
   int64_t start_epoch_s = 0;
   int64_t target_epoch_s = 0;
   uint32_t mode = NV_DATE_TEXT_MODE_TIMER;
+  uint32_t relative_style = NV_RELATIVE_TIMESTAMP_STYLE_COMPACT;
   std::string fallback;
+  std::string time_zone;
+  std::string locale;
   float font_size = 16.0f;
   uint16_t font_weight = 400u;
   bool italic = false;
@@ -306,12 +443,24 @@ struct DateTextNodeState {
   uint32_t color_rgba = 0xFF000000u;
   mutable CachedDateLine cached_line;
 
-  [[nodiscard]] bool is_time_varying() const noexcept {
+  [[nodiscard]] bool is_time_varying(int64_t now_epoch_s) const noexcept {
     switch (mode) {
       case NV_DATE_TEXT_MODE_TIMER:
-      case NV_DATE_TEXT_MODE_BOUNDED_COUNTDOWN:
         return target_epoch_s != 0 || start_epoch_s != 0;
-      case NV_DATE_TEXT_MODE_RELATIVE:
+      case NV_DATE_TEXT_MODE_BOUNDED_COUNTDOWN:
+        return (target_epoch_s != 0 || start_epoch_s != 0) && now_epoch_s < target_epoch_s;
+      case NV_DATE_TEXT_MODE_RELATIVE: {
+        if (target_epoch_s == 0 && !fallback.empty()) return false;
+        if (relative_style == NV_RELATIVE_TIMESTAMP_STYLE_NATURAL) {
+          const int64_t ts = sat_add_i64(target_epoch_s, resolve_cf_tz_offset_s(time_zone, target_epoch_s));
+          const int64_t ns = sat_add_i64(now_epoch_s, resolve_cf_tz_offset_s(time_zone, now_epoch_s));
+          auto floor_days = [](int64_t s) noexcept { return (s / 86400) - (s % 86400 < 0 ? 1 : 0); };
+          if (floor_days(ts) - floor_days(ns) < -1 && utc_components(ts).year != utc_components(ns).year) {
+            return false;
+          }
+        }
+        return true;
+      }
       case NV_DATE_TEXT_MODE_OFFSET:
         return target_epoch_s != 0 || fallback.empty();
       default:
@@ -321,7 +470,8 @@ struct DateTextNodeState {
 
   bool same_props(const DateTextNodeState &o) const noexcept {
     return start_epoch_s == o.start_epoch_s && target_epoch_s == o.target_epoch_s &&
-           mode == o.mode && fallback == o.fallback &&
+           mode == o.mode && relative_style == o.relative_style && fallback == o.fallback &&
+           time_zone == o.time_zone && locale == o.locale &&
            std::memcmp(&font_size, &o.font_size, sizeof(float)) == 0 &&
            font_weight == o.font_weight && italic == o.italic &&
            text_align == o.text_align && color_rgba == o.color_rgba;
@@ -356,7 +506,19 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
                      bool full) override {
     (void)binder;
     (void)resources;
-    ticker_.set_invalidate(invalidate_node);
+    if (invalidate_node != nil) {
+      NvAppleInvalidateNode raw_cb = [invalidate_node copy];
+      ticker_.set_invalidate(^(uint32_t nid) {
+        // Compute expiration and disarm BEFORE invoking `raw_cb(nid)`, which may tear down the host.
+        const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
+        const auto it = nodes_.find(nid);
+        if (it == nodes_.end() || !it->second.is_time_varying(now_s)) {
+          ticker_.erase(nid);
+          ticker_.sync(!fixed_now_s_.has_value());
+        }
+        raw_cb(nid);
+      });
+    }
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
     if (full) prune_inactive(scene);
     for (const uint32_t nid : detached_owners) {
@@ -378,14 +540,18 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
       next.start_epoch_s = row.i64(NV_TABLE_DATE_TEXT_START_EPOCH_S);
       next.target_epoch_s = row.i64(NV_TABLE_DATE_TEXT_TARGET_EPOCH_S);
       next.mode = row.bits(NV_TABLE_DATE_TEXT_MODE);
+      next.relative_style = row.bits(NV_TABLE_DATE_TEXT_RELATIVE_STYLE);
       next.fallback = std::string(row.str(NV_TABLE_DATE_TEXT_FALLBACK, scene));
+      next.time_zone = std::string(row.str(NV_TABLE_DATE_TEXT_TIME_ZONE, scene));
+      next.locale = std::string(row.str(NV_TABLE_DATE_TEXT_LOCALE, scene));
       next.font_size = style.font_size;
       next.font_weight = style.font_weight;
       next.italic = style.font_style != NV_FONT_STYLE_NORMAL;
       next.text_align = style.text_align;
       next.color_rgba = style.color;
 
-      ticker_.set_live(nid, next.is_time_varying());
+      const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
+      ticker_.set_live(nid, next.is_time_varying(now_s));
 
       auto it = nodes_.find(nid);
       if (it == nodes_.end()) {
@@ -395,7 +561,10 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
         it->second.start_epoch_s = next.start_epoch_s;
         it->second.target_epoch_s = next.target_epoch_s;
         it->second.mode = next.mode;
+        it->second.relative_style = next.relative_style;
         it->second.fallback = std::move(next.fallback);
+        it->second.time_zone = std::move(next.time_zone);
+        it->second.locale = std::move(next.locale);
         it->second.font_size = next.font_size;
         it->second.font_weight = next.font_weight;
         it->second.italic = next.italic;
@@ -417,9 +586,10 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
     if (it == nodes_.end()) return;
     const auto &st = it->second;
     const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
-    char stack_buf[64];
-    const std::string_view text =
-        format_date_text_into(st.start_epoch_s, st.target_epoch_s, st.mode, st.fallback, now_s, stack_buf, sizeof(stack_buf));
+    char stack_buf[128];
+    const std::string_view text = format_date_text_into(
+        st.start_epoch_s, st.target_epoch_s, st.mode, st.relative_style, st.time_zone, st.locale,
+        st.fallback, now_s, stack_buf, sizeof(stack_buf));
     if (text.empty()) return;
     const CGFloat fs = (std::isfinite(st.font_size) && st.font_size > 0.0f) ? static_cast<CGFloat>(st.font_size) : 16.0;
     if (st.cached_line.ensure(text, fs, st.font_weight, st.italic, st.color_rgba)) {
@@ -451,8 +621,9 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
 
 std::string format_date_text(int64_t start_epoch_s, int64_t target_epoch_s, uint32_t mode,
                              std::string_view fallback, int64_t now_epoch_s) {
-  char buf[64];
-  return std::string(format_date_text_into(start_epoch_s, target_epoch_s, mode, fallback, now_epoch_s, buf, sizeof(buf)));
+  char buf[128];
+  return std::string(format_date_text_into(start_epoch_s, target_epoch_s, mode, NV_RELATIVE_TIMESTAMP_STYLE_COMPACT,
+                                           {}, {}, fallback, now_epoch_s, buf, sizeof(buf)));
 }
 
 bool render_date_text_to_cgcontext(CGContextRef ctx, CGRect bounds, std::string_view text, float font_size,

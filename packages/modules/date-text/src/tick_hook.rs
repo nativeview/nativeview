@@ -9,7 +9,8 @@
 use nativeview_engine::{FrameTickHook, TickDemand, WallClock};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 
-use crate::{DateText, DateTextMode, StackTextBuf};
+use crate::tz::{local_midnight_epoch_s, local_unix_days, zoned_civil_components};
+use crate::{DateText, DateTextMode, RelativeTimestampStyle, StackTextBuf};
 
 /// Computes the exact millisecond delay until the formatted string of one [`DateText`] row next
 /// changes at `wall_ms` (Unix epoch milliseconds), or `None` when static/expired/inverted.
@@ -18,6 +19,28 @@ pub fn next_date_text_change_ms(
     start_epoch_s: i64,
     target_epoch_s: i64,
     mode: DateTextMode,
+    fallback_empty: bool,
+    wall_ms: i64,
+) -> Option<u32> {
+    next_date_text_change_ms_with_options(
+        start_epoch_s,
+        target_epoch_s,
+        mode,
+        RelativeTimestampStyle::Compact,
+        "",
+        fallback_empty,
+        wall_ms,
+    )
+}
+
+/// Computes the exact millisecond delay until the formatted string of one [`DateText`] row next
+/// changes at `wall_ms`, accounting for [`RelativeTimestampStyle::Natural`] and `time_zone`.
+pub fn next_date_text_change_ms_with_options(
+    start_epoch_s: i64,
+    target_epoch_s: i64,
+    mode: DateTextMode,
+    relative_style: RelativeTimestampStyle,
+    time_zone: &str,
     fallback_empty: bool,
     wall_ms: i64,
 ) -> Option<u32> {
@@ -32,7 +55,6 @@ pub fn next_date_text_change_ms(
                 1
             } else if start_epoch_s != 0 {
                 if now_s < start_epoch_s {
-                    // Output stays `0:00` until `now_s == start_epoch_s + 1`.
                     (i128::from(start_epoch_s) - i128::from(now_s) + 1) as u128
                 } else {
                     1
@@ -49,12 +71,91 @@ pub fn next_date_text_change_ms(
                 return None;
             }
             if start_epoch_s != 0 && now_s < start_epoch_s {
-                // Clamped to `target - start` until `now_s == start_epoch_s + 1` (or `target` if sooner).
                 let start_step = i128::from(start_epoch_s) + 1;
                 let first_change_s = start_step.min(i128::from(target_epoch_s));
                 (first_change_s - i128::from(now_s)).max(1) as u128
             } else {
                 1
+            }
+        }
+        DateTextMode::Relative if relative_style == RelativeTimestampStyle::Natural => {
+            if target_epoch_s == 0 && !fallback_empty {
+                return None;
+            }
+            let diff = i128::from(target_epoch_s) - i128::from(now_s);
+            let abs = diff.unsigned_abs();
+            let next_local_midnight = |now_s: i64| -> u128 {
+                let (ny, nm, nd, _, _, _) = zoned_civil_components(now_s, time_zone);
+                let tomorrow_days = crate::tz::epoch_from_utc_ymd_hms_i128(i128::from(ny), nm, nd, 0, 0, 0)
+                    .div_euclid(86_400)
+                    + 1;
+                let (ty, tm, td, _, _, _) = crate::utc_components(
+                    (tomorrow_days * 86_400).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+                );
+                let mid = local_midnight_epoch_s(ty, tm, td, time_zone);
+                (mid - i128::from(now_s)).max(1) as u128
+            };
+            let next_local_new_year = |now_s: i64| -> u128 {
+                let (ny, _, _, _, _, _) = zoned_civil_components(now_s, time_zone);
+                let mid = local_midnight_epoch_s(ny.saturating_add(1), 1, 1, time_zone);
+                (mid - i128::from(now_s)).max(1) as u128
+            };
+
+            if abs < 60 {
+                // `just now` spans `target - 59 ..= target + 59`: flips to `1m ago` at `target + 60`.
+                (i128::from(target_epoch_s) + 60 - i128::from(now_s)).max(1) as u128
+            } else if abs < 3_600 {
+                if diff > 0 {
+                    // Future minutes: `in 1m` (`60..119`) flips to `just now` at `59`, `in 2m` at `119`.
+                    (abs % 60) + 1
+                } else {
+                    // Past minutes: `1m ago` (`60..119`) flips to `2m ago` at `120`; `59m ago` flips at `3600`.
+                    60 - (abs % 60)
+                }
+            } else {
+                let t_day = local_unix_days(target_epoch_s, time_zone);
+                let n_day = local_unix_days(now_s, time_zone);
+                let day_diff = t_day - n_day;
+                if day_diff == 0 {
+                    let hour_step = if diff > 0 {
+                        (abs % 3_600) + 1
+                    } else {
+                        3_600 - (abs % 3_600)
+                    };
+                    hour_step.min(next_local_midnight(now_s))
+                } else if day_diff == -1 {
+                    // `yesterday` flips to calendar date (`Mar 3`) at next local midnight.
+                    next_local_midnight(now_s)
+                } else if day_diff == 1 {
+                    // `tomorrow` flips at local midnight (to `in Xh`) OR at `target - 3599` (to `in 59m`).
+                    let into_mins = (abs.saturating_sub(3_599)).max(1);
+                    next_local_midnight(now_s).min(into_mins)
+                } else if day_diff > 1 {
+                    // Future date (`>= 2` days): flips at local New Year if year differs (e.g. `Jan 3, 2027` -> `Jan 3`)
+                    // OR at midnight when entering `tomorrow` (`t_day - 1`).
+                    let (ty, tm, td, _, _, _) = zoned_civil_components(target_epoch_s, time_zone);
+                    let (ny, _, _, _, _, _) = zoned_civil_components(now_s, time_zone);
+                    let prev_day_days = crate::tz::epoch_from_utc_ymd_hms_i128(i128::from(ty), tm, td, 0, 0, 0)
+                        .div_euclid(86_400)
+                        - 1;
+                    let (py, pm, pd, _, _, _) = crate::utc_components(
+                        (prev_day_days * 86_400).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+                    );
+                    let to_tomorrow = (local_midnight_epoch_s(py, pm, pd, time_zone) - i128::from(now_s)).max(1) as u128;
+                    if ty != ny {
+                        to_tomorrow.min(next_local_new_year(now_s))
+                    } else {
+                        to_tomorrow
+                    }
+                } else {
+                    // Past date (`<= -2` days): flips once at next local New Year if same year; else static forever!
+                    let (ty, _, _, _, _, _) = zoned_civil_components(target_epoch_s, time_zone);
+                    let (ny, _, _, _, _, _) = zoned_civil_components(now_s, time_zone);
+                    if ty != ny {
+                        return None;
+                    }
+                    next_local_new_year(now_s)
+                }
             }
         }
         DateTextMode::Relative | DateTextMode::Offset => {
@@ -206,10 +307,12 @@ impl FrameTickHook for DateTextTickHook {
                 let Some(row) = tx.store().try_row::<DateText>(id) else {
                     continue;
                 };
-                let next_ms = next_date_text_change_ms(
+                let next_ms = next_date_text_change_ms_with_options(
                     row.start_epoch_s(),
                     row.target_epoch_s(),
                     row.mode(),
+                    row.relative_style(),
+                    row.time_zone(),
                     row.fallback().is_empty(),
                     wall_ms,
                 );
@@ -318,11 +421,25 @@ mod tests {
             let b = tx.create();
             tx.set_children(NodeId::ROOT, &[a, b]);
             DateTextValue {
-                start_epoch_s: 0, target_epoch_s: 1_700_000_000, mode: DateTextMode::Date, fallback: String::new(),
-            }.write(&mut tx, a);
+                start_epoch_s: 0,
+                target_epoch_s: 1_700_000_000,
+                mode: DateTextMode::Date,
+                relative_style: RelativeTimestampStyle::Compact,
+                fallback: String::new(),
+                time_zone: String::new(),
+                locale: String::new(),
+            }
+            .write(&mut tx, a);
             DateTextValue {
-                start_epoch_s: 1_200, target_epoch_s: 1_100, mode: DateTextMode::BoundedCountdown, fallback: String::new(),
-            }.write(&mut tx, b);
+                start_epoch_s: 1_200,
+                target_epoch_s: 1_100,
+                mode: DateTextMode::BoundedCountdown,
+                relative_style: RelativeTimestampStyle::Compact,
+                fallback: String::new(),
+                time_zone: String::new(),
+                locale: String::new(),
+            }
+            .write(&mut tx, b);
             tx.commit_into(&mut changes);
             (a, b)
         };
@@ -354,14 +471,35 @@ mod tests {
             let u = tx.create();
             tx.set_children(NodeId::ROOT, &[static_node, f, r, u]);
             DateTextValue {
-                start_epoch_s: 1_000, target_epoch_s: 1_002, mode: DateTextMode::BoundedCountdown, fallback: "0:00".to_owned(),
-            }.write(&mut tx, f);
+                start_epoch_s: 1_000,
+                target_epoch_s: 1_002,
+                mode: DateTextMode::BoundedCountdown,
+                relative_style: RelativeTimestampStyle::Compact,
+                fallback: "0:00".to_owned(),
+                time_zone: String::new(),
+                locale: String::new(),
+            }
+            .write(&mut tx, f);
             DateTextValue {
-                start_epoch_s: 0, target_epoch_s: 1_000 - 3_600, mode: DateTextMode::Relative, fallback: String::new(),
-            }.write(&mut tx, r);
+                start_epoch_s: 0,
+                target_epoch_s: 1_000 - 3_600,
+                mode: DateTextMode::Relative,
+                relative_style: RelativeTimestampStyle::Compact,
+                fallback: String::new(),
+                time_zone: String::new(),
+                locale: String::new(),
+            }
+            .write(&mut tx, r);
             DateTextValue {
-                start_epoch_s: 1_050, target_epoch_s: 0, mode: DateTextMode::Timer, fallback: String::new(),
-            }.write(&mut tx, u);
+                start_epoch_s: 1_050,
+                target_epoch_s: 0,
+                mode: DateTextMode::Timer,
+                relative_style: RelativeTimestampStyle::Compact,
+                fallback: String::new(),
+                time_zone: String::new(),
+                locale: String::new(),
+            }
+            .write(&mut tx, u);
             tx.commit_into(&mut changes);
             (f, r, u)
         };
@@ -406,5 +544,67 @@ mod tests {
             }
         });
         assert_eq!(allocs, 0, "DateTextTickHook steady-state tick must allocate 0 bytes");
+    }
+
+    #[test]
+    fn natural_relative_boundary_scheduling_matches_every_transition_and_idles_past_year() {
+        // 2026-06-15T12:00:00Z = 1_781_524_800
+        let now_s = 1_781_524_800i64;
+        for delta in [0i64, 30, 59, 60, 120, 3_599, 3_600, 7_200, 10 * 3_600] {
+            for sign in [-1i64, 1i64] {
+                if delta == 0 && sign == 1 {
+                    continue;
+                }
+                let target = now_s + sign * delta;
+                let delay_ms = next_date_text_change_ms_with_options(
+                    0,
+                    target,
+                    DateTextMode::Relative,
+                    RelativeTimestampStyle::Natural,
+                    "UTC",
+                    true,
+                    now_s * 1_000,
+                )
+                .expect("must have boundary");
+                let secs = i64::from(delay_ms / 1_000);
+                let mut base = String::new();
+                let mut before = String::new();
+                let mut after = String::new();
+                DateText::format_into_with_options(
+                    0, target, DateTextMode::Relative, RelativeTimestampStyle::Natural, "UTC", "en-US", "", now_s, &mut base,
+                );
+                DateText::format_into_with_options(
+                    0, target, DateTextMode::Relative, RelativeTimestampStyle::Natural, "UTC", "en-US", "", now_s + secs - 1, &mut before,
+                );
+                DateText::format_into_with_options(
+                    0, target, DateTextMode::Relative, RelativeTimestampStyle::Natural, "UTC", "en-US", "", now_s + secs, &mut after,
+                );
+                assert_eq!(base, before, "changed early for delta={delta} sign={sign}: {base} vs {before}");
+                assert_ne!(base, after, "did not change at boundary for delta={delta} sign={sign}: {base} vs {after}");
+            }
+        }
+
+        // Future calendar New Year boundary: 2026-12-31T23:59:00Z -> 2027-01-03T12:00:00Z
+        // flips from "Jan 3, 2027" to "Jan 3" in exactly 60s!
+        let nye = crate::tz::epoch_from_utc_ymd_hms_i128(2026, 12, 31, 23, 59, 0) as i64;
+        let jan3 = crate::tz::epoch_from_utc_ymd_hms_i128(2027, 1, 3, 12, 0, 0) as i64;
+        let nye_delay = next_date_text_change_ms_with_options(
+            0, jan3, DateTextMode::Relative, RelativeTimestampStyle::Natural, "UTC", true, nye * 1_000,
+        );
+        assert_eq!(nye_delay, Some(60_000), "future New Year must wake at midnight");
+
+        // Past-year calendar date never changes again -> None (0% CPU idle).
+        assert_eq!(
+            next_date_text_change_ms_with_options(
+                0,
+                now_s - 400 * 86_400,
+                DateTextMode::Relative,
+                RelativeTimestampStyle::Natural,
+                "UTC",
+                true,
+                now_s * 1_000,
+            ),
+            None
+        );
     }
 }

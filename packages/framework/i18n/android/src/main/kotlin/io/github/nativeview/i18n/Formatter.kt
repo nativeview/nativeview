@@ -1,6 +1,8 @@
 package io.github.nativeview.i18n
 
 import android.icu.math.BigDecimal
+import android.icu.text.Collator
+import android.icu.text.CompactDecimalFormat
 import android.icu.text.DateFormat
 import android.icu.text.DateTimePatternGenerator
 import android.icu.text.DecimalFormatSymbols
@@ -63,6 +65,110 @@ object AndroidIcuFormatter {
     /** Returns the active Android OS default locale as a BCP-47 language tag. */
     @JvmStatic
     fun systemLocale(): String = ULocale.getDefault().toLanguageTag()
+
+    /** Returns the active Android OS default IANA timezone identifier (e.g. `"Europe/Berlin"`). */
+    @JvmStatic
+    fun systemTimeZone(): String = TimeZone.getDefault().id
+
+    /** Returns all available IANA timezone identifiers known to `android.icu.util.TimeZone` joined by `\n`. */
+    @JvmStatic
+    fun listTimeZonesJoined(): String = TimeZone.getAvailableIDs().joinToString("\n")
+
+    /** Resolves an IANA ID or fixed offset (`+05:30` -> `GMT+05:30`), rejecting ICU's `"Etc/Unknown"` fallback. */
+    private fun resolveTimeZone(timeZoneId: String): TimeZone? {
+        val trimmed = timeZoneId.trim()
+        if (trimmed.isEmpty()) return null
+        val icuId = if (trimmed.startsWith("+") || trimmed.startsWith("-")) "GMT$trimmed" else trimmed
+        val tz = TimeZone.getTimeZone(icuId)
+        if (tz.id == TimeZone.UNKNOWN_ZONE_ID && !trimmed.equals("Etc/Unknown", ignoreCase = true)) {
+            return null
+        }
+        return tz
+    }
+
+    /** Returns `offset_secs\x1fis_dst_01\x1fabbr` for [timeZoneId] at [epochMs], or `null` if unknown. */
+    @JvmStatic
+    fun timeZoneOffset(timeZoneId: String, epochMs: Long): String? {
+        val tz = resolveTimeZone(timeZoneId) ?: return null
+        val offsets = IntArray(2)
+        tz.getOffset(epochMs, false, offsets)
+        val totalSecs = (offsets[0] + offsets[1]) / 1000
+        val isDst = if (offsets[1] != 0) "1" else "0"
+        val abbr = tz.getDisplayName(offsets[1] != 0, TimeZone.SHORT, ULocale.US)
+        return "$totalSecs$FIELD_SEP$isDst$FIELD_SEP$abbr"
+    }
+
+    /** Returns all available IANA timezone identifiers known to `android.icu.util.TimeZone`. */
+    @JvmStatic
+    fun listTimeZones(): Array<String> = TimeZone.getAvailableIDs()
+
+    /**
+     * Formats [epochMs] in IANA timezone [timeZoneId] (`dateStyle`/`timeStyle`: `-1 = None`,
+     * `0 = Short`, `1 = Medium`, `2 = Long`), optionally appending the short timezone name.
+     */
+    @JvmStatic
+    fun formatZonedDateTime(
+        localeTag: String,
+        epochMs: Long,
+        timeZoneId: String,
+        dateStyle: Int,
+        timeStyle: Int,
+        showTimeZone: Boolean
+    ): String? {
+        val tz = resolveTimeZone(timeZoneId) ?: return null
+        val uLocale = caches.get()!!.locale(localeTag)
+        val mapStyle = { s: Int ->
+            when (s) {
+                0 -> DateFormat.SHORT
+                1 -> DateFormat.MEDIUM
+                2 -> DateFormat.LONG
+                else -> -1
+            }
+        }
+        val ds = mapStyle(dateStyle)
+        val ts = mapStyle(timeStyle)
+        val fmt: DateFormat = when {
+            ds >= 0 && ts >= 0 -> DateFormat.getDateTimeInstance(ds, ts, uLocale)
+            ds >= 0 -> DateFormat.getDateInstance(ds, uLocale)
+            ts >= 0 -> DateFormat.getTimeInstance(ts, uLocale)
+            else -> DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM, uLocale)
+        }
+        fmt.timeZone = tz
+        val date = Date(epochMs)
+        val base = fmt.format(date)
+        return if (showTimeZone) "$base ${tz.getDisplayName(tz.inDaylightTime(date), TimeZone.SHORT, uLocale)}" else base
+    }
+
+    /** Formats [epochMs] in [timeZoneId] using a UTS #35 custom [skeleton] (e.g. `"yMMMd"`, `"EEE, MMM d"`). */
+    @JvmStatic
+    fun formatDateTimeSkeleton(localeTag: String, epochMs: Long, timeZoneId: String, skeleton: String): String? {
+        val tz = resolveTimeZone(timeZoneId) ?: return null
+        val uLocale = caches.get()!!.locale(localeTag)
+        val pattern = DateTimePatternGenerator.getInstance(uLocale).getBestPattern(skeleton)
+        val fmt = SimpleDateFormat(pattern, uLocale)
+        fmt.timeZone = tz
+        return fmt.format(Date(epochMs))
+    }
+
+    /** Formats [value] in compact decimal notation (`longStyle = false` -> short `"1.2K"`, `true` -> `"1.2 thousand"`). */
+    @JvmStatic
+    fun formatCompactNumber(localeTag: String, value: Double, longStyle: Boolean): String {
+        val uLocale = caches.get()!!.locale(localeTag)
+        val style = if (longStyle) CompactDecimalFormat.CompactStyle.LONG else CompactDecimalFormat.CompactStyle.SHORT
+        return CompactDecimalFormat.getInstance(uLocale, style).format(if (value == 0.0) 0.0 else value)
+    }
+
+    /** Compares [a] and [b] using `android.icu.text.Collator` (`sensitivity`: `0=Base, 1=Accent, 2=Case, 3=Variant`). */
+    @JvmStatic
+    fun compareLocalized(localeTag: String, a: String, b: String, sensitivity: Int): Int {
+        val col = Collator.getInstance(caches.get()!!.locale(localeTag))
+        col.strength = when (sensitivity) {
+            0 -> Collator.PRIMARY
+            1 -> Collator.SECONDARY
+            else -> Collator.TERTIARY
+        }
+        return col.compare(a, b).coerceIn(-1, 1)
+    }
 
     /**
      * Evaluates CLDR plural category for `value`:

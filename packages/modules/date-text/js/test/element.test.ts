@@ -6,6 +6,7 @@ import {
   applyNvDateTextProps,
   createNvDateText,
   formatDateText,
+  formatDateTextTooltip,
   formatIso8601Utc,
   isDateTextTimeVarying,
   utcComponents,
@@ -94,6 +95,49 @@ test('formatDateText and utcComponents match Rust nativeview-date-text across al
   });
   assert.equal(isDateTextTimeVarying({ targetEpochS: 1_709_215_509, mode: 'date' }), false);
   assert.equal(isDateTextTimeVarying({ targetEpochS: 1095, mode: 'bounded-countdown' }), true);
+
+  // Natural relative timestamps, timezone formatting, and exact local + UTC hover tooltips.
+  const now = 1_781_526_600; // 2026-06-15T12:30:00Z
+  assert.equal(
+    formatDateText({ targetEpochS: now, mode: 'relative', relativeStyle: 'natural', nowEpochS: now }),
+    'just now',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now - 45, mode: 'relative', relativeStyle: 'natural', nowEpochS: now }),
+    'just now',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now - 240, mode: 'relative', relativeStyle: 'natural', nowEpochS: now }),
+    '4m ago',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now + 300, mode: 'relative', relativeStyle: 'natural', nowEpochS: now }),
+    'in 5m',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now - 18 * 3_600, mode: 'relative', relativeStyle: 'natural', timeZone: 'UTC', nowEpochS: now }),
+    'yesterday',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now + 18 * 3_600, mode: 'relative', relativeStyle: 'natural', timeZone: 'UTC', nowEpochS: now }),
+    'tomorrow',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now - 90 * 86_400, mode: 'relative', relativeStyle: 'natural', timeZone: 'UTC', nowEpochS: now }),
+    'Mar 17',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: now - 400 * 86_400, mode: 'relative', relativeStyle: 'natural', timeZone: 'UTC', nowEpochS: now }),
+    'May 11, 2025',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: 1_709_249_400, mode: 'date', timeZone: 'Europe/Berlin' }),
+    '2024-03-01',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: 1_709_249_400, mode: 'time', timeZone: 'Europe/Berlin' }),
+    '00:30',
+  );
 });
 
 test('NvDateTextElement renders semantic <time> and supports epoch-ms and React wrapper', () => {
@@ -154,4 +198,45 @@ test('NvDateTextElement renders semantic <time> and supports epoch-ms and React 
       (globalThis as unknown as { document: unknown }).document = prevDoc;
     }
   }
+});
+
+test('BCE era preservation for 0001-01-01T00:00:00Z across Etc/GMT+2 and Etc/GMT-2', () => {
+  // 0001-01-01T00:00:00Z = -62_135_596_800n
+  // In Etc/GMT+2 (UTC-2): local time is 0000-12-31 22:00:00 (astronomical year 0 = 1 BC).
+  // In Etc/GMT-2 (UTC+2): local time is 0001-01-01 02:00:00 (year 1 AD/CE).
+  const ceStartUtc = -62_135_596_800n;
+  const nowModern = 1_781_526_600n;
+
+  assert.equal(
+    formatDateText({ targetEpochS: ceStartUtc, mode: 'date', timeZone: 'Etc/GMT+2', nowEpochS: nowModern }),
+    '0000-12-31',
+  );
+  assert.equal(
+    formatDateText({ targetEpochS: ceStartUtc, mode: 'date', timeZone: 'Etc/GMT-2', nowEpochS: nowModern }),
+    '0001-01-01',
+  );
+
+  const natBce = formatDateText({
+    targetEpochS: ceStartUtc,
+    mode: 'relative',
+    relativeStyle: 'natural',
+    timeZone: 'Etc/GMT+2',
+    locale: 'en-US',
+    nowEpochS: nowModern,
+  });
+  const natCe = formatDateText({
+    targetEpochS: ceStartUtc,
+    mode: 'relative',
+    relativeStyle: 'natural',
+    timeZone: 'Etc/GMT-2',
+    locale: 'en-US',
+    nowEpochS: nowModern,
+  });
+  assert.match(natBce, /Dec 31, 1 BC/, `expected BC era for local year 0, got: ${natBce}`);
+  assert.ok(!/BC/.test(natCe), `expected CE date without BC era, got: ${natCe}`);
+
+  const tipBce = formatDateTextTooltip(ceStartUtc, 'Etc/GMT+2', 'en-US');
+  const tipCe = formatDateTextTooltip(ceStartUtc, 'Etc/GMT-2', 'en-US');
+  assert.match(tipBce, /Dec 31, 1 BC.*22:00:00/, `expected BC tooltip for Etc/GMT+2, got: ${tipBce}`);
+  assert.ok(!/BC/.test(tipCe), `expected CE tooltip for Etc/GMT-2, got: ${tipCe}`);
 });

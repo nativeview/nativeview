@@ -30,9 +30,10 @@ bool paint_date_text_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush
   const float h = bounds.bottom - bounds.top;
   if (!(w > 0.0f && h > 0.0f)) return false;
 
-  char buf[64]{};
-  const std::string_view text = date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode,
-                                                        entry.fallback, now_epoch_s, buf);
+  char buf[128]{};
+  const std::string_view text =
+      date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode, entry.relative_style,
+                              entry.time_zone, entry.locale, entry.fallback, now_epoch_s, buf);
   if (text.empty()) return false;
   const std::wstring wide = host::utf8_to_wstring_lossy(text);
   if (wide.empty()) return false;

@@ -27,6 +27,10 @@ DateTextWidget::~DateTextWidget() {
 void DateTextWidget::set_entry(const date_text::DateTextEntry& entry) {
   if (entry_ == entry) return;
   entry_ = entry;
+  if (area_ != nullptr) {
+    const std::string tip = entry_.format_tooltip();
+    gtk_widget_set_tooltip_text(area_, tip.empty() ? nullptr : tip.c_str());
+  }
   sync_timer();
   if (area_ != nullptr) gtk_widget_queue_draw(area_);
 }
@@ -39,13 +43,11 @@ void DateTextWidget::set_fixed_now_epoch_s(std::optional<int64_t> epoch_s) {
 }
 
 void DateTextWidget::sync_timer() {
-  const bool should_tick = area_ != nullptr && !fixed_now_epoch_s_.has_value() && entry_.is_time_varying();
-  if (should_tick) {
-    if (tick_source_ == 0u) {
-      tick_source_ = g_timeout_add_seconds(1u, &DateTextWidget::on_tick, this);
-    }
-  } else {
-    stop_timer();
+  stop_timer();
+  if (area_ == nullptr || fixed_now_epoch_s_.has_value()) return;
+  if (const auto delay_ms = entry_.next_change_delay_ms()) {
+    const guint clamped = static_cast<guint>(std::min<uint64_t>(*delay_ms, 86400000u));
+    tick_source_ = g_timeout_add(clamped < 1u ? 1u : clamped, &DateTextWidget::on_tick, this);
   }
 }
 
@@ -65,13 +67,14 @@ void DateTextWidget::on_draw(GtkDrawingArea*, cairo_t* cr, int width, int height
 
 gboolean DateTextWidget::on_tick(gpointer data) {
   auto* self = static_cast<DateTextWidget*>(data);
-  if (self == nullptr || self->area_ == nullptr || self->fixed_now_epoch_s_.has_value() ||
-      !self->entry_.is_time_varying()) {
-    if (self != nullptr) self->tick_source_ = 0u;
-    return G_SOURCE_REMOVE;
+  if (self == nullptr) return G_SOURCE_REMOVE;
+  self->tick_source_ = 0u;
+  if (self->area_ != nullptr && !self->fixed_now_epoch_s_.has_value()) {
+    // Always repaint the transitioned value first (e.g. `0:00` or year roll-over) before disarming.
+    gtk_widget_queue_draw(self->area_);
+    self->sync_timer();
   }
-  gtk_widget_queue_draw(self->area_);
-  return G_SOURCE_CONTINUE;
+  return G_SOURCE_REMOVE;
 }
 
 void DateTextWidget::on_destroy(GtkWidget*, gpointer data) {

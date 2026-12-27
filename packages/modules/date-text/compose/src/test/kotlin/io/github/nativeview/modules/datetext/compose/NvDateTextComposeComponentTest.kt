@@ -177,6 +177,9 @@ class NvDateTextComposeComponentTest {
         nowMs += 1L
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
         assertEquals(1L, painter.tickState.longValue)
+        // Standalone CanvasDrawScope tests do not run Compose's draw invalidation automatically;
+        // trigger the redraw that `tickState` invalidates so the painter rearms its next deadline.
+        drawSnap(liveSnap)
         assertTrue("rescheduled for next second", painter.scheduled)
 
         // Switching to static DATE pauses scheduling.

@@ -1,10 +1,12 @@
 //! Live date, countdown, stopwatch, and relative-time text nodes for **Native View Engine**.
 //!
 //! `nativeview-date-text` defines the sparse [`DateText`] (`nv.date_text`) table, [`DateTextMode`]
-//! formatting styles, stack-allocated [`StackTextBuf`] / [`DateText::format_into`] formatters,
-//! UTC calendar helpers ([`utc_components`], [`write_iso8601_utc`]), and [`DateTextTickHook`] — a
-//! boundary-exact `FrameTickHook` that idles at 0% CPU between displayed ticks and wakes only on
-//! the exact millisecond a visible string changes.
+//! and [`RelativeTimestampStyle`] formatting styles, stack-allocated [`StackTextBuf`] /
+//! [`DateText::format_into`] / [`DateText::format_into_with_options`] /
+//! [`DateText::format_tooltip_into`] formatters, timezone & calendar helpers ([`utc_components`],
+//! [`zoned_components`], [`resolve_time_zone_offset`], [`write_iso8601_utc`]), and
+//! [`DateTextTickHook`] — a boundary-exact `FrameTickHook` that idles at 0% CPU between displayed
+//! ticks and wakes only on the exact millisecond a visible string changes.
 //!
 //! Most applications access this capability via the [`nativeview`](https://crates.io/crates/nativeview)
 //! umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
@@ -47,14 +49,28 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod natural;
 mod tick_hook;
+mod tz;
+#[cfg(unix)]
+mod tz_unix;
 
-pub use tick_hook::{DateTextTickHook, next_date_text_change_ms};
+pub use natural::{format_natural_relative_into, format_tooltip_into, just_now_label};
+pub use tick_hook::{
+    DateTextTickHook, next_date_text_change_ms, next_date_text_change_ms_with_options,
+};
+#[cfg(target_arch = "wasm32")]
+pub use tz::{WasmTimeZoneResolver, register_wasm_time_zone_resolver};
+pub use tz::{
+    ResolvedOffset, classify_intl_dst, is_utc_time_zone, parse_fixed_offset,
+    resolve_time_zone_offset, zoned_components,
+};
 
 use nativeview_store::{NvTable, Str, WordEnum};
 
-/// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nativeview-date-text-web` and
-/// `nativeview-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
+/// Stack-allocated 128-byte UTF-8 scratch buffer shared by `nativeview-date-text-web`,
+/// `nativeview-date-text-skia`, and `nativeview-date-text-tui` for zero-heap-allocation
+/// date, timer, natural relative, tooltip, and ISO-8601 formatting.
 ///
 /// # Examples
 ///
@@ -67,7 +83,7 @@ use nativeview_store::{NvTable, Str, WordEnum};
 /// assert_eq!(buf.as_str(), "1:05");
 /// ```
 pub struct StackTextBuf {
-    bytes: [u8; 64],
+    bytes: [u8; 128],
     len: usize,
 }
 
@@ -83,7 +99,7 @@ impl StackTextBuf {
     #[inline]
     pub const fn new() -> Self {
         Self {
-            bytes: [0; 64],
+            bytes: [0; 128],
             len: 0,
         }
     }
@@ -92,6 +108,18 @@ impl StackTextBuf {
     #[inline]
     pub fn clear(&mut self) {
         self.len = 0;
+    }
+
+    /// Returns the number of UTF-8 bytes currently written.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Returns `true` when no bytes have been written to the buffer.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// Returns the written UTF-8 contents.
@@ -129,11 +157,11 @@ pub enum DateTextMode {
     Timer = 0,
     /// Countdown clamped strictly to `0:00` once `now_epoch_s >= target_epoch_s`.
     BoundedCountdown = 1,
-    /// Unsigned human-readable relative duration (`45s`, `5m`, `2h 15m`, `3d`).
+    /// Relative duration (`Compact`: `45s`, `5m`, `2h 15m`, `3d`; `Natural`: `just now`, `4m ago`, `2h ago`, `yesterday`, `Mar 15`).
     Relative = 2,
-    /// UTC wall-clock time (`HH:MM`).
+    /// Wall-clock time (`HH:MM`) in `time_zone` (UTC when unset).
     Time = 3,
-    /// UTC calendar date (`YYYY-MM-DD`).
+    /// Calendar date (`YYYY-MM-DD`) in `time_zone` (UTC when unset).
     Date = 4,
     /// Signed relative offset (`+5m`, `-2h`, `now`).
     Offset = 5,
@@ -150,6 +178,32 @@ impl DateTextMode {
             Self::Time => "time",
             Self::Date => "date",
             Self::Offset => "offset",
+        }
+    }
+}
+
+/// Presentation style for [`DateTextMode::Relative`] timestamps.
+///
+/// Wire discriminants `0..=1` are mirrored into foreign host headers via `nv codegen abi`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum RelativeTimestampStyle {
+    /// Compact unsigned duration (`45s`, `5m`, `2h 15m`, `3d`).
+    #[default]
+    Compact = 0,
+    /// Natural localized progression: `<60s` `"just now"`, minutes (`"4m ago"`), same-day hours
+    /// (`"2h ago"`), local calendar-day `"yesterday"` / `"tomorrow"`, then `"Mar 3"` (same year)
+    /// or `"Mar 3, 2025"` (other years).
+    Natural = 1,
+}
+
+impl RelativeTimestampStyle {
+    /// Stable kebab-case style token used in DOM data attributes.
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Natural => "natural",
         }
     }
 }
@@ -193,9 +247,18 @@ pub struct DateText {
     /// Formatting mode selecting timer, countdown, relative, offset, time, or date display.
     #[effect(paint)]
     pub mode: DateTextMode,
+    /// Relative formatting style (`Compact` default or `Natural` human-readable progression).
+    #[effect(paint)]
+    pub relative_style: RelativeTimestampStyle,
     /// Verbatim fallback text rendered when the mode's required epoch anchor(s) are unset (`0`).
     #[effect(paint)]
     pub fallback: Str,
+    /// Optional IANA timezone (`"Europe/Berlin"`), fixed offset (`"+02:00"`), `"local"`, or empty (UTC).
+    #[effect(paint)]
+    pub time_zone: Str,
+    /// Optional BCP-47 locale tag (`"en-US"`, `"de-DE"`, `"ar-EG"`, ...); empty defaults to English.
+    #[effect(paint)]
+    pub locale: Str,
 }
 
 /// Converts Unix `epoch_s` into UTC `(year, month, day, hour, minute, second)` using Howard
@@ -242,7 +305,7 @@ pub fn write_iso8601_utc(epoch_s: i64, out: &mut impl core::fmt::Write) {
     } else {
         let _ = write!(
             out,
-            "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
+            "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z",
         );
     }
 }
@@ -293,10 +356,41 @@ fn write_compact_duration(total_secs: u128, out: &mut impl core::fmt::Write) {
 impl DateText {
     /// Deterministic pure-Rust formatter writing into any [`core::fmt::Write`] sink (zero heap
     /// allocations when writing to a stack buffer or pre-sized `String`).
+    ///
+    /// Uses UTC and [`RelativeTimestampStyle::Compact`]; see [`Self::format_into_with_options`]
+    /// for timezone, locale, and [`RelativeTimestampStyle::Natural`] formatting.
+    #[inline]
     pub fn format_into(
         start_epoch_s: i64,
         target_epoch_s: i64,
         mode: DateTextMode,
+        fallback: &str,
+        now_epoch_s: i64,
+        out: &mut impl core::fmt::Write,
+    ) {
+        Self::format_into_with_options(
+            start_epoch_s,
+            target_epoch_s,
+            mode,
+            RelativeTimestampStyle::Compact,
+            "",
+            "",
+            fallback,
+            now_epoch_s,
+            out,
+        );
+    }
+
+    /// Full pure-Rust formatter supporting [`RelativeTimestampStyle::Natural`], IANA/offset/local
+    /// `time_zone`, and BCP-47 `locale` with zero heap allocations on fixed/cached timezones.
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_into_with_options(
+        start_epoch_s: i64,
+        target_epoch_s: i64,
+        mode: DateTextMode,
+        relative_style: RelativeTimestampStyle,
+        time_zone: &str,
+        locale: &str,
         fallback: &str,
         now_epoch_s: i64,
         out: &mut impl core::fmt::Write,
@@ -337,8 +431,22 @@ impl DateText {
                     let _ = out.write_str(fallback);
                     return;
                 }
-                let delta = (i128::from(target_epoch_s) - i128::from(now_epoch_s)).unsigned_abs();
-                write_compact_duration(delta, out);
+                match relative_style {
+                    RelativeTimestampStyle::Compact => {
+                        let delta =
+                            (i128::from(target_epoch_s) - i128::from(now_epoch_s)).unsigned_abs();
+                        write_compact_duration(delta, out);
+                    }
+                    RelativeTimestampStyle::Natural => {
+                        format_natural_relative_into(
+                            target_epoch_s,
+                            now_epoch_s,
+                            time_zone,
+                            locale,
+                            out,
+                        );
+                    }
+                }
             }
             DateTextMode::Offset => {
                 if target_epoch_s == 0 && !fallback.is_empty() {
@@ -358,7 +466,7 @@ impl DateText {
                     let _ = out.write_str(fallback);
                     return;
                 }
-                let (_, _, _, hour, minute, _) = utc_components(target_epoch_s);
+                let (_, _, _, hour, minute, _) = tz::zoned_civil_components(target_epoch_s, time_zone);
                 let _ = write!(out, "{hour:02}:{minute:02}");
             }
             DateTextMode::Date => {
@@ -366,7 +474,7 @@ impl DateText {
                     let _ = out.write_str(fallback);
                     return;
                 }
-                let (year, month, day, _, _, _) = utc_components(target_epoch_s);
+                let (year, month, day, _, _, _) = tz::zoned_civil_components(target_epoch_s, time_zone);
                 if year < 0 {
                     let _ = write!(out, "-{:04}-{month:02}-{day:02}", year.unsigned_abs());
                 } else {
@@ -376,6 +484,16 @@ impl DateText {
         }
     }
 
+    /// Formats the hover tooltip displaying exact local time in `time_zone` and exact UTC time.
+    #[inline]
+    pub fn format_tooltip_into(
+        epoch_s: i64,
+        time_zone: &str,
+        locale: &str,
+        out: &mut impl core::fmt::Write,
+    ) {
+        format_tooltip_into(epoch_s, time_zone, locale, out);
+    }
 }
 
 impl DateTextRef<'_> {
@@ -415,7 +533,7 @@ impl DateTextRef<'_> {
     }
 
     /// Resolves formatted text with zero heap allocations: borrows `fallback` directly when
-    /// active (preventing truncation of fallbacks > 64 B), otherwise formats into `buf`.
+    /// active (preventing truncation of fallbacks > 128 B), otherwise formats into `buf`.
     #[inline]
     pub fn resolve_str<'b>(&'b self, now_epoch_s: i64, buf: &'b mut StackTextBuf) -> &'b str {
         if let Some(fb) = self.active_fallback() {
@@ -424,6 +542,16 @@ impl DateTextRef<'_> {
         buf.clear();
         self.format_into_writer(now_epoch_s, buf);
         buf.as_str()
+    }
+
+    /// Resolves the hover tooltip text (exact local + UTC time) into `buf`, or `None` when
+    /// no anchor epoch is set on this row.
+    #[inline]
+    pub fn resolve_tooltip_str<'b>(&self, buf: &'b mut StackTextBuf) -> Option<&'b str> {
+        let epoch_s = self.datetime_epoch_s()?;
+        buf.clear();
+        DateText::format_tooltip_into(epoch_s, self.time_zone(), self.locale(), buf);
+        Some(buf.as_str())
     }
 
     /// Formats this [`DateText`] row deterministically at `now_epoch_s` into `buf`.
@@ -435,10 +563,13 @@ impl DateTextRef<'_> {
     /// Formats this [`DateText`] row into any [`core::fmt::Write`] buffer (e.g. a stack buffer).
     #[inline]
     pub fn format_into_writer(&self, now_epoch_s: i64, out: &mut impl core::fmt::Write) {
-        DateText::format_into(
+        DateText::format_into_with_options(
             self.start_epoch_s(),
             self.target_epoch_s(),
             self.mode(),
+            self.relative_style(),
+            self.time_zone(),
+            self.locale(),
             self.fallback(),
             now_epoch_s,
             out,
@@ -462,10 +593,13 @@ impl DateTextValue {
     /// Formats this row deterministically at `now_epoch_s` into `buf`.
     #[inline]
     pub fn format_at(&self, now_epoch_s: i64, buf: &mut String) {
-        DateText::format_into(
+        DateText::format_into_with_options(
             self.start_epoch_s,
             self.target_epoch_s,
             self.mode,
+            self.relative_style,
+            &self.time_zone,
+            &self.locale,
             &self.fallback,
             now_epoch_s,
             buf,
@@ -474,166 +608,7 @@ impl DateTextValue {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_store::{ChangeSet, NodeId, NodeStore};
-
-    nativeview_test_support::install_counting_allocator!();
-
-    fn fmt(start: i64, target: i64, mode: DateTextMode, fallback: &str, now: i64) -> String {
-        let mut s = String::new();
-        DateText::format_into(start, target, mode, fallback, now, &mut s);
-        s
-    }
-
-    #[test]
-    fn date_text_mode_discriminants_and_labels() {
-        assert_eq!(DateTextMode::Timer as u8, 0);
-        assert_eq!(DateTextMode::BoundedCountdown as u8, 1);
-        assert_eq!(DateTextMode::Relative as u8, 2);
-        assert_eq!(DateTextMode::Time as u8, 3);
-        assert_eq!(DateTextMode::Date as u8, 4);
-        assert_eq!(DateTextMode::Offset as u8, 5);
-        assert_eq!(DateTextMode::BoundedCountdown.as_str(), "bounded-countdown");
-    }
-
-    #[test]
-    fn formatter_covers_bounded_countdown_timer_relative_offset_time_date_and_fallback() {
-        // Bounded countdown clamps cleanly at 0:00 and respects start bound.
-        assert_eq!(fmt(1000, 1095, DateTextMode::BoundedCountdown, "--", 900), "1:35");
-        assert_eq!(fmt(1000, 1095, DateTextMode::BoundedCountdown, "--", 1030), "1:05");
-        assert_eq!(fmt(1000, 1095, DateTextMode::BoundedCountdown, "--", 1095), "0:00");
-        assert_eq!(fmt(1000, 1095, DateTextMode::BoundedCountdown, "--", 2000), "0:00");
-        assert_eq!(fmt(0, 0, DateTextMode::BoundedCountdown, "Done", 2000), "Done");
-
-        // Timer counts elapsed from start_epoch_s or distance to/from target_epoch_s.
-        assert_eq!(fmt(1000, 0, DateTextMode::Timer, "--", 4665), "1:01:05");
-        assert_eq!(fmt(0, 1060, DateTextMode::Timer, "--", 1000), "1:00");
-        assert_eq!(fmt(0, 1060, DateTextMode::Timer, "--", 1075), "0:15");
-        assert_eq!(fmt(0, 0, DateTextMode::Timer, "Idle", 1000), "Idle");
-
-        // Relative and signed offset.
-        assert_eq!(fmt(0, 1045, DateTextMode::Relative, "", 1000), "45s");
-        assert_eq!(fmt(0, 1300, DateTextMode::Relative, "", 1000), "5m");
-        assert_eq!(fmt(0, 9100, DateTextMode::Relative, "", 1000), "2h 15m");
-        assert_eq!(fmt(0, 1000 + 3 * 86_400, DateTextMode::Relative, "", 1000), "3d");
-        assert_eq!(fmt(0, 1000, DateTextMode::Offset, "", 1000), "now");
-        assert_eq!(fmt(0, 1300, DateTextMode::Offset, "", 1000), "+5m");
-        assert_eq!(fmt(0, 700, DateTextMode::Offset, "", 1000), "-5m");
-
-        // UTC Time & Date (including leap day 2024-02-29T14:05:09Z = 1709215509).
-        assert_eq!(fmt(0, 1_709_215_509, DateTextMode::Time, "", 0), "14:05");
-        assert_eq!(fmt(0, 1_709_215_509, DateTextMode::Date, "", 0), "2024-02-29");
-        let mut iso = String::new();
-        write_iso8601_utc(1_709_215_509, &mut iso);
-        assert_eq!(iso, "2024-02-29T14:05:09Z");
-        // Pre-1970 negative epoch (1969-12-31T23:59:59Z = -1).
-        iso.clear();
-        write_iso8601_utc(-1, &mut iso);
-        assert_eq!(iso, "1969-12-31T23:59:59Z");
-    }
-
-    #[test]
-    fn date_text_table_roundtrip_and_zero_alloc_buffer_reuse() {
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let n = tx.create();
-        let authored = DateTextValue {
-            start_epoch_s: 1_700_000_000,
-            target_epoch_s: 1_700_000_125,
-            mode: DateTextMode::BoundedCountdown,
-            fallback: "0:00".to_owned(),
-        };
-        authored.write(&mut tx, n);
-        tx.set_children(NodeId::ROOT, &[n]);
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-
-        let row = store.try_row::<DateText>(n).expect("date_text row");
-        assert_eq!(row.start_epoch_s(), 1_700_000_000);
-        assert_eq!(row.target_epoch_s(), 1_700_000_125);
-        assert_eq!(row.mode(), DateTextMode::BoundedCountdown);
-        assert_eq!(row.fallback(), "0:00");
-        assert_eq!(row.datetime_epoch_s(), Some(1_700_000_125));
-
-        let mut buf = String::with_capacity(64);
-        let (_, allocs_row) = nativeview_test_support::count_allocs(|| {
-            buf.clear();
-            row.format_at(1_700_000_060, &mut buf);
-            buf.clear();
-            authored.format_at(1_700_000_200, &mut buf);
-        });
-        assert_eq!(allocs_row, 0, "format_into / format_at buffer reuse must be 0-alloc");
-        assert_eq!(buf, "0:00");
-
-        let mut stack = StackTextBuf::new();
-        let (resolved, allocs_stack) = nativeview_test_support::count_allocs(|| {
-            row.resolve_str(1_700_000_060, &mut stack).len()
-        });
-        assert_eq!(allocs_stack, 0);
-        assert_eq!(resolved, "1:05".len());
-        assert_eq!(stack.as_str(), "1:05");
-    }
-
-    #[test]
-    fn handles_i64_extremes_negative_years_and_untruncated_long_fallback() {
-        // Negative years: 0000-01-01T00:00:00Z = -62_167_219_200; one second earlier is -0001-12-31.
-        let mut iso = StackTextBuf::new();
-        write_iso8601_utc(-62_167_219_200, &mut iso);
-        assert_eq!(iso.as_str(), "0000-01-01T00:00:00Z");
-        iso.clear();
-        write_iso8601_utc(-62_167_219_201, &mut iso);
-        assert_eq!(iso.as_str(), "-0001-12-31T23:59:59Z");
-        assert_eq!(fmt(0, -62_167_219_201, DateTextMode::Date, "", 0), "-0001-12-31");
-
-        // i64::MIN / i64::MAX must never panic or overflow across any mode or ISO-8601 output.
-        for epoch in [i64::MIN, i64::MAX] {
-            let (year, month, day, hour, minute, second) = utc_components(epoch);
-            assert!((1..=12).contains(&month));
-            assert!((1..=31).contains(&day));
-            assert!(hour < 24 && minute < 60 && second < 60);
-            if epoch == i64::MIN {
-                assert!(year < 0);
-            } else {
-                assert!(year > 0);
-            }
-            iso.clear();
-            write_iso8601_utc(epoch, &mut iso);
-            assert!(iso.as_str().ends_with('Z'), "{}", iso.as_str());
-        }
-        assert!(!fmt(i64::MIN, i64::MAX, DateTextMode::Timer, "", 0).is_empty());
-        assert!(!fmt(i64::MIN, i64::MAX, DateTextMode::BoundedCountdown, "", i64::MIN).is_empty());
-        assert_eq!(
-            fmt(i64::MIN, i64::MAX, DateTextMode::BoundedCountdown, "", i64::MAX),
-            "0:00"
-        );
-        assert!(fmt(0, i64::MAX, DateTextMode::Offset, "", i64::MIN).starts_with('+'));
-        assert!(fmt(0, i64::MIN, DateTextMode::Offset, "", i64::MAX).starts_with('-'));
-        assert!(!fmt(0, i64::MAX, DateTextMode::Relative, "", i64::MIN).is_empty());
-
-        // Long fallback (> 64 B) is borrowed verbatim without truncation or heap allocation.
-        let long_fb = "A".repeat(80) + "_TAIL_MARKER";
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.edit::<DateText>(n)
-            .mode(DateTextMode::Timer)
-            .fallback(&long_fb);
-        tx.set_children(NodeId::ROOT, &[n]);
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-        let row = store.try_row::<DateText>(n).expect("row");
-        assert!(!row.is_time_varying());
-        let mut stack = StackTextBuf::new();
-        let (len, allocs) = nativeview_test_support::count_allocs(|| {
-            let s = row.resolve_str(1000, &mut stack);
-            assert_eq!(s, long_fb);
-            s.len()
-        });
-        assert_eq!(len, long_fb.len());
-        assert_eq!(allocs, 0);
-    }
-}
+mod tests;
 
 #[cfg(doctest)]
 mod mdx_doctests {

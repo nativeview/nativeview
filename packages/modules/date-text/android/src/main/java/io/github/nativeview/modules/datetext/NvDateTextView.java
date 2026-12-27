@@ -2,6 +2,7 @@ package io.github.nativeview.modules.datetext;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
 import io.github.nativeview.host.generated.NvTables;
@@ -19,7 +20,10 @@ public final class NvDateTextView extends View {
     private long startEpochS = 0L;
     private long targetEpochS = 0L;
     private DateTextModel.Mode mode = DateTextModel.Mode.TIMER;
+    private DateTextModel.RelativeStyle relativeStyle = DateTextModel.RelativeStyle.COMPACT;
     private String fallback = "";
+    private String timeZone = "";
+    private String locale = "";
     private int colorRgba = DEFAULT_TEXT_COLOR_RGBA;
     private float fontSizeDp = 0f;
     private int fontWeight = 400;
@@ -180,21 +184,65 @@ public final class NvDateTextView extends View {
         onPropsChanged();
     }
 
-    /** Applies all anchor/mode/fallback properties from a {@link DateTextModel} in one update. */
+    public DateTextModel.RelativeStyle getRelativeStyle() {
+        return relativeStyle;
+    }
+
+    public void setRelativeStyle(DateTextModel.RelativeStyle relativeStyle) {
+        final DateTextModel.RelativeStyle resolved =
+                relativeStyle != null ? relativeStyle : DateTextModel.RelativeStyle.COMPACT;
+        if (this.relativeStyle == resolved) return;
+        this.relativeStyle = resolved;
+        onPropsChanged();
+    }
+
+    public String getTimeZone() {
+        return timeZone;
+    }
+
+    public void setTimeZone(String timeZone) {
+        final String resolved = timeZone != null ? timeZone : "";
+        if (Objects.equals(this.timeZone, resolved)) return;
+        this.timeZone = resolved;
+        onPropsChanged();
+    }
+
+    public String getLocale() {
+        return locale;
+    }
+
+    public void setLocale(String locale) {
+        final String resolved = locale != null ? locale : "";
+        if (Objects.equals(this.locale, resolved)) return;
+        this.locale = resolved;
+        onPropsChanged();
+    }
+
+    /** Applies all anchor/mode/fallback/timezone/locale properties from a {@link DateTextModel}. */
     public void setModel(DateTextModel model) {
         Objects.requireNonNull(model, "model");
         this.startEpochS = model.startEpochS();
         this.targetEpochS = model.targetEpochS();
         this.mode = model.mode();
+        this.relativeStyle = model.relativeStyle();
         this.fallback = model.fallback();
+        this.timeZone = model.timeZone();
+        this.locale = model.locale();
         onPropsChanged();
     }
 
     /** Formats the current text at the active clock (pinned or live system wall clock). */
     public String getFormattedText() {
-        final StringBuilder out = new StringBuilder(32);
-        DateTextModel.formatInto(startEpochS, targetEpochS, mode, fallback, currentEpochSeconds(), out);
+        final StringBuilder out = new StringBuilder(48);
+        DateTextModel.formatInto(
+                startEpochS, targetEpochS, mode, relativeStyle, timeZone, locale, fallback, currentEpochSeconds(), out);
         return out.toString();
+    }
+
+    /** Formats the localized exact local + UTC hover tooltip for the active anchor epoch. */
+    public String getTooltipTextString() {
+        final long anchor = targetEpochS != 0L ? targetEpochS : startEpochS;
+        return anchor == 0L ? "" : DateTextModel.formatTooltip(anchor, timeZone, locale);
     }
 
     private long currentEpochSeconds() {
@@ -207,12 +255,9 @@ public final class NvDateTextView extends View {
 
     private void onPropsChanged() {
         syncAccessibility();
-        if (isAttachedToWindow()) {
-            if (shouldTickLive()) {
-                scheduleNextTick();
-            } else {
-                cancelTick();
-            }
+        cancelTick();
+        if (isAttachedToWindow() && shouldTickLive()) {
+            scheduleNextTick();
         }
         invalidate();
     }
@@ -220,12 +265,18 @@ public final class NvDateTextView extends View {
     private void syncAccessibility() {
         final String formatted = getFormattedText();
         setContentDescription(formatted.isEmpty() ? null : formatted);
+        if (Build.VERSION.SDK_INT >= 26) {
+            final String tip = getTooltipTextString();
+            setTooltipText(tip.isEmpty() ? null : tip);
+        }
     }
 
     private void scheduleNextTick() {
         if (tickScheduled) return;
         final long nowMs = System.currentTimeMillis();
-        final long delayMs = Math.max(16L, 1000L - Math.floorMod(nowMs, 1000L));
+        final long delayMs = DateTextModel.nextChangeDelayMs(
+                startEpochS, targetEpochS, mode, relativeStyle, timeZone, fallback, nowMs);
+        if (delayMs < 0L) return;
         tickScheduled = true;
         postDelayed(tickRunnable, delayMs);
     }
@@ -267,6 +318,9 @@ public final class NvDateTextView extends View {
                 startEpochS,
                 targetEpochS,
                 mode,
+                relativeStyle,
+                timeZone,
+                locale,
                 fallback,
                 currentEpochSeconds(),
                 colorRgba,

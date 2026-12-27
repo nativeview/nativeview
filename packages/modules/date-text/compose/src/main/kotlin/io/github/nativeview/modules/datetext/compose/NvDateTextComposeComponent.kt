@@ -1,7 +1,10 @@
 package io.github.nativeview.modules.datetext.compose
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.RememberObserver
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -9,7 +12,6 @@ import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeComponentPainter
 import io.github.nativeview.compose.NvComposePaintComponent
 import io.github.nativeview.compose.NvComposePaintLayer
-import io.github.nativeview.compose.NvComposeSecondTicker
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
@@ -33,9 +35,15 @@ data class NvDateTextSnapshot(
     val italic: Boolean,
     val textAlign: Int,
     val letterSpacingDp: Float = 0f,
+    val relativeStyle: DateTextModel.RelativeStyle = DateTextModel.RelativeStyle.COMPACT,
+    val timeZone: String = "",
+    val locale: String = "",
 ) : NvComponentSnapshot {
+    fun isTimeVaryingAt(nowMs: Long): Boolean =
+        DateTextModel.nextChangeDelayMs(startEpochS, targetEpochS, mode, relativeStyle, timeZone, fallback, nowMs) >= 0L
+
     val isTimeVarying: Boolean
-        get() = DateTextModel.isTimeVarying(startEpochS, targetEpochS, mode, fallback)
+        get() = isTimeVaryingAt(System.currentTimeMillis())
 }
 
 /** Pluggable Jetpack Compose [NvComposePaintComponent] for `nv.date_text`. */
@@ -76,6 +84,9 @@ class NvDateTextComposeComponent internal constructor(
             italic = style.italic,
             textAlign = style.align,
             letterSpacingDp = style.letterSpacing,
+            relativeStyle = model.relativeStyle(),
+            timeZone = model.timeZone(),
+            locale = model.locale(),
         )
     }
 
@@ -83,18 +94,72 @@ class NvDateTextComposeComponent internal constructor(
 
     internal inner class LiveDateTextPainter : NvComposeComponentPainter, RememberObserver {
         private val painter = DateTextCanvasPainter()
-        private val ticker = NvComposeSecondTicker(nowEpochMillis, liveClock)
-        internal val tickState get() = ticker.tickState
-        internal val scheduled get() = ticker.scheduled
+        internal val tickState = mutableLongStateOf(0L)
+        internal var scheduled = false
+            private set
+        private var remembered = false
+        private var handler: Handler? = null
+        private var pendingDelayMs = -1L
+        private val tickRunnable = Runnable { onTick() }
 
-        override fun onRemembered() = ticker.onRemembered()
-        override fun onForgotten() = ticker.onForgotten()
-        override fun onAbandoned() = ticker.onAbandoned()
+        override fun onRemembered() {
+            remembered = true
+            if (pendingDelayMs >= 0L) scheduleDelay(pendingDelayMs)
+        }
+
+        override fun onForgotten() = stop()
+        override fun onAbandoned() = stop()
+
+        private fun stop() {
+            remembered = false
+            pendingDelayMs = -1L
+            cancelTick()
+        }
+
+        private fun cancelTick() {
+            if (scheduled) {
+                handler?.removeCallbacks(tickRunnable)
+                scheduled = false
+            }
+        }
+
+        private fun scheduleDelay(delayMs: Long) {
+            if (!remembered || !liveClock || delayMs < 0L) {
+                cancelTick()
+                return
+            }
+            val h = handler ?: Looper.getMainLooper()?.let { Handler(it) }?.also { handler = it } ?: return
+            cancelTick()
+            scheduled = true
+            h.postDelayed(tickRunnable, delayMs.coerceIn(16L, 86_400_000L))
+        }
+
+        private fun onTick() {
+            scheduled = false
+            if (!remembered || !liveClock) return
+            // Incrementing tickState triggers draw(), which paints the new state and arms the next adaptive deadline.
+            tickState.longValue = tickState.longValue + 1L
+        }
 
         override fun draw(scope: DrawScope, snapshot: NvComponentSnapshot) {
             val dt = snapshot as? NvDateTextSnapshot ?: return
-            ticker.sync(dt.isTimeVarying)
-            val nowS = Math.floorDiv(nowEpochMillis(), 1000L)
+            val nowMs = nowEpochMillis()
+            val delayMs = if (liveClock) {
+                DateTextModel.nextChangeDelayMs(
+                    dt.startEpochS, dt.targetEpochS, dt.mode, dt.relativeStyle, dt.timeZone, dt.fallback, nowMs,
+                )
+            } else {
+                -1L
+            }
+            if (delayMs >= 0L) {
+                tickState.longValue // subscribe draw phase to adaptive deadline wakeup
+                pendingDelayMs = delayMs
+                scheduleDelay(delayMs)
+            } else {
+                pendingDelayMs = -1L
+                cancelTick()
+            }
+            val nowS = Math.floorDiv(nowMs, 1000L)
             scope.drawIntoCanvas { canvas ->
                 painter.draw(
                     canvas.nativeCanvas,
@@ -104,6 +169,9 @@ class NvDateTextComposeComponent internal constructor(
                     dt.startEpochS,
                     dt.targetEpochS,
                     dt.mode,
+                    dt.relativeStyle,
+                    dt.timeZone,
+                    dt.locale,
                     dt.fallback,
                     nowS,
                     dt.colorRgba,

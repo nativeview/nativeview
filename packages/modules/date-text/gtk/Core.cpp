@@ -94,9 +94,10 @@ bool render_date_text_impl(cairo_t* cr, double width, double height, const date_
       width <= 0.0 || height <= 0.0 || width > kMaxFloat || height > kMaxFloat) {
     return false;
   }
-  char buf[64]{};
-  const std::string_view text = date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode,
-                                                        entry.fallback, now_epoch_s, buf);
+  char buf[128]{};
+  const std::string_view text =
+      date_text::resolve_view(entry.start_epoch_s, entry.target_epoch_s, entry.mode, entry.relative_style,
+                              entry.time_zone, entry.locale, entry.fallback, now_epoch_s, buf);
   if (text.empty() || text.size() > static_cast<size_t>(std::numeric_limits<int>::max())) return false;
 
   try {
