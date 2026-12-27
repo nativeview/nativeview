@@ -35,11 +35,24 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
     }
 
     private struct NodeAnimClock {
-        var baseTimeBits: UInt32
-        var baseTimeS: Float
-        var accumulatedS: Double
-        var startedAt: TimeInterval?
-        var lastTouched: UInt64
+        var clock = ShaderAnimationClock()
+        var lastTouched: UInt64 = 0
+    }
+
+    private var reducedMotion = false
+
+    public func setReducedMotion(_ reduced: Bool) {
+        setReducedMotion(reduced, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    internal func setReducedMotion(_ reduced: Bool, now: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard reducedMotion != reduced else { return }
+        reducedMotion = reduced
+        for index in nodeClocks.values.indices {
+            nodeClocks.values[index].clock.setReducedMotion(reduced, now: now)
+        }
     }
 
     private let maxCachedFrames: Int
@@ -122,7 +135,9 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
     public func isTimeVarying(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
         _ = (tables, nodeIndex)
         let raw = table.u32(rowIndex, NvShaderTables.Shader.shaderFlags) ?? NvShaderFlags.defaultRawValue
-        return NvShaderFlags(rawValue: raw).isRunning
+        lock.lock()
+        defer { lock.unlock() }
+        return !reducedMotion && NvShaderFlags(rawValue: raw).isRunning
     }
 
     public func onMemoryPressure(_ level: NvMemoryPressureLevel) {
@@ -311,7 +326,6 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
             return base
         }
 
-        let baseBits = base.bitPattern
         lock.lock()
         defer { lock.unlock() }
 
@@ -322,34 +336,11 @@ public final class NvShaderSwiftUIPaintComponent: NvSwiftUIPaintComponent, @unch
             nodeClocks.removeValue(forKey: victim)
         }
 
-        var clock = nodeClocks[nodeId] ?? NodeAnimClock(
-            baseTimeBits: baseBits,
-            baseTimeS: base,
-            accumulatedS: 0,
-            startedAt: flags.paused ? nil : now,
-            lastTouched: lruClock
-        )
-        clock.lastTouched = lruClock
-        if clock.baseTimeBits != baseBits {
-            clock.baseTimeBits = baseBits
-            clock.baseTimeS = base
-            clock.accumulatedS = 0
-            clock.startedAt = flags.paused ? nil : now
-        }
-        let resolved: Float
-        if flags.paused {
-            if let started = clock.startedAt {
-                clock.accumulatedS += max(0, now - started)
-                clock.startedAt = nil
-            }
-            resolved = NvShaderUniformValue.sanitizeFloat(clock.baseTimeS + Float(clock.accumulatedS))
-        } else {
-            let started = clock.startedAt ?? now
-            clock.startedAt = started
-            let elapsed = clock.accumulatedS + max(0, now - started)
-            resolved = NvShaderUniformValue.sanitizeFloat(clock.baseTimeS + Float(elapsed))
-        }
-        nodeClocks[nodeId] = clock
+        var entry = nodeClocks[nodeId] ?? NodeAnimClock()
+        entry.lastTouched = lruClock
+        entry.clock.sync(time: base, animate: flags.animate, paused: flags.paused, reduced: reducedMotion, now: now)
+        nodeClocks[nodeId] = entry
+        let resolved = entry.clock.value(at: now)
         return resolved
     }
 }

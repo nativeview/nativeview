@@ -168,6 +168,17 @@ class NvShaderComposeComponent(
         internal val isTickScheduled: Boolean
             get() = scheduled
 
+        private var reducedMotion = false
+
+        override fun setReducedMotion(reduced: Boolean) {
+            if (reducedMotion == reduced) return
+            reducedMotion = reduced
+            val running = animClock.setReducedMotion(reduced, nowUptimeMillis())
+            wantsTick = liveTickerEnabled && running
+            if (wantsTick) scheduleNext() else cancelTick()
+            tickState.longValue++
+        }
+
         override fun onRemembered() {
             remembered = true
             if (wantsTick) scheduleNext()
@@ -211,8 +222,9 @@ class NvShaderComposeComponent(
 
             val nowMs = nowUptimeMillis()
             val running = animClock.sync(snap.timeS, snap.shaderFlags, nowMs)
+            // Stay subscribed to preference changes even when the frame ticker sleeps.
+            tickState.longValue
             if (liveTickerEnabled && running) {
-                tickState.longValue // subscribe draw phase to 60 Hz animation invalidation
                 wantsTick = true
                 if (remembered) scheduleNext()
             } else {

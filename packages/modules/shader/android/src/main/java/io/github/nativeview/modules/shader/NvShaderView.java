@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.SystemClock;
 import android.view.View;
+import io.github.nativeview.android.NvReducedMotionObserver;
 import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset;
 
 /**
@@ -27,6 +28,8 @@ public final class NvShaderView extends View {
     private int shaderFlags = ShaderFlags.DEFAULT;
     private float cornerRadiusDp = 0f;
     private boolean continuousCorners = false;
+    private final NvReducedMotionObserver motionObserver;
+    private boolean reducedMotion;
     private boolean tickScheduled = false;
 
     public NvShaderView(Context context) {
@@ -35,6 +38,13 @@ public final class NvShaderView extends View {
 
     public NvShaderView(Context context, ShaderRuntimeCache runtimeCache) {
         super(context);
+        motionObserver = new NvReducedMotionObserver(context, null, reduced -> {
+            reducedMotion = reduced;
+            animClock.setReducedMotion(reduced, SystemClock.uptimeMillis());
+            syncTicker();
+            invalidate();
+        });
+        motionObserver.sync();
         this.runtimeCache = runtimeCache != null ? runtimeCache : new ShaderRuntimeCache();
     }
 
@@ -96,7 +106,7 @@ public final class NvShaderView extends View {
     }
 
     public boolean isRunning() {
-        return ShaderFlags.isRunning(shaderFlags);
+        return !reducedMotion && ShaderFlags.isRunning(shaderFlags);
     }
 
     private void syncTicker() {
@@ -122,12 +132,14 @@ public final class NvShaderView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        motionObserver.register();
         animClock.sync(timeS, shaderFlags, SystemClock.uptimeMillis());
         syncTicker();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        motionObserver.unregister();
         super.onDetachedFromWindow();
         if (tickScheduled) {
             tickScheduled = false;

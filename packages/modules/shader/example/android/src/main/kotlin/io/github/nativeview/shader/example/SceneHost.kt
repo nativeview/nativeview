@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.FrameLayout
 import io.github.nativeview.android.NvAndroidComponentRegistry
 import io.github.nativeview.android.NvSceneRenderer
+import io.github.nativeview.android.NvReducedMotionObserver
 import io.github.nativeview.host.PackedSceneBuilder
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.generated.NvTables
@@ -25,12 +26,21 @@ class StageHost(
     context: Context,
     val stageRoot: FrameLayout,
     density: Float,
+    private val onMotionChanged: () -> Unit,
 ) {
     val runtimeCache: ShaderRuntimeCache = ShaderRuntimeCache()
     val component: NvShaderAndroidComponent = NvShaderAndroidComponent(runtimeCache)
     private val registry: NvAndroidComponentRegistry = NvAndroidComponentRegistry().register(component)
     private val renderer: NvSceneRenderer = NvSceneRenderer(context, stageRoot, density, registry)
     private val frameHost = LocalFrameHost()
+    private val motion = NvReducedMotionObserver(context, null) { reduced ->
+        registry.setReducedMotion(reduced)
+        onMotionChanged()
+    }
+
+    init {
+        motion.register()
+    }
 
     internal var frameId: Long = 0L
         private set
@@ -77,6 +87,7 @@ class StageHost(
     fun dispose() {
         if (isDisposed) return
         isDisposed = true
+        motion.unregister()
         renderer.clear()
         frameHost.clear()
     }

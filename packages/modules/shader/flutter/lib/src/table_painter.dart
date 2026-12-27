@@ -40,6 +40,19 @@ final class _ShaderAnimClock {
   double baseTimeS;
   double accumulatedS = 0.0;
   int? startedAtMicros;
+  bool paused = false;
+
+  double sync(int now, bool reduced) {
+    final started = startedAtMicros;
+    final elapsed = started != null && now >= started ? (now - started) * 1e-6 : 0.0;
+    if (paused || reduced) {
+      accumulatedS += elapsed;
+      startedAtMicros = null;
+      return sanitizeShaderF32(baseTimeS + accumulatedS);
+    }
+    startedAtMicros ??= now;
+    return sanitizeShaderF32(baseTimeS + accumulatedS + elapsed);
+  }
 }
 
 /// Paints `nv.shader` (`packages/modules/shader`) rows onto Flutter's [Canvas]:
@@ -120,7 +133,20 @@ final class NvShaderTablePainter extends NvTablePainter {
   int get trackedClockCount => _nodeClocks.length;
 
   @visibleForTesting
-  bool get hasLiveAnimatedNodes => _liveNodesInFrame.isNotEmpty;
+  bool get hasLiveAnimatedNodes => !_reducedMotion && _liveNodesInFrame.isNotEmpty;
+
+  bool _reducedMotion = false;
+
+  @override
+  void setReducedMotion(bool reduced) {
+    if (_disposed || _reducedMotion == reduced) return;
+    _reducedMotion = reduced;
+    final now = _nowMicros();
+    for (final clock in _nodeClocks.values) {
+      clock.sync(now, reduced);
+    }
+    _syncAnimTimer();
+  }
 
   @override
   Key64 get tableKey => ShaderTable.key;
@@ -144,14 +170,14 @@ final class NvShaderTablePainter extends NvTablePainter {
   }
 
   void _syncAnimTimer() {
-    if (_disposed || !liveTickerEnabled || _liveNodesInFrame.isEmpty) {
+    if (_disposed || !liveTickerEnabled || !hasLiveAnimatedNodes) {
       _animTimer?.cancel();
       _animTimer = null;
       return;
     }
     _animTimer ??= Timer(_frameTickInterval, () {
       _animTimer = null;
-      if (!_disposed && _liveNodesInFrame.isNotEmpty) {
+      if (!_disposed && hasLiveAnimatedNodes) {
         _notifyReady();
         _syncAnimTimer();
       }
@@ -279,40 +305,24 @@ final class NvShaderTablePainter extends NvTablePainter {
     }
     final now = _nowMicros();
     final baseBits = f32ToBits(base);
-    final paused = NvShaderFlags.isPaused(flags);
 
     var clock = _nodeClocks.remove(nodeId);
     if (clock == null) {
       while (_nodeClocks.length >= _maxTrackedClocks) {
         _nodeClocks.remove(_nodeClocks.keys.first);
       }
-      clock = _ShaderAnimClock(baseBits, base, paused ? null : now);
+      clock = _ShaderAnimClock(baseBits, base, null);
     } else if (clock.baseTimeBits != baseBits) {
       clock
         ..baseTimeBits = baseBits
         ..baseTimeS = base
         ..accumulatedS = 0.0
-        ..startedAtMicros = paused ? null : now;
+        ..startedAtMicros = null;
     }
 
-    final double resolved;
-    if (paused) {
-      final started = clock.startedAtMicros;
-      if (started != null) {
-        if (now >= started) {
-          clock.accumulatedS += (now - started) * 1e-6;
-        }
-        clock.startedAtMicros = null;
-      }
-      resolved = sanitizeShaderF32(clock.baseTimeS + clock.accumulatedS);
-    } else {
-      final started = clock.startedAtMicros ?? now;
-      clock.startedAtMicros = started;
-      final elapsed = clock.accumulatedS + (now >= started ? (now - started) * 1e-6 : 0.0);
-      resolved = sanitizeShaderF32(clock.baseTimeS + elapsed);
-    }
+    clock.paused = NvShaderFlags.isPaused(flags);
     _nodeClocks[nodeId] = clock;
-    return resolved;
+    return clock.sync(now, _reducedMotion);
   }
 
   /// Resolves a `(program, bindingEntry)` pair once per paint so a program returned by

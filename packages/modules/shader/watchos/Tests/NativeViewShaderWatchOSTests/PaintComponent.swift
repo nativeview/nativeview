@@ -296,10 +296,17 @@ final class NvShaderSwiftUIPaintComponentTests: XCTestCase {
         let pausedFlags = NvShaderFlags(rawValue: NvShaderFlags.animateBit | NvShaderFlags.pausedBit)
         XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: animFlags, now: 100.0), 1.0, accuracy: 1e-4)
         XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: pausedFlags, now: 102.5), 3.5, accuracy: 1e-4)
+        painter.setReducedMotion(true, now: 103)
+        painter.setReducedMotion(false, now: 190)
         painter.onMemoryPressure(NV_MEMORY_PRESSURE_CRITICAL)
         XCTAssertEqual(painter.cachedFrameCount, 0)
         XCTAssertEqual(painter.trackedClockCountForTesting, 1, "Paused/live node clock must survive memory pressure")
         XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1.0, flags: pausedFlags, now: 200.0), 3.5, accuracy: 1e-4)
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1, flags: animFlags, now: 201), 3.5)
+        painter.setReducedMotion(true, now: 201.25)
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1, flags: animFlags, now: 301), 3.75)
+        painter.setReducedMotion(false, now: 302)
+        XCTAssertEqual(painter.resolveTimeS(nodeId: nid, rowTimeS: 1, flags: animFlags, now: 302.25), 4)
     }
 
     @MainActor

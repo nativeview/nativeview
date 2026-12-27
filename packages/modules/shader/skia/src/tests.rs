@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{
-    CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, PixelBuffer, PluginCanvas, SkiaBackend,
-    SkiaPaintPhase, SkiaTableSystem,
+    CompositorTableSystem, CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, PixelBuffer,
+    PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_engine::StoreBackend;
 use nativeview_shader::{
@@ -363,6 +363,22 @@ half4 main(float2 p) {
         r1 > r0.saturating_add(100),
         "animated shader must advance iTime across frames (r0={r0}, r1={r1})"
     );
+
+    backend.set_reduce_animations(&store, true);
+    assert!(!sys.is_time_varying(&store, node));
+    backend.clear_plugin_wake_pending();
+    let before = wakes.load(Ordering::Relaxed);
+    let held = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    sys.advance_test_clock(Duration::from_secs(30));
+    let after = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    assert_eq!(held.get_rgb(16, 16), after.get_rgb(16, 16));
+    assert_eq!(wakes.load(Ordering::Relaxed), before);
+    backend.set_reduce_animations(&store, false);
+    assert!(sys.is_time_varying(&store, node));
+    sys.advance_test_clock(Duration::from_millis(500));
+    let resumed = render_backend_frame(&backend, &store, &mut surface, 32, 32);
+    let red = resumed.get_rgb(16, 16).unwrap().0;
+    assert!((150..180).contains(&red), "expected 2.5 seconds, got red={red}");
 
     // Pause animation: is_time_varying becomes false and further clock advances freeze output.
     {

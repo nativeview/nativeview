@@ -2,8 +2,6 @@ package io.github.nativeview.shader.example
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -12,7 +10,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.nativeview.showcase.ShowcaseViews
 import io.github.nativeview.showcase.StageFrame
-import java.util.Locale
 
 /**
  * Standalone Android Views showcase exercising [io.github.nativeview.modules.shader.NvShaderAndroidComponent]
@@ -29,7 +26,6 @@ class MainActivity : Activity() {
     private lateinit var ui: ShowcaseViews
     private lateinit var stageFrame: StageFrame
     private lateinit var statusText: TextView
-    private lateinit var uniformsText: TextView
     private val presetButtons = LinkedHashMap<ShowcasePreset, Button>()
     private val paletteButtons = LinkedHashMap<ShowcasePalette, Button>()
     private lateinit var animateButton: Button
@@ -39,6 +35,7 @@ class MainActivity : Activity() {
     private var isStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
         ui = ShowcaseViews(this)
 
@@ -55,7 +52,9 @@ class MainActivity : Activity() {
         }
 
         setContentView(buildUi())
-        stageHost = StageHost(this, stageFrame, ui.density)
+        stageHost = StageHost(this, stageFrame, ui.density) {
+            if (isStarted && ::stageHost.isInitialized) refreshUi()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -110,78 +109,54 @@ class MainActivity : Activity() {
         for ((palette, button) in paletteButtons) {
             ui.styleToggle(button, palette == config.palette)
         }
-        animateButton.text = if (config.animate) "Animate: ON" else "Animate: OFF"
+        animateButton.text = if (config.animate) "Stop" else "Animate"
         ui.styleToggle(animateButton, config.animate)
 
-        pauseButton.text = if (config.paused) "Paused: YES" else "Paused: NO"
+        pauseButton.text = if (config.paused) "Resume" else "Pause"
         ui.styleToggle(pauseButton, config.paused)
 
-        clipButton.text = if (config.clipToBounds) "Clip: ON" else "Clip: OFF"
+        clipButton.text = if (config.clipToBounds) "Clip on" else "Clip off"
         ui.styleToggle(clipButton, config.clipToBounds)
 
-        curveButton.text = "Corners: ${config.cornerCurve.label}"
+        curveButton.text = config.cornerCurve.label
         ui.styleToggle(curveButton, config.cornerCurve == ShowcaseCornerCurve.Continuous)
 
-        val apiMode = if (stageFrame.isHardwareAccelerated && Build.VERSION.SDK_INT >= 33) {
-            "RuntimeShader (API ${Build.VERSION.SDK_INT})"
-        } else {
-            "CPU fallback (API ${Build.VERSION.SDK_INT})"
+        val playback = when {
+            !config.animate -> String.format("%.2f s", config.sanitizedTimeS)
+            config.paused -> "Paused"
+            !stageHost.component.hasLiveNodes() -> "Reduced motion"
+            else -> "Playing"
         }
-        val cache = stageHost.runtimeCache
-        statusText.text = String.format(
-            Locale.US,
-            "Preset: %s | Palette: %s | iTime: %.2fs | Running: %s | Mode: %s | Cache: shaders=%d bitmaps=%d",
-            config.preset.fullName,
-            config.palette.label,
-            config.sanitizedTimeS,
-            config.isRunning,
-            apiMode,
-            cache.shaderCacheSize(),
-            cache.bitmapCacheSize(),
-        )
-        uniformsText.text = config.formatUniformReadout(stageHost.lastUniformBytes())
+        statusText.text = "${config.preset.fullName} · ${config.palette.label} · $playback"
     }
 
     private fun buildUi(): View {
         val page = ui.page(
             TAG_ROOT,
-            "NativeView Shader Showcase",
-            "NvShaderAndroidComponent + NvSceneRenderer (AGSL RuntimeShader / CPU fallback)",
+            "Shader studio",
+            "Choose a pattern and palette, then animate or step through time.",
         )
         val column = page.column
 
         // Stage card
-        val stageCard = ui.card("Live Shader Stage")
+        val stageCard = ui.card("Preview")
         stageFrame = StageFrame(this, StageHost.DEFAULT_STAGE_WIDTH_DP, StageHost.DEFAULT_STAGE_HEIGHT_DP) {
             if (isStarted && ::stageHost.isInitialized && !stageHost.isDisposed) applyConfig()
         }.apply {
             tag = TAG_STAGE
             setBackgroundColor(Color.parseColor("#0B1120"))
-            addOnAttachStateChangeListener(
-                object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {
-                        if (isStarted && ::stageHost.isInitialized && !stageHost.isDisposed) {
-                            refreshUi()
-                        }
-                    }
-
-                    override fun onViewDetachedFromWindow(v: View) = Unit
-                },
-            )
         }
         stageCard.addView(
             stageFrame,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(200)),
         )
-        statusText = ui.statusText(TAG_STATUS)
-        uniformsText = TextView(this).apply {
-            tag = TAG_UNIFORMS
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
+        statusText = TextView(this).apply {
+            tag = TAG_STATUS
+            textSize = 14f
             setTextColor(ui.theme.secondaryText)
+            setPadding(0, ui.dp(8), 0, 0)
         }
         stageCard.addView(statusText)
-        stageCard.addView(uniformsText)
         column.addView(stageCard)
 
         // Presets card
@@ -207,7 +182,7 @@ class MainActivity : Activity() {
         column.addView(presetCard)
 
         // Palettes card
-        val paletteCard = ui.card("Uniform Palettes")
+        val paletteCard = ui.card("Palette")
         paletteCard.addView(
             ui.buttonRow(
                 ShowcasePalette.entries.map { palette ->
@@ -220,7 +195,7 @@ class MainActivity : Activity() {
         column.addView(paletteCard)
 
         // Time & playback controls card
-        val timeCard = ui.card("Time, Playback & Clip")
+        val timeCard = ui.card("Playback and corners")
         val stepBtn = ui.toggleButton("+0.25s", TAG_BTN_STEP_TIME) {
             updateConfig(config.stepTime(0.25f))
         }
@@ -251,7 +226,6 @@ class MainActivity : Activity() {
         const val TAG_ROOT = "shader_showcase_root"
         const val TAG_STAGE = "shader_stage"
         const val TAG_STATUS = "shader_status"
-        const val TAG_UNIFORMS = "shader_uniforms"
         const val TAG_BTN_STEP_TIME = "btn_step_time"
         const val TAG_BTN_RESET_TIME = "btn_reset_time"
         const val TAG_BTN_ANIMATE = "btn_toggle_animate"

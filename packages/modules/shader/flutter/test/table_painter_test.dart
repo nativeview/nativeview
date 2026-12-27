@@ -48,6 +48,27 @@ bool _pixelNear((int, int, int, int) a, (int, int, int, int) b, {int tol = 2}) =
     (a.$4 - b.$4).abs() <= tol;
 
 void main() {
+  test('system holds accumulate only running time, even without intervening paints', () {
+    var now = 0;
+    final painter = NvShaderTablePainter(nowMicros: () => now, liveTickerEnabled: false);
+    addTearDown(painter.dispose);
+    double time(int flags) => painter.resolveTimeS(1, 2, flags);
+    const animate = NvShaderFlags.animate;
+    expect(time(animate), 2);
+    now = 250000;
+    painter.setReducedMotion(true);
+    now = 9000000;
+    expect(time(animate), 2.25);
+    painter.setReducedMotion(false);
+    now += 500000;
+    expect(time(animate | NvShaderFlags.paused), 2.75);
+    painter.setReducedMotion(true);
+    painter.setReducedMotion(false);
+    now += 1000000;
+    expect(time(animate), 2.75);
+    expect(time(0), 2);
+  });
+
   test('renders all 5 built-in presets and custom fallback with cached ui.Image parity', () async {
     final shaderPainter = NvShaderTablePainter();
     var repaints = 0;

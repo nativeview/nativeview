@@ -1,12 +1,14 @@
 // Qt 6 `QtShaderPaintComponent` unit tests:
 //   - Unclipped bounds containment, rounded & continuous squircle clipping, cache hit, trim_memory
 #include <nv/shader/qt/paint_component.hpp>
+#include <nv/shader/qt/shader_widget.hpp>
 #include "../../cxx/tests/scene_helper.hpp"
 
 #include <QImage>
 #include <QPainter>
 #if defined(QT_OPENGL_LIB)
-#include <QGuiApplication>
+#include <nv/qt/motion.hpp>
+#include <QApplication>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #endif
@@ -258,7 +260,17 @@ void test_qt_live_opengl_custom_glsl_if_available(int& argc, char** argv) {
 #if defined(__unix__)  // X11/Wayland desktops (macOS and Windows do not define `__unix__`)
   if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) return;
 #endif
-  QGuiApplication app(argc, argv);
+  QApplication app(argc, argv);
+  {
+    nv::shader_qt::ShaderWidget widget;
+    ShaderProps props;
+    props.animate = true;
+    widget.set_props(props);
+    CHECK(widget.is_running() == !nv::qt::query_reduced_motion(QGuiApplication::styleHints()));
+    props.paused = true;
+    widget.set_props(props);
+    CHECK(!widget.is_running());
+  }
   QOpenGLContext probe;
   if (!probe.create()) return;
 

@@ -139,6 +139,11 @@ impl ShaderFlags {
         self.animate() && !self.paused()
     }
 
+    /// Effective flags for this frame. The authored pause survives preference changes.
+    pub const fn with_reduced_motion(self, reduced: bool) -> Self {
+        self.with_paused(self.paused() || (self.animate() && reduced))
+    }
+
     /// Sets or clears [`SHADER_FLAG_ANIMATE`].
     #[inline]
     pub const fn with_animate(self, enabled: bool) -> Self {

@@ -299,6 +299,15 @@ class NvShaderComposeComponentTest {
         render(painter, snapReset)
         assertEquals(4.25f, painter.lastResolvedTimeS, 1e-4f)
 
+        painter.setReducedMotion(true)
+        nowMs = 18000L
+        render(painter, snapReset)
+        assertEquals(4.25f, painter.lastResolvedTimeS, 1e-4f)
+        painter.setReducedMotion(false)
+        nowMs += 250L
+        render(painter, snapReset)
+        assertEquals(4.5f, painter.lastResolvedTimeS, 1e-4f)
+
         // P1 #16: Unclipped fractional draw (20.25 x 20.25 on 32x32 canvas) must NOT overflow pixel (22, 22).
         val snapUnclipped = snap1.copy(shaderFlags = 0, borderRadiusDp = 0f)
         val imgFrac = render(painter, snapUnclipped, canvasW = 32, canvasH = 32, drawW = 20.25f, drawH = 20.25f)

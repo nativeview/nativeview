@@ -105,13 +105,20 @@ class NvShaderState extends State<NvShader> with SingleTickerProviderStateMixin 
   @visibleForTesting
   double get currentTimeS => sanitizeShaderF32(widget.timeS + _accumulatedS);
 
-  bool get _isRunning => widget.animate && !widget.paused;
+  bool _reducedMotion = false;
+  bool get _isRunning => widget.animate && !widget.paused && !_reducedMotion;
 
   @override
   void initState() {
     super.initState();
     _ticker = createTicker(_onTick);
     _decodeResources(initial: true);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     _syncTicker();
   }
 
@@ -121,7 +128,7 @@ class NvShaderState extends State<NvShader> with SingleTickerProviderStateMixin 
     if (oldWidget.sourceBytes != widget.sourceBytes || oldWidget.uniformsBytes != widget.uniformsBytes) {
       _decodeResources(initial: false);
     }
-    if (oldWidget.timeS != widget.timeS || (!oldWidget.animate && widget.animate)) {
+    if (oldWidget.timeS != widget.timeS || oldWidget.animate != widget.animate) {
       _accumulatedS = 0.0;
       _lastElapsed = null;
     }

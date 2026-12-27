@@ -338,12 +338,22 @@ public class NvShaderAndroidComponentTest {
         fakeClockMs.set(9500L);
         assertEquals(2.75f, comp.resolvedTimeForTesting(nid), 1e-4f);
 
+        renderer.components().setReducedMotion(true);
+        assertFalse(comp.hasLiveNodes());
+        fakeClockMs.set(9600L);
+        assertEquals(2.75f, comp.resolvedTimeForTesting(nid), 1e-4f);
+        renderer.components().setReducedMotion(false);
+        assertTrue(comp.hasLiveNodes());
+        fakeClockMs.set(9700L);
+        assertEquals(2.85f, comp.resolvedTimeForTesting(nid), 1e-4f);
+        fakeClockMs.set(9750L);
+
         // Change base timeS to 5.0 -> resets accumulated elapsed time.
         final TestScene f4 = shaderScene(
                 4L, ShaderPreset.MESH_GRADIENT, 0, 0, 5.0f, animClip, 12f, NvTables.Values.CornerCurve.CONTINUOUS);
         f4.setDirty(new int[] {2});
         renderer.apply(f4.reader(), host);
-        fakeClockMs.set(9750L);
+        fakeClockMs.set(10000L);
         assertEquals(5.25f, comp.resolvedTimeForTesting(nid), 1e-4f);
     }
 }

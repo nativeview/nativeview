@@ -33,6 +33,8 @@ fun NvShader(
     runtimeCache: ShaderRuntimeCache = remember { ShaderRuntimeCache() },
 ) {
     val painter = remember(runtimeCache) { NvShaderComposeComponent.ShaderComposePainter(runtimeCache) }
+    val reduced = io.github.nativeview.compose.rememberNvReducedMotion()
+    androidx.compose.runtime.SideEffect { painter.setReducedMotion(reduced) }
     val snapshot = NvShaderSnapshot(
         preset = preset,
         sourceBytes = remember(sourceBytes) { sourceBytes.orNullIfEmpty() },

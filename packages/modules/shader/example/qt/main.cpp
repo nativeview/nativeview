@@ -26,6 +26,7 @@
 #include <QWidget>
 #include <QtGlobal>
 
+#include <nv/qt/motion.hpp>
 #include <nv/shader/qt/paint_component.hpp>
 #include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/host/testing/showcase_qt.hpp>
@@ -42,7 +43,14 @@ class ShaderStageWidget final : public QWidget {
     setMinimumSize(static_cast<int>(sc::kStageWidth), static_cast<int>(sc::kStageHeight));
     anim_timer_.setInterval(33);
     QObject::connect(&anim_timer_, &QTimer::timeout, this, [this]() { update(); });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    const auto* style_hints = QGuiApplication::styleHints();
+    if (const auto* hints = style_hints ? style_hints->accessibility() : nullptr) {
+      connect(hints, &QAccessibilityHints::motionPreferenceChanged, this, [this] { sync_animation(); });
+    }
+#endif
     sync_state(true);
+    sync_animation();
   }
 
   ~ShaderStageWidget() override { stop_animation(); }
@@ -53,11 +61,7 @@ class ShaderStageWidget final : public QWidget {
   void set_params(const sc::SceneParams& next) {
     params_ = next;
     sync_state(false);
-    if (params_.animate && isVisible()) {
-      if (!anim_timer_.isActive()) anim_timer_.start();
-    } else {
-      anim_timer_.stop();
-    }
+    sync_animation();
     update();
   }
 
@@ -78,9 +82,13 @@ class ShaderStageWidget final : public QWidget {
  protected:
   void showEvent(QShowEvent* event) override {
     QWidget::showEvent(event);
-    if (params_.animate && !anim_timer_.isActive()) {
-      anim_timer_.start();
-    }
+    sync_animation();
+  }
+
+  void changeEvent(QEvent* event) override {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::StyleChange || event->type() == QEvent::ThemeChange ||
+        event->type() == QEvent::ApplicationPaletteChange) sync_animation();
   }
 
   void hideEvent(QHideEvent* event) override {
@@ -106,6 +114,12 @@ class ShaderStageWidget final : public QWidget {
   }
 
  private:
+  void sync_animation() {
+    component_.set_reduced_motion(nv::qt::query_reduced_motion(QGuiApplication::styleHints()));
+    if (!component_.has_live_paint() || !isVisible()) stop_animation();
+    else if (!anim_timer_.isActive()) anim_timer_.start();
+  }
+
   void sync_state(bool full) {
     (void)session_.sync(component_, params_, full);
     notify_status();

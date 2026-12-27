@@ -3,6 +3,7 @@
 //   - Rounded & G2 continuous squircle clipping when `clip_to_bounds == true`
 //   - Surface cache hit, memory pressure trimming, and clear
 #include <nv/shader/gtk/paint_component.hpp>
+#include <nv/shader/gtk/shader_widget.hpp>
 #include "../../cxx/tests/scene_helper.hpp"
 
 #include <cairo.h>
@@ -375,9 +376,30 @@ void test_live_gtk_opengl_custom_glsl_if_available() {
 }  // namespace
 
 int main() {
+  // Exercise the no-display fallback before initializing the toolkit.
   test_unclipped_does_not_smear_outside_content_rect();
   test_continuous_clip_masks_corners();
   test_custom_glsl_source_hash_invalidation_and_headless_fallback();
+  if (gtk_init_check()) {
+    nv::shader_gtk::ShaderWidget widget;
+    auto* settings = gtk_widget_get_settings(widget.widget());
+    gboolean initial = TRUE;
+    g_object_get(settings, "gtk-enable-animations", &initial, nullptr);
+    g_object_set(settings, "gtk-enable-animations", FALSE, nullptr);
+    nv::shader_cxx::ShaderProps props;
+    props.animate = true;
+    widget.set_props(props);
+    CHECK(!widget.is_running());
+    g_object_set(settings, "gtk-enable-animations", TRUE, nullptr);
+    CHECK(widget.is_running());
+    g_object_set(settings, "gtk-enable-animations", FALSE, nullptr);
+    CHECK(!widget.is_running());
+    props.paused = true;
+    widget.set_props(props);
+    g_object_set(settings, "gtk-enable-animations", TRUE, nullptr);
+    CHECK(!widget.is_running());
+    g_object_set(settings, "gtk-enable-animations", initial, nullptr);
+  }
   test_live_gtk_opengl_custom_glsl_if_available();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_shader_gtk_test FAILED (%d failures)\n", g_failures);

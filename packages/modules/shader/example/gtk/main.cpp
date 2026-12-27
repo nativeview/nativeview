@@ -61,11 +61,14 @@ CairoRaster render_shader_cairo(nv::shader_gtk::GtkShaderPaintComponent& comp, s
   return out;
 }
 
+gboolean on_anim_tick(gpointer user_data);
+
 struct GuiState {
   GuiState() = default;
   nv::shader_gtk::GtkShaderPaintComponent component;
   sc::ShaderShowcaseSession session;
   sc::SceneParams params{};
+  GtkSettings* settings = nullptr;
   GtkWidget* drawing_area = nullptr;
   GtkWidget* status_label = nullptr;
   GtkWidget* curve_button = nullptr;
@@ -101,8 +104,17 @@ struct GuiState {
     }
   }
 
+  void sync_animation() {
+    gboolean enabled = TRUE;
+    if (settings != nullptr) g_object_get(settings, "gtk-enable-animations", &enabled, nullptr);
+    component.set_reduced_motion(enabled == FALSE);
+    if (!active || !component.has_live_paint()) stop_animation();
+    else if (anim_source_id == 0u) anim_source_id = g_timeout_add(33u, on_anim_tick, this);
+  }
+
   void sync_and_redraw(bool full = false) {
     (void)session.sync(component, params, full);
+    sync_animation();
     update_status();
     if (active && drawing_area != nullptr) {
       gtk_widget_queue_draw(drawing_area);
@@ -118,6 +130,10 @@ struct GuiState {
 
   void teardown() noexcept {
     active = false;
+    if (settings != nullptr) {
+      g_signal_handlers_disconnect_by_data(settings, this);
+      g_clear_object(&settings);
+    }
     stop_animation();
     if (status_idle_id != 0u) {
       g_source_remove(status_idle_id);
@@ -133,7 +149,7 @@ struct GuiState {
 
 gboolean on_anim_tick(gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
-  if (st == nullptr || !st->active || !st->params.animate) {
+  if (st == nullptr || !st->active || !st->component.has_live_paint()) {
     if (st != nullptr) st->anim_source_id = 0u;
     return G_SOURCE_REMOVE;
   }
@@ -344,13 +360,6 @@ void on_animate_toggled(GtkToggleButton* btn, gpointer user_data) {
   auto* st = static_cast<GuiState*>(user_data);
   if (st == nullptr || !st->active) return;
   st->params.animate = gtk_toggle_button_get_active(btn) != FALSE;
-  if (st->params.animate) {
-    if (st->anim_source_id == 0u) {
-      st->anim_source_id = g_timeout_add(33u, on_anim_tick, st);
-    }
-  } else {
-    st->stop_animation();
-  }
   st->sync_and_redraw();
 }
 
@@ -470,6 +479,14 @@ void on_activate(GtkApplication* app, gpointer user_data) {
   gtk_widget_set_vexpand(area, TRUE);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), on_draw, st, nullptr);
   st->drawing_area = area;
+  st->settings = gtk_widget_get_settings(area);
+  if (st->settings != nullptr) {
+    g_object_ref(st->settings);
+    const auto changed = +[](GObject*, GParamSpec*, gpointer data) {
+      static_cast<GuiState*>(data)->sync_animation();
+    };
+    g_signal_connect(st->settings, "notify::gtk-enable-animations", G_CALLBACK(changed), st);
+  }
   gtk_box_append(GTK_BOX(root), area);
 
   GtkWidget* status = gtk_label_new("");

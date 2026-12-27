@@ -20,7 +20,7 @@
 #include <nv/host/component_registry.hpp>
 #include <nv/paint_helpers.hpp>
 
-#include "evaluator.hpp"
+#include "animation.hpp"
 #include "nv_shader_policy.generated.h"
 #include "source.hpp"
 #include "uniform_packer.hpp"
@@ -36,6 +36,7 @@ inline constexpr size_t kDefaultSurfaceCacheMaxBytes = 16u * 1024u * 1024u;
 inline constexpr uint32_t kMaxShaderRasterDim = NV_MAX_SHADER_RASTER_DIM;
 /// Time quantization frequency in Hz (exact for 0.05s, 0.1s, 0.25s, 0.5s, 1.0s and 60fps steps).
 inline constexpr double kTimeQuantizeHz = 60.0;
+inline constexpr uint32_t kFrameIntervalMs = static_cast<uint32_t>(1000.0 / kTimeQuantizeHz);
 
 /// Quantizes `time_s` into deterministic 60 Hz cache buckets (overflow-safe).
 [[nodiscard]] inline int64_t quantize_time_s(float time_s) noexcept {
@@ -225,10 +226,11 @@ class ShaderPaintState {
     std::vector<uint8_t> source_bytes;
     std::optional<ShaderSourceView> source_view;
     uint64_t source_hash = 0u;
-    // Animation clock state (matches `ShaderSkiaSystem::ShaderAnimState`).
-    float clock_base_time_s = 0.0f;
-    double accumulated_s = 0.0;
-    std::optional<uint64_t> started_at_ms;
+    AnimationClock clock;
+
+    void sync_clock(bool reduced, uint64_t now_ms) noexcept {
+      clock.sync(row.time_s, row.flags.animate(), row.flags.is_running(), reduced, now_ms);
+    }
 
     Entry() = default;
     Entry(const Entry&) = delete;
@@ -237,12 +239,7 @@ class ShaderPaintState {
     Entry& operator=(Entry&&) = delete;
 
     [[nodiscard]] float resolved_time_s(uint64_t now_ms) const noexcept {
-      if (!row.flags.animate()) return row.time_s;
-      double elapsed = accumulated_s;
-      if (!row.flags.paused() && started_at_ms.has_value() && now_ms >= *started_at_ms) {
-        elapsed += static_cast<double>(now_ms - *started_at_ms) * 0.001;
-      }
-      return sanitize_f32(clock_base_time_s + static_cast<float>(elapsed));
+      return clock.time(now_ms);
     }
 
     [[nodiscard]] float clamped_radius(float w, float h) const noexcept {
@@ -357,33 +354,9 @@ class ShaderPaintState {
         }
       }
 
-      // Sync animation clock.
-      if (!e.row.flags.animate()) {
-        e.clock_base_time_s = e.row.time_s;
-        e.accumulated_s = 0.0;
-        e.started_at_ms.reset();
-        live_nodes_.erase(nid);
-      } else {
-        if (inserted || std::bit_cast<uint32_t>(e.clock_base_time_s) != std::bit_cast<uint32_t>(e.row.time_s)) {
-          e.clock_base_time_s = e.row.time_s;
-          e.accumulated_s = 0.0;
-          e.started_at_ms = e.row.flags.paused() ? std::nullopt : std::optional<uint64_t>(now_ms);
-        } else if (e.row.flags.paused()) {
-          if (e.started_at_ms.has_value()) {
-            if (now_ms >= *e.started_at_ms) {
-              e.accumulated_s += static_cast<double>(now_ms - *e.started_at_ms) * 0.001;
-            }
-            e.started_at_ms.reset();
-          }
-        } else if (!e.started_at_ms.has_value()) {
-          e.started_at_ms = now_ms;
-        }
-        if (e.row.flags.is_running()) {
-          live_nodes_.insert(nid);
-        } else {
-          live_nodes_.erase(nid);
-        }
-      }
+      e.sync_clock(reduced_, now_ms);
+      if (e.row.flags.is_running()) live_nodes_.insert(nid);
+      else live_nodes_.erase(nid);
 
       if (changed) invalidator.invalidate(nid);
     };
@@ -409,8 +382,19 @@ class ShaderPaintState {
     return inspect_spirv_header(*e->source_view);
   }
 
-  [[nodiscard]] bool has_live_nodes() const noexcept { return !live_nodes_.empty(); }
+  // Keep the authored live set while held. Toggling the preference requires no
+  // table rebind, resource reads or set allocations.
+  void set_reduced_motion(bool reduced, uint64_t now_ms = host::steady_now_ms()) noexcept {
+    if (reduced_ == reduced) return;
+    reduced_ = reduced;
+    for (uint32_t nid : live_nodes_) {
+      if (auto it = entries_.find(nid); it != entries_.end()) it->second.sync_clock(reduced_, now_ms);
+    }
+  }
+  [[nodiscard]] const auto& animated_nodes() const noexcept { return live_nodes_; }
+  [[nodiscard]] bool has_live_nodes() const noexcept { return !reduced_ && !live_nodes_.empty(); }
   void invalidate_live_nodes(host::PaintInvalidator invalidator) const noexcept {
+    if (reduced_) return;
     for (const uint32_t nid : live_nodes_) invalidator.invalidate(nid);
   }
 
@@ -422,6 +406,7 @@ class ShaderPaintState {
 
  private:
   std::unordered_map<uint32_t, Entry> entries_;
+  bool reduced_ = false;
   std::unordered_set<uint32_t> live_nodes_;
 };
 

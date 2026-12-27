@@ -10,6 +10,16 @@ package io.github.nativeview.modules.shader;
  * </ul>
  */
 public final class ShaderAnimClock {
+    private boolean reduced;
+    private int authoredFlags;
+
+    /** Reconcile an OS change immediately, without a new row or a draw pass. */
+    public boolean setReducedMotion(boolean value, long nowMs) {
+        if (value == reduced) return startedAtMs >= 0L;
+        reduced = value;
+        return initialized && sync(baseTimeS, authoredFlags, nowMs);
+    }
+
     private boolean initialized;
     private int baseTimeBits;
     private float baseTimeS;
@@ -22,6 +32,7 @@ public final class ShaderAnimClock {
      * @return {@code true} when the shader is actively running ({@code animate && !paused}).
      */
     public boolean sync(float rowTimeS, int shaderFlags, long nowMs) {
+        authoredFlags = shaderFlags;
         final float base = ShaderUniforms.sanitizeF32(rowTimeS);
         final int baseBits = Float.floatToRawIntBits(base);
         if (!ShaderFlags.isAnimate(shaderFlags)) {
@@ -32,7 +43,7 @@ public final class ShaderAnimClock {
             startedAtMs = -1L;
             return false;
         }
-        final boolean paused = ShaderFlags.isPaused(shaderFlags);
+        final boolean paused = reduced || ShaderFlags.isPaused(shaderFlags);
         if (!initialized || baseTimeBits != baseBits) {
             initialized = true;
             baseTimeBits = baseBits;
@@ -65,6 +76,7 @@ public final class ShaderAnimClock {
     }
 
     public void reset() {
+        authoredFlags = 0;
         initialized = false;
         baseTimeBits = 0;
         baseTimeS = 0f;

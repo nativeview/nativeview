@@ -3,6 +3,7 @@
 #pragma once
 
 #include <gtk/gtk.h>
+#include <nv/shader/animation.hpp>
 #include <nv/shader/props.hpp>
 
 #include <cstdint>
@@ -22,6 +23,7 @@ class ShaderWidget final {
   [[nodiscard]] GtkWidget* widget() const noexcept { return area_; }
   [[nodiscard]] const shader_cxx::ShaderProps& props() const noexcept { return props_; }
 
+  [[nodiscard]] bool is_running() const noexcept { return clock_.running(); }
   void set_props(shader_cxx::ShaderProps props);
   void set_time_s(float time_s);
   void sync_tick() noexcept;
@@ -33,7 +35,8 @@ class ShaderWidget final {
   void stop_tick() noexcept;
 
   shader_cxx::ShaderProps props_{};
-  uint64_t start_ms_ = 0u;
+  shader_cxx::AnimationClock clock_;
+  GtkSettings* settings_ = nullptr;
   GtkWidget* area_ = nullptr;
   guint tick_id_ = 0u;
   gulong destroy_handler_ = 0u;

@@ -18,8 +18,8 @@
 #if defined(NV_GTK_HAS_EPOXY)
 #include <epoxy/gl.h>
 #include <gdk/gdk.h>
-#include <gtk/gtk.h>
 #endif
+#include <gtk/gtk.h>
 
 namespace nv::shader_gtk {
 
