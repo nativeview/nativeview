@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Text in Compiled SVG Artwork
+
+- **`<text>` in `svg!`, `include_svg!` and icon macros (`nativeview-svg-macros`, `nativeview-icons-macros`)** becomes outlines at build time, so a labelled diagram looks the same on every host and needs no font at run time. `<tspan>`, `<textPath>`, anchors, letter spacing, rotated text and text as a clip path work.
+- **The fonts are those of the app**: the `[[web.fonts]]` entries in the crate's `nativeview.toml`, with their weights and `unicode_range`, as TTF, OTF, WOFF or WOFF2. System fonts are never used, so a build gives the same picture on every machine.
+- **A missing family or character stops the build** and names it. Changing a font file or the manifest rebuilds the artwork.
+
+---
+
 ## Search and Filters over Data an App Holds
 
 - **`nativeview-search`** (`packages/framework/search`) is a full-text index with weighted fields. It ignores case and accents, completes the last word while somebody types, looks inside compound words, and tolerates typing errors in words it does not know. It has no dependencies and no I/O.

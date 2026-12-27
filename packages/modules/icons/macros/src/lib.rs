@@ -146,7 +146,7 @@ fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
     tail.push(punct(';'));
     tail.push(ident("ICON"));
 
-    svg_picture_block(&baked.path, &baked.words, PictureBinding::Static, tail)
+    svg_picture_block(&[baked.path], &baked.words, PictureBinding::Static, tail)
 }
 
 fn emit_baked_pack(baked: BakedPack) -> TokenStream {
@@ -173,7 +173,7 @@ fn emit_baked_pack(baked: BakedPack) -> TokenStream {
     tail.push(punct(';'));
     tail.push(ident("PACK"));
 
-    static_words_block(&baked.path, &baked.words, tail)
+    static_words_block(&[baked.path], &baked.words, tail)
 }
 
 fn parse_icon_args(input: TokenStream) -> Result<(String, Option<String>), String> {

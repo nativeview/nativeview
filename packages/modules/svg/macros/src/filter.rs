@@ -560,7 +560,7 @@ fn unsupported_primitive_name(p: &Primitive<usvg::Group>) -> &'static str {
 mod tests {
     use nativeview_svg::SvgItem;
 
-    use crate::lower::lower_via_usvg;
+    use crate::{fonts::AppFonts, lower::lower_via_usvg};
 
     fn unwrap_layers(mut items: &[SvgItem]) -> Vec<nativeview_svg::LayerEffect> {
         let mut out = Vec::new();
@@ -578,7 +578,7 @@ mod tests {
                 <g filter="{filter_attr}"><rect x="10" y="10" width="40" height="40" fill="#ff0000"/></g>
             </svg>"##
         );
-        let pic = lower_via_usvg(&svg).expect("filter SVG must lower");
+        let pic = lower_via_usvg(&svg, &AppFonts::of("".as_ref())).expect("filter SVG must lower");
         unwrap_layers(&pic.items())
     }
 

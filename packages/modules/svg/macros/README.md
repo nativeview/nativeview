@@ -42,9 +42,14 @@ assert!(MIXED.shape_count() > 0);
 - `usvg` (host only) handles CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance
   (`xlink:href`, `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>`
   drop-shadow/blur chains.
-- Markup outside the supported vector subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
-  non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
-  the reason. Editing the file rebuilds the calling crate.
+- `<text>` becomes outlines of the fonts that `[[web.fonts]]` declares in the `nativeview.toml` next
+  to the calling crate's `Cargo.toml` (TTF, OTF, WOFF or WOFF2, also variable), so it looks the same
+  on every platform. The fonts of the build machine are never used: a family or a character that no
+  declared font has is a compile error. The text itself is not in the picture, so describe it where
+  the picture is shown.
+- Markup outside the supported vector subset (`<image>`, `<mask>`, `<pattern>`, non-normal blend
+  modes, unsupported filter primitives) is a compile error naming the file and the reason.
+- Editing the file, or the fonts of a picture with text, rebuilds the calling crate.
 - Neither `roxmltree` nor `usvg` reaches the caller's target build or WASM bundle; app binaries
   carry only the flat picture words.
 

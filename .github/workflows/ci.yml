@@ -71,7 +71,9 @@ jobs:
         uses: taiki-e/install-action@cargo-deny
 
       - name: Install cargo-hakari
-        uses: taiki-e/install-action@cargo-hakari
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hakari
 
       - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny + workspace-hack drift)
         env:

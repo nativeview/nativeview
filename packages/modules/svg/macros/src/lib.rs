@@ -30,15 +30,21 @@
 //! - `usvg` (host only) handles CSS `<style>` rules, `<symbol>`/`<use>`, gradient inheritance
 //!   (`xlink:href`, `objectBoundingBox`, `gradientTransform`), `<clipPath>`, and Figma `<filter>`
 //!   drop-shadow/blur chains.
-//! - Markup outside the supported vector subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
-//!   non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
-//!   the reason. Editing the file rebuilds the calling crate.
+//! - `<text>` becomes outlines of the fonts that `[[web.fonts]]` declares in the `nativeview.toml` next
+//!   to the calling crate's `Cargo.toml` (TTF, OTF, WOFF or WOFF2, also variable), so it looks the same
+//!   on every platform. The fonts of the build machine are never used: a family or a character that no
+//!   declared font has is a compile error. The text itself is not in the picture, so describe it where
+//!   the picture is shown.
+//! - Markup outside the supported vector subset (`<image>`, `<mask>`, `<pattern>`, non-normal blend
+//!   modes, unsupported filter primitives) is a compile error naming the file and the reason.
+//! - Editing the file, or the fonts of a picture with text, rebuilds the calling crate.
 //! - Neither `roxmltree` nor `usvg` reaches the caller's target build or WASM bundle; app binaries
 //!   carry only the flat picture words.
 
 mod color_matrix;
 mod css_paint;
 mod filter;
+mod fonts;
 mod lower;
 mod paint;
 mod source;
@@ -52,11 +58,13 @@ use nativeview_svg::macro_support::{
 use nativeview_svg::{SvgMarkupError, SvgPicture};
 use proc_macro::TokenStream;
 
+use crate::fonts::AppFonts;
+
 /// `svg_picture!("assets/icons/house.svg")`: the [`nativeview_svg::SvgPicture`] of an SVG file (path
 /// relative to the calling crate's `Cargo.toml`), lowered and validated at compile time. Local
 /// UTF-8 files can be up to 8 MiB. The standard SVG 1.1 public doctype is ignored without
-/// fetching the DTD. The usual picture and resource limits still apply. Markup
-/// outside the supported vector illustration subset (`<text>`, `<image>`, `<mask>`, `<pattern>`,
+/// fetching the DTD. `<text>` becomes outlines of the fonts in the crate's `nativeview.toml`. The usual picture and resource limits still apply. Markup
+/// outside the supported vector illustration subset (`<image>`, `<mask>`, `<pattern>`,
 /// non-normal blend modes, unsupported filter primitives) is a compile error naming the file and
 /// the reason; editing the file rebuilds the caller. The calling crate depends on `nativeview-svg`
 /// (the expansion names `::nativeview_svg`). Evaluates to a zero-decode, zero-rehash,
@@ -67,51 +75,57 @@ pub fn svg_picture(input: TokenStream) -> TokenStream {
         .and_then(|relative| {
             let dir = std::env::var_os("CARGO_MANIFEST_DIR")
                 .ok_or("CARGO_MANIFEST_DIR is not set")?;
-            bake(&PathBuf::from(dir).join(relative))
+            let dir = PathBuf::from(dir);
+            bake(&dir.join(relative), &dir)
         })
         .map_or_else(|e| compile_error(&e), emit_baked_picture)
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct BakedPicture {
-    path: String,
+    /// The SVG file, and the fonts and their declaration if it has text.
+    sources: Vec<String>,
     words: Vec<u32>,
 }
 
 fn emit_baked_picture(baked: BakedPicture) -> TokenStream {
-    svg_picture_block(&baked.path, &baked.words, PictureBinding::Value, vec![ident("PIC")])
+    svg_picture_block(&baked.sources, &baked.words, PictureBinding::Value, vec![ident("PIC")])
 }
 
-/// Decodes and validates the SVG file at `path` into canonical flat `SvgPicture` words.
-fn bake(path: &Path) -> Result<BakedPicture, String> {
+/// Decodes and validates the SVG file at `path` into canonical flat `SvgPicture` words. Its text
+/// uses the fonts of the app in `app_dir`.
+fn bake(path: &Path, app_dir: &Path) -> Result<BakedPicture, String> {
     let shown = path.display();
+    let fonts = AppFonts::of(app_dir);
     let markup = source::read_svg(path).map_err(|e| format!("{shown}: {e}"))?;
-    let picture = lower_markup(&markup).map_err(|e| format!("{shown}: {e}"))?;
+    let picture = lower_markup(&markup, &fonts).map_err(|e| format!("{shown}: {e}"))?;
     let mut words = Vec::new();
     if !picture.write_words(&mut words) {
         return Err(format!("{shown}: the picture exceeds the nv.svg wire caps"));
     }
-    let path_str = path
-        .to_str()
-        .ok_or_else(|| format!("{shown}: path is not UTF-8"))?
-        .to_owned();
-    Ok(BakedPicture { path: path_str, words })
+    let sources = std::iter::once(path.to_owned())
+        .chain(fonts.sources())
+        .map(|p| p.into_os_string().into_string())
+        .collect::<Result<_, _>>()
+        .map_err(|p| format!("{}: path is not UTF-8", p.display()))?;
+    Ok(BakedPicture { sources, words })
 }
 
-fn lower_markup(markup: &str) -> Result<SvgPicture, String> {
+fn lower_markup(markup: &str, fonts: &AppFonts) -> Result<SvgPicture, String> {
     match parse_svg_file(markup) {
         Ok(pic) => Ok(pic),
         Err(err @ (SvgMarkupError::Xml(_) | SvgMarkupError::NotSvg)) => Err(err.to_string()),
         Err(SvgMarkupError::TooLarge) => {
             Err("SVG exceeds a structural, geometry or paint limit".to_owned())
         }
-        Err(_) => lower::lower_via_usvg(markup),
+        Err(_) => lower::lower_via_usvg(markup, fonts),
     }
 }
 
 #[cfg(test)]
 mod tests {
     mod artwork;
+    mod text;
 
     use super::*;
     use nativeview_test_support::loader_common::TempDirGuard;
@@ -120,8 +134,8 @@ mod tests {
         let dir = TempDirGuard::new(&format!("svg-{name}"));
         let path = dir.path().join(name);
         std::fs::write(&path, body).expect("write svg");
-        let baked = bake(&path)?;
-        assert_eq!(baked.path, path.to_str().expect("utf-8"));
+        let baked = bake(&path, dir.path())?;
+        assert_eq!(baked.sources, [path.to_str().expect("utf-8")]);
         Ok(baked)
     }
 
@@ -136,10 +150,10 @@ mod tests {
 
     #[test]
     fn bake_errors_name_the_file_and_the_reason() {
-        let e = bake_source("bad.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><text>x</text></svg>"#)
+        let e = bake_source("bad.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><foreignObject/></svg>"#)
             .expect_err("unsupported element");
-        assert!(e.contains("bad.svg") && e.contains("unsupported SVG element <text>"), "{e}");
-        let missing = bake(Path::new("/nonexistent/icon.svg")).expect_err("missing file");
+        assert!(e.contains("bad.svg") && e.contains("unsupported SVG element <foreignObject>"), "{e}");
+        let missing = bake(Path::new("/nonexistent/icon.svg"), Path::new("/nonexistent")).expect_err("missing file");
         assert!(missing.starts_with("/nonexistent/icon.svg: "), "{missing}");
     }
 
