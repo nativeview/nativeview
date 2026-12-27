@@ -291,7 +291,7 @@ pub fn preview() -> AnyView {
         .style(
             TypedStyle::new()
                 .position_relative().width_pct(100.0).height_pct(100.0)
-                .min_height_px(136.0).radius(14.0).overflow_clip()
+                .min_height_px(136.0).overflow_clip()
                 .linear_gradient(140.0, vec![
                     GradientStop::new(0.0, ColorRgba::rgb(0x07, 0x0B, 0x1A)),
                     GradientStop::new(0.55, ColorRgba::rgb(0x13, 0x17, 0x3C)),

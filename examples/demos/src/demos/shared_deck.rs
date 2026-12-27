@@ -326,7 +326,7 @@ pub fn preview() -> AnyView {
             .overflow_clip().translate(dx, dy).rotate(rot).border(1.0, ColorRgba::rgba(0xFF, 0xFF, 0xFF, 44)).box_shadows([sh_back]))
         .child(art_surface(card, true, false));
     Node::new().test_id("shared-deck-preview")
-        .style(TypedStyle::col().position_relative().width_pct(100.0).height_pct(100.0).min_height_px(176.0).align_items(FlexAlign::Center).justify_content(FlexJustify::Center).overflow_clip().radius(14.0)
+        .style(TypedStyle::col().position_relative().width_pct(100.0).height_pct(100.0).min_height_px(176.0).align_items(FlexAlign::Center).justify_content(FlexJustify::Center).overflow_clip()
             .linear_gradient(155.0, vec![GradientStop::new(0.0, ColorRgba::rgb(0xFC, 0xF7, 0xF0)), GradientStop::new(1.0, ColorRgba::rgb(0xEF, 0xE6, 0xDA))]))
         .children((wing(&CARDS[2], -34.0, 4.0, -10.0), wing(&CARDS[1], 34.0, 4.0, 9.0),
             Node::new().style(TypedStyle::new().position_relative().width_px(110.0).height_px(142.0).radius(16.0).corner_curve(CornerCurve::Continuous).overflow_clip().border(1.0, ColorRgba::rgba(0xFF, 0xFF, 0xFF, 76)).box_shadows([sh_main]))

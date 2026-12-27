@@ -166,7 +166,7 @@ pub fn preview() -> AnyView {
     let (sq, flat) = (CornerSpec::new(20.0, CornerKind::Squircle), CornerSpec::new(0.0, CornerKind::Round));
     Node::new()
         .style(TypedStyle::col().position_relative().width_pct(100.0).height_pct(100.0).min_height_px(184.0)
-            .bg(ColorRgba::rgb(0xF1, 0xF5, 0xF9)).border_radius(16.0).overflow_clip().align_items(FlexAlign::Center).padding_top(12.0).padding_x(14.0).gap(10.0))
+            .bg(ColorRgba::rgb(0xF1, 0xF5, 0xF9)).overflow_clip().align_items(FlexAlign::Center).padding_top(12.0).padding_x(14.0).gap(10.0))
         .children((
             Node::new().style(TypedStyle::row().height_px(26.0).padding_xy(11.0, 0.0).gap(7.0).bg(ISLAND_BG).border_radius(13.0).border_width(1.0).border_color(ISLAND_RIM).align_items(FlexAlign::Center)).children((
                 Node::new().style(TypedStyle::new().width_px(6.0).height_px(6.0).border_radius(3.0).bg(EMERALD)),

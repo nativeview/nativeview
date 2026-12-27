@@ -252,7 +252,7 @@ pub fn preview() -> AnyView {
         .child(Node::new().style(TypedStyle::new().width_pct(72.0).height_pct(100.0).border_radius(999.0).linear_gradient(90.0, grad(rgb(0x05, 0x96, 0x69), accent))));
     Node::new()
         .style(TypedStyle::col().width_pct(100.0).height_pct(100.0).padding_xy(16.0, 12.0).gap(10.0).align_items(FlexAlign::Center).justify_content(FlexJustify::Center)
-            .border_radius(16.0).linear_gradient(180.0, grad(rgb(0x18, 0x1C, 0x22), rgb(0x0E, 0x11, 0x15))).border(1.0, pal.hairline))
+            .linear_gradient(180.0, grad(rgb(0x18, 0x1C, 0x22), rgb(0x0E, 0x11, 0x15))))
         .children((dial, slider))
         .into_any_view()
 }

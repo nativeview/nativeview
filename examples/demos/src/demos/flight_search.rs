@@ -5,11 +5,11 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_motion::value::{use_animated_signal, with_delay, with_spring};
 use nativeview_motion::{AnimationSpec, KeyframeStep, NodeMotionExt, ReducedMotionBehavior, SpringSpec};
 use nativeview_reactive::{LocalSignal, ReadSignal};
-use nativeview_style::{BoxShape, TypedStyle, pct, px};
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AlignSelf, AriaRole, CursorKind, Interaction, PointerEvents, TextDecoration, WhiteSpace};
 use nativeview_ui::{InputKind, NativeTextInput};
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, Node, NodeRef, Text, table_effect, use_node_rect, use_node_ref};
@@ -26,7 +26,8 @@ const STRIP_SPRING: SpringSpec = SpringSpec::from_raw(380.0, 32.0, 1.0);
 const ROW_SPRING: SpringSpec = SpringSpec::from_raw(340.0, 30.0, 1.0);
 const PORTAL_SPRING: SpringSpec = SpringSpec::from_raw(280.0, 29.0, 1.0);
 const BAR_SPRING: SpringSpec = SpringSpec::from_raw(320.0, 26.0, 1.0);
-const STRIP_PAD_X: f32 = 6.0;
+const STRIP_PAD_LEFT: f32 = 1.0;
+const STRIP_PAD_RIGHT: f32 = 2.0;
 const DAY_COUNT: usize = 14;
 const FIRST_DAY: u8 = 11;
 const INITIAL_QUERY: &str = "or";
@@ -238,34 +239,46 @@ impl FlightState {
     }
 }
 
-fn preview_layer(inverted: bool) -> AnyView {
-    let (active_ink, muted_ink) = if inverted { (COBALT, COBALT) } else { (WHITE, PERIWINKLE) };
-    let rows: Vec<AnyView> = [("New Y", "ork", "£312", true), ("", "Orlando", "£364", false), ("T", "oronto", "£287", false)]
-        .into_iter().map(|(prefix, rest, fare, active)| {
-            let fg = if active { active_ink } else { muted_ink };
-            Node::new().style(TypedStyle::row().width_pct(100.0).height_px(28.0).align_items(FlexAlign::Center)).children((
-                Node::new().style(TypedStyle::row().width_pct(35.0).justify_content(FlexJustify::FlexEnd)).children(Text(prefix).style(label_style(15.5, 600, fg))),
-                Text(rest).style(label_style(15.5, 600, fg).flex_1()),
-                Text(fare).style(label_style(11.5, 500, fg).padding_right(14.0).tabular_nums()),
-            )).into_any_view()
-        }).collect();
-    Node::new().style(TypedStyle::col().width_pct(100.0).height_pct(100.0).bg(if inverted { WHITE } else { COBALT })).children((
-        Node::new().style(TypedStyle::row().width_pct(100.0).height_px(42.0).align_items(FlexAlign::Center).border_bottom_width(1.0).border_bottom_color(if inverted { COBALT } else { WHITE })).children((
-            Node::new().style(TypedStyle::row().width_pct(35.0).padding_right(8.0).justify_content(FlexJustify::FlexEnd)).children(Text("Fly to").style(label_style(15.5, 500, muted_ink))),
-            Text(INITIAL_QUERY).style(label_style(15.5, 600, active_ink)),
-        )),
-        Node::new().style(TypedStyle::col().width_pct(100.0).padding_top(8.0)).children(rows),
-    )).into_any_view()
-}
+const PREVIEW_ROWS: [(&str, &str, &str, bool); 5] = [
+    ("New Y", "ork", "£312", true),
+    ("", "Orlando", "£364", false),
+    ("Singap", "ore", "£498", false),
+    ("T", "oronto", "£287", false),
+    ("P", "orto", "£39", false),
+];
 
 /// Compact static zero-CPU gallery preview for the Aligned Flight Search demo.
 #[must_use]
 pub fn preview() -> AnyView {
-    ClipInversionPortal::new(preview_layer(false), preview_layer(true))
-        .clip_shape(BoxShape::inset(pct(0.0), pct(53.0), pct(0.0), pct(33.0), px(0.0)))
-        .background(WHITE)
-        .container_style(TypedStyle::new().width_pct(100.0).height_pct(100.0).min_height_px(148.0).bg(COBALT).border_radius(14.0).overflow_clip())
-        .into_any_view()
+    let base_rows: Vec<AnyView> = PREVIEW_ROWS.into_iter().map(|(prefix, rest, fare, active)| {
+        let fg = if active { WHITE } else { PERIWINKLE };
+        Node::new().style(TypedStyle::row().width_pct(100.0).height_px(30.0).align_items(FlexAlign::Center)).children((
+            Node::new().style(TypedStyle::row().width_pct(35.0).justify_content(FlexJustify::FlexEnd)).children(Text(prefix).style(label_style(16.0, 600, fg))),
+            Text(rest).style(label_style(16.0, 600, fg).flex_1()),
+            Text(fare).style(label_style(12.0, 500, fg).padding_right(16.0).tabular_nums()),
+        )).into_any_view()
+    }).collect();
+    let fg_rows: Vec<AnyView> = PREVIEW_ROWS.into_iter().map(|(_, rest, _, _)| {
+        Node::new().style(TypedStyle::row().height_px(30.0).align_items(FlexAlign::Center))
+            .children(Text(rest).style(label_style(16.0, 600, COBALT))).into_any_view()
+    }).collect();
+    let base = Node::new().style(TypedStyle::col().width_pct(100.0).height_pct(100.0).bg(COBALT)).children((
+        Node::new().style(TypedStyle::row().width_pct(100.0).height_px(48.0).align_items(FlexAlign::Center).border_bottom_width(1.0).border_bottom_color(WHITE)).children((
+            Node::new().style(TypedStyle::row().width_pct(35.0).padding_right(10.0).justify_content(FlexJustify::FlexEnd)).children(Text("Fly to").style(label_style(16.0, 500, PERIWINKLE))),
+            Text(INITIAL_QUERY).style(label_style(16.0, 600, WHITE).padding_left(1.0).flex_1()),
+            Text("9 matches").style(label_style(12.0, 500, PERIWINKLE).padding_right(16.0).tabular_nums()),
+        )),
+        Node::new().style(TypedStyle::col().width_pct(100.0).padding_top(10.0)).children(base_rows),
+    ));
+    let portal = Node::new()
+        .style(TypedStyle::col().position_absolute().inset_top_px(0.0).inset_left(Dimension::Percent(35.0)).width_px(18.5).height_px(218.0).bg(WHITE).overflow_clip().pointer_events_none())
+        .children((
+            Node::new().style(TypedStyle::row().width_pct(100.0).height_px(48.0).align_items(FlexAlign::Center).border_bottom_width(1.0).border_bottom_color(COBALT))
+                .children(Text(INITIAL_QUERY).style(label_style(16.0, 600, COBALT).padding_left(1.0))),
+            Node::new().style(TypedStyle::col().padding_top(10.0)).children(fg_rows),
+        ));
+    Node::new().style(TypedStyle::new().position_relative().width_pct(100.0).height_pct(100.0).min_height_px(148.0).bg(COBALT).overflow_clip())
+        .children((base, portal)).into_any_view()
 }
 
 fn caret_blink_animation() -> AnimationSpec {
@@ -481,11 +494,11 @@ pub fn view() -> AnyView {
     let init_qw = estimate_text_width(INITIAL_QUERY, init_m.font_size);
     let init_sh = (init_m.list_top + (matching_indices(INITIAL_QUERY).len() as f32) * init_m.row_h + 10.0).min(init_m.h);
     let (m_sl, qw_sw, m_sh, m_inset) = (Rc::clone(&metrics), Rc::clone(&query_width), Rc::clone(&metrics), Rc::clone(&metrics));
-    let strip_left = use_animated_signal(init_m.rail_x - STRIP_PAD_X, move || {
+    let strip_left = use_animated_signal(init_m.rail_x - STRIP_PAD_LEFT, move || {
         let m = m_sl();
-        with_spring(if state.query.get().is_empty() { m.rail_x - 3.0 } else { (m.rail_x - STRIP_PAD_X).max(0.0) }, STRIP_SPRING)
+        with_spring((m.rail_x - STRIP_PAD_LEFT).max(0.0), STRIP_SPRING)
     });
-    let strip_w = use_animated_signal(init_qw + 2.0 * STRIP_PAD_X, move || with_spring(if state.query.get().is_empty() { 2.0 } else { (qw_sw() + 2.0 * STRIP_PAD_X).max(12.0) }, STRIP_SPRING));
+    let strip_w = use_animated_signal(init_qw + STRIP_PAD_LEFT + STRIP_PAD_RIGHT, move || with_spring(if state.query.get().is_empty() { 2.0 } else { (qw_sw() + STRIP_PAD_LEFT + STRIP_PAD_RIGHT).max(10.0) }, STRIP_SPRING));
     let strip_h = use_animated_signal(init_sh, move || {
         let (m, count) = (m_sh(), matching_indices(&state.query.get()).len());
         with_spring(if count == 0 { m.header_h } else { (m.list_top + (count as f32) * m.row_h + 10.0).min(m.h) }, STRIP_SPRING)
@@ -543,7 +556,7 @@ pub fn view() -> AnyView {
     let probes = build_probes(state, metrics, query_probe_ref, &prefix_refs);
 
     Node::new().node_ref(root_ref)
-        .with(table_effect(true, |tx, node, _| { tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0)); }))
+        .with(table_effect(true, |tx, node, _: &bool| { tx.edit::<Interaction>(node).focusable(true).tab_index(Some(0)); }))
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let ev = cx.event();
             if ev.in_text_input() || ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() { return; }
