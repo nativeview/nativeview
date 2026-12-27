@@ -96,6 +96,13 @@ impl<C> InfiniteQueryOptions<C> {
         self.query_options = query_options;
         self
     }
+
+    /// Enables or disables automatic fetching for this infinite query (defaults to `true`).
+    #[inline]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.query_options.enabled = enabled;
+        self
+    }
 }
 
 /// Generation- and edge-stamped token returned by [`super::InfinitePageStore::begin_fetch`] to

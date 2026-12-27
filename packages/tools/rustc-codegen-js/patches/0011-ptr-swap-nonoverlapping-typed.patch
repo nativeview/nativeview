@@ -1,0 +1,54 @@
+rustc_codegen_js: implement `ptr::swap_nonoverlapping` via `typed_swap_nonoverlapping`.
+
+`core::ptr::swap_nonoverlapping` casts `*mut T` to `*mut u8` and swaps chunks of raw bytes via
+`swap_nonoverlapping_bytes`. In `rustc_codegen_js`'s Object model, a buffer of `T` holds JS values
+rather than flat bytes, so byte-chunk swapping over a scaled slot is invalid (exposed by
+`optimize_for_size` heapsort calling `slice::swap` -> `ptr::swap_nonoverlapping`). Swapping element
+by element via `typed_swap_nonoverlapping` works for both Object-model and linear-memory `ByteSet`
+types, and eliminates `swap_nonoverlapping_bytes` / `swap_chunk` helpers from emitted JS bundles.
+
+--- a/library/core/src/ptr/mod.rs
++++ b/library/core/src/ptr/mod.rs
+@@ -1432,15 +1432,17 @@
+             // SAFETY: Same preconditions as this function
+             unsafe { swap_nonoverlapping_const(x, y, count) }
+         } else {
+-            // Going though a slice here helps codegen know the size fits in `isize`
+-            let slice = slice_from_raw_parts_mut(x, count);
+-            // SAFETY: This is all readable from the pointer, meaning it's one
+-            // allocation, and thus cannot be more than isize::MAX bytes.
+-            let bytes = unsafe { mem::size_of_val_raw::<[T]>(slice) };
+-            if let Some(bytes) = NonZero::new(bytes) {
+-                // SAFETY: These are the same ranges, just expressed in a different
+-                // type, so they're still non-overlapping.
+-                unsafe { swap_nonoverlapping_bytes(x.cast(), y.cast(), bytes) };
++            // rustc_codegen_js: swap element-by-element via `typed_swap_nonoverlapping` so
++            // Object-model buffers (holding JS values, not flat bytes) and linear-memory buffers
++            // both swap soundly without byte-chunk punning.
++            if size_of::<T>() == 0 {
++                return;
++            }
++            let mut i = 0;
++            while i < count {
++                // SAFETY: `i` is in-bounds and the ranges are non-overlapping by precondition.
++                unsafe { crate::intrinsics::typed_swap_nonoverlapping(x.add(i), y.add(i)) };
++                i += 1;
+             }
+         }
+     )
+@@ -1472,6 +1474,7 @@
+ }
+ 
+ // Don't let MIR inline this, because we really want it to keep its noalias metadata
++#[allow(dead_code)]
+ #[rustc_no_mir_inline]
+ #[inline]
+ fn swap_chunk<const N: usize>(x: &mut MaybeUninit<[u8; N]>, y: &mut MaybeUninit<[u8; N]>) {
+@@ -1481,6 +1484,7 @@
+     *y = a;
+ }
+ 
++#[allow(dead_code)]
+ #[inline]
+ unsafe fn swap_nonoverlapping_bytes(x: *mut u8, y: *mut u8, bytes: NonZero<usize>) {
+     // Same as `swap_nonoverlapping::<[u8; N]>`.

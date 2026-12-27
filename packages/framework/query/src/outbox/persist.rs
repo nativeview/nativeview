@@ -61,6 +61,34 @@ impl MutationQueue {
         Ok(bytes.len())
     }
 
+    /// Atomically persists an empty outbox through [`OutboxLock::write_fenced`] and, only after
+    /// durable storage succeeds, drops all queued mutations, ID rewrites, undo/redo entries, and
+    /// their optimistic overlays from `cache` (safe for account sign-out / user switch).
+    pub fn clear_persisted<P: QueryPersister, L: OutboxLock>(
+        &mut self,
+        cache: &mut EntityCache,
+        persister: &P,
+        storage_key: &str,
+        lock: &L,
+        lease: &OutboxLockLease,
+        now_ms: u64,
+    ) -> Result<(), OutboxError> {
+        if !self.has_durable_client_id() {
+            return Err(OutboxError::MissingClientId);
+        }
+        let mut staged = self.clone();
+        staged.queue.clear();
+        staged.id_rewrites.clear();
+        staged.undo_stack.clear();
+        staged.redo_stack.clear();
+        let bytes = staged.encode_snapshot_bytes().map_err(|e| {
+            OutboxError::Persist(PersistError::Storage(format!("encode outbox failed: {e}")))
+        })?;
+        lock.write_fenced(persister, storage_key, lease, now_ms, &bytes)?;
+        self.clear(cache);
+        Ok(())
+    }
+
     pub(super) fn encode_snapshot_bytes(&self) -> Result<Vec<u8>, nativeview_codec::CodecError> {
         let snap = PersistedOutbox {
             client_id: self.client_id,

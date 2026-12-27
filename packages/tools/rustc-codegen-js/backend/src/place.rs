@@ -464,7 +464,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     pub(crate) fn write_place(&self, place: Place<'tcx>, value: Expr) -> Vec<Stmt> {
         let (target, ty) = self.codegen_place(place);
         if crate::value::is_zst(self.tcx, ty) || matches!(target, JsPlace::Var(Expr::Undefined)) {
-            return if matches!(value, Expr::Undefined) {
+            return if jsast::is_effect_free(&value) {
                 Vec::new()
             } else {
                 vec![jsast::expr_stmt(value)]
@@ -490,7 +490,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
         let walk = self.walk_place(place);
         let expr = if let Some(identity) = walk.identity {
             identity
-        } else if let JsPlace::Array(pointer, width) = &walk.place {
+        } else if let JsPlace::Array(pointer, width) = &walk.place
+            && is_indirect(self.tcx, walk.ty)
+        {
             jsast::rt_call("array_ref", vec![pointer.clone(), jsast::num(*width as f64)])
         } else if is_indirect(self.tcx, walk.ty) {
             self.read(&walk.place)

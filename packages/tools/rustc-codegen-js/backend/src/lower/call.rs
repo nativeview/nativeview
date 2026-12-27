@@ -150,7 +150,12 @@ pub(super) fn lower_call(
 
     let call = match callee {
         IrCallee::Nop => return out,
-        IrCallee::Direct(name) => jsast::call(jsast::id(name.as_str()), arg_exprs),
+        IrCallee::Direct(name) => {
+            while matches!(arg_exprs.last(), Some(Expr::Undefined)) {
+                arg_exprs.pop();
+            }
+            jsast::call(jsast::id(name.as_str()), arg_exprs)
+        }
         IrCallee::Runtime(name) => jsast::rt_call(name.clone(), arg_exprs),
         IrCallee::Indirect(op) => {
             let (mut pre, target) = lower_operand(cx, op);
@@ -166,6 +171,9 @@ pub(super) fn lower_call(
             out.push(bind);
             let mut cargs = vec![jsast::member(r_id.clone(), "ptr")];
             cargs.extend(rest.iter().cloned());
+            while cargs.len() > 1 && matches!(cargs.last(), Some(Expr::Undefined)) {
+                cargs.pop();
+            }
             jsast::call(
                 jsast::index(jsast::member(r_id, "meta"), jsast::num(*slot as f64)),
                 cargs,

@@ -76,7 +76,7 @@ mod tests {
     fn choose_text_only_for_exact_utf8_that_saves_source_bytes_after_escaping() {
         assert!(render("a🦀b".repeat(32).as_bytes()).starts_with("__rt.utf8("));
         assert!(render(&[0xff, 0].repeat(64)).starts_with("__rt.b64a("));
-        assert!(render(&[b'\\', b'"'].repeat(64)).starts_with("__rt.b64a("));
+        assert!(render(&b"\\\"".repeat(64)).starts_with("__rt.b64a("));
         assert!(render(&[0, 1, 2, 3].repeat(64)).starts_with("__rt.b64a("));
     }
 }

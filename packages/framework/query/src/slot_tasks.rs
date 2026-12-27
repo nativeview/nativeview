@@ -60,10 +60,26 @@ impl<T, W> SlotTaskTable<T, W> {
     /// Returns `true` when an active task is currently tracked for `(handle.slot, handle.generation, inv_ver)`.
     #[inline]
     pub fn has_active_for(&self, handle: QueryHandle, inv_ver: u64) -> bool {
+        self.has_active_matching(handle, inv_ver, |_| true)
+    }
+
+    /// Returns `true` when an active task is currently tracked for `(handle.slot, handle.generation, inv_ver)`
+    /// and its companion `extra` satisfies `pred`.
+    #[inline]
+    pub fn has_active_matching(
+        &self,
+        handle: QueryHandle,
+        inv_ver: u64,
+        pred: impl FnOnce(&W) -> bool,
+    ) -> bool {
         self.entries
             .get(handle.slot.index())
             .and_then(Option::as_ref)
-            .is_some_and(|entry| entry.slot_gen == handle.generation && entry.inv_ver == inv_ver)
+            .is_some_and(|entry| {
+                entry.slot_gen == handle.generation
+                    && entry.inv_ver == inv_ver
+                    && pred(&entry.extra)
+            })
     }
 
     /// Mutably borrows the active entry at `slot`, if any.
@@ -114,5 +130,21 @@ impl<T, W> SlotTaskTable<T, W> {
     /// Drains all active entries for teardown cancellation.
     pub fn drain_all(&mut self) -> Vec<SlotTaskEntry<T, W>> {
         self.entries.drain(..).flatten().collect()
+    }
+
+    /// Drains and returns every active entry satisfying `pred`, leaving non-matching entries intact.
+    pub fn drain_matching(
+        &mut self,
+        mut pred: impl FnMut(&SlotTaskEntry<T, W>) -> bool,
+    ) -> Vec<SlotTaskEntry<T, W>> {
+        let mut drained = Vec::new();
+        for slot in &mut self.entries {
+            if slot.as_ref().is_some_and(&mut pred)
+                && let Some(entry) = slot.take()
+            {
+                drained.push(entry);
+            }
+        }
+        drained
     }
 }

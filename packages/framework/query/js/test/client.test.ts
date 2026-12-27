@@ -4,8 +4,10 @@ import http from 'node:http';
 import * as nv from '@nativeview/host';
 import {
   QueryClient,
+  QueryClientHandle,
   QueryEntryState,
   loadQueryWasm,
+  registerQueryRouter,
   tryResolveQueryWasmBytes,
   type LoadedQueryModule,
   type QuerySlotsChangedEvent,
@@ -178,8 +180,16 @@ test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehyd
     ac1.abort();
     await pump1;
 
-    // 6. RAII handle close + double close
-    client.unsubscribe(h, slot);
+    // 6. Router dispatch for adjustSlotEnabled, unsubscribeWithEnabled, and clear
+    client.adjustSlotEnabled(h, slot, true, false);
+    assert.equal(client.onFocus(h).includes(slot), false);
+    client.adjustSlotEnabled(h, slot, false, true);
+    client.clear(h);
+    assert.equal(client.read(h, slot).state, QueryEntryState.Pending);
+    assert.equal(client.read(h, slot).dataBytes, null);
+
+    // 7. RAII handle close + double close
+    client.unsubscribeWithEnabled(h, slot, true);
     client.destroyClient(h2);
     client.destroyClient(h);
     assert.equal(client.liveClientCount(), 0);
@@ -190,5 +200,102 @@ test('QueryClient live WASM runs async fetch, runAction invalidation, NV0Q dehyd
     await Promise.allSettled([pump1, pump2]);
     mod?.dispose();
     await close();
+  }
+});
+
+test('WasmServiceRouter dispatches clear, unsubscribeWithEnabled, and adjustSlotEnabled cleanly', () => {
+  const calls: string[] = [];
+  const fakeBackend = {
+    createClient() {
+      return new QueryClientHandle(7n);
+    },
+    destroyClient() {},
+    liveClientCount() {
+      return 1;
+    },
+    subscribe() {
+      return 42n;
+    },
+    unsubscribe() {},
+    unsubscribeWithEnabled(client: QueryClientHandle, slotHandle: bigint, wasEnabled: boolean) {
+      calls.push(`unsubscribeWithEnabled:${client.requireRawValue()}:${slotHandle}:${wasEnabled}`);
+    },
+    adjustSlotEnabled(
+      client: QueryClientHandle,
+      slotHandle: bigint,
+      wasEnabled: boolean,
+      nowEnabled: boolean,
+    ) {
+      calls.push(
+        `adjustSlotEnabled:${client.requireRawValue()}:${slotHandle}:${wasEnabled}->${nowEnabled}`,
+      );
+    },
+    read() {
+      return {
+        state: QueryEntryState.Pending,
+        dataBytes: null,
+        errorKind: null,
+        errorBytes: null,
+        updatedAtMs: 0n,
+        isFetching: false,
+      };
+    },
+    isStale() {
+      return true;
+    },
+    liveSlotCount() {
+      return 0;
+    },
+    async fetch() {
+      throw new Error('unused');
+    },
+    async runAction() {
+      throw new Error('unused');
+    },
+    setQueryData() {},
+    invalidateTag() {
+      return 0;
+    },
+    invalidateAll() {
+      return 0;
+    },
+    clear(client: QueryClientHandle) {
+      calls.push(`clear:${client.requireRawValue()}`);
+    },
+    dehydrate() {
+      return new Uint8Array(0);
+    },
+    hydrate() {
+      return 0;
+    },
+    onFocus() {
+      return [];
+    },
+    onReconnect() {
+      return [];
+    },
+    dispose() {},
+  };
+
+  const router = new nv.WasmServiceRouter();
+  const unreg = registerQueryRouter(fakeBackend, router);
+  try {
+    const client = QueryClient.fromTransport(router);
+    const h = new QueryClientHandle(7n);
+    client.adjustSlotEnabled(h, 42n, false, true);
+    client.adjustSlotEnabled(h, 42n, true, false);
+    client.clear(h);
+    client.unsubscribeWithEnabled(h, 42n, false);
+    client.unsubscribeWithEnabled(h, 99n, true);
+
+    assert.deepEqual(calls, [
+      'adjustSlotEnabled:7:42:false->true',
+      'adjustSlotEnabled:7:42:true->false',
+      'clear:7',
+      'unsubscribeWithEnabled:7:42:false',
+      'unsubscribeWithEnabled:7:99:true',
+    ]);
+  } finally {
+    unreg();
   }
 });

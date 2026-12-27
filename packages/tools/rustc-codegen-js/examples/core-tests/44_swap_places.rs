@@ -5,7 +5,7 @@
 //! the next round would clear the live one as well.
 
 #![allow(internal_features)]
-#![feature(core_intrinsics)]
+#![feature(core_intrinsics, ptr_metadata)]
 #![no_std]
 #![no_main]
 
@@ -62,6 +62,17 @@ fn size(shape: &Shape) -> i32 {
         Shape::Line { from, to } => to - from,
     }
 }
+
+trait DefaultMarker {
+    fn tag(&self) -> i32 {
+        77
+    }
+}
+
+struct UnitA;
+struct UnitB;
+impl DefaultMarker for UnitA {}
+impl DefaultMarker for UnitB {}
 
 #[unsafe(no_mangle)]
 pub fn rust_entry() {
@@ -121,4 +132,53 @@ pub fn rust_entry() {
     }
     print_i32(size(&a));
     print_i32(size(&b));
+
+    // `ptr::swap_nonoverlapping` & `slice::swap` on non-byte Struct arrays.
+    let mut qs: [Queue; 4] = [
+        Queue { events: alloc::vec![1], total: 10 },
+        Queue { events: alloc::vec![2, 3], total: 20 },
+        Queue { events: alloc::vec![4, 5, 6], total: 30 },
+        Queue { events: alloc::vec![7, 8, 9, 10], total: 40 },
+    ];
+    unsafe {
+        let base = qs.as_mut_ptr();
+        core::ptr::swap_nonoverlapping(base, base.add(2), 2);
+    }
+    qs.swap(0, 3);
+    for q in &qs {
+        show(q);
+    }
+
+    // `ptr::swap_nonoverlapping` & `slice::swap` on ZST slices.
+    let mut zsts = [(), (), (), ()];
+    unsafe {
+        let zp = zsts.as_mut_ptr();
+        core::ptr::swap_nonoverlapping(zp, zp.add(2), 2);
+    }
+    zsts.swap(0, 3);
+    print_i32(zsts.len() as i32);
+
+    // `ptr::swap_nonoverlapping` & `slice::swap` on ByteSet scalars (seeded via `to_ne_bytes`).
+    let mut words: [u32; 4] = [0x1122_3344, 0x5566_7788, 0x99aa_bbcc, 0xddee_ff00];
+    let byte_probe = words[0].to_ne_bytes()[0] as i32;
+    unsafe {
+        let wp = words.as_mut_ptr();
+        core::ptr::swap_nonoverlapping(wp, wp.add(2), 2);
+    }
+    words.swap(1, 2);
+    print_i32(byte_probe);
+    for w in words {
+        print_i32(w as i32);
+    }
+
+    // Distinct concrete unit types sharing a default-method trait must keep distinct vtable metadata.
+    let ua1 = UnitA;
+    let ua2 = UnitA;
+    let ub = UnitB;
+    let da1: &dyn DefaultMarker = &ua1;
+    let da2: &dyn DefaultMarker = &ua2;
+    let db: &dyn DefaultMarker = &ub;
+    print_i32(da1.tag() + db.tag());
+    print_i32(i32::from(core::ptr::metadata(da1) == core::ptr::metadata(da2)));
+    print_i32(i32::from(core::ptr::metadata(da1) != core::ptr::metadata(db)));
 }

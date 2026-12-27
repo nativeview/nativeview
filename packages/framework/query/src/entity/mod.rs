@@ -63,6 +63,25 @@ impl EntityCache {
         Self::default()
     }
 
+    /// Drops every cached server table, table watermark, durable deletion watermark, and
+    /// optimistic overlay, resetting [`Self::snapshot_stamp`] to default while keeping active
+    /// record subscriptions registered and notifying each subscribed record once.
+    ///
+    /// On account sign-out / user switch, call this alongside [`crate::QueryClient::clear`] and
+    /// [`crate::MutationQueue::clear`] (or [`crate::MutationQueue::clear_persisted`]).
+    pub fn clear(&mut self) {
+        self.server_tables.clear();
+        self.table_watermarks.clear();
+        self.deletion_watermarks.clear();
+        self.overlays_by_record.clear();
+        self.overlay_record_by_id.clear();
+        self.snapshot_stamp = SnapshotStamp::default();
+        if !self.subs_by_record.is_empty() {
+            let changed: BTreeSet<RecordKey> = self.subs_by_record.keys().cloned().collect();
+            self.notify_changed(&changed);
+        }
+    }
+
     /// Returns the highest server [`SnapshotStamp`] applied across all tables.
     #[inline]
     pub const fn snapshot_stamp(&self) -> SnapshotStamp {

@@ -144,6 +144,7 @@ fn default_opts() -> QueryOptions {
         retry_count: 0,
         refetch_on_focus: true,
         refetch_on_reconnect: true,
+        enabled: None,
     }
 }
 
@@ -368,4 +369,113 @@ fn steady_state_wire_dispatch_is_zero_alloc_and_http_rpc_works() {
         sink_ctx: core::ptr::null_mut(),
         emit_fn: None,
     });
+}
+
+#[test]
+fn direct_query_engine_clear_and_disabled_options_work() {
+    let mut engine = DirectQueryEngine::new();
+    let client = engine
+        .create_client(QueryClientConfig {
+            base_url: "http://127.0.0.1:1".to_owned(),
+            rpc_prefix: "/rpc".to_owned(),
+            default_stale_time_ms: 60_000,
+            default_gc_time_ms: 300_000,
+            bearer_token: None,
+            allow_loopback: true,
+            timeout_ms: 1_000,
+        })
+        .expect("create_client");
+
+    let mut disabled_opts = default_opts();
+    disabled_opts.enabled = Some(false);
+    let h_disabled = engine
+        .subscribe(client, "demo.v1/Disabled", b"a", vec!["t".into()], disabled_opts)
+        .expect("subscribe disabled");
+    assert!(engine.on_focus(client).expect("on_focus").is_empty());
+    assert!(engine.on_reconnect(client).expect("on_reconnect").is_empty());
+    assert_eq!(engine.invalidate_all(client).expect("invalidate_all"), 0);
+
+    // Omitting `enabled` (`None`) MUST default to enabled (`true`) and appear in `on_focus()`.
+    let h_active = engine
+        .subscribe(client, "demo.v1/Active", b"b", vec!["t".into()], default_opts())
+        .expect("subscribe active");
+    assert_eq!(engine.on_focus(client).expect("on_focus default None"), vec![h_active]);
+    assert_eq!(engine.on_reconnect(client).expect("on_reconnect default None"), vec![h_active]);
+    assert_eq!(engine.invalidate_all(client).expect("invalidate_all default None"), 1);
+
+    // Out-of-order mixed enabled + disabled subscribers on shared slots (zero-alloc exact tracking):
+    // 1. A (`enabled: None`/true) + B (`enabled: Some(false)`) -> A unsubscribes FIRST -> disabled!
+    let mut disabled_opts_b = default_opts();
+    disabled_opts_b.enabled = Some(false);
+    let h_o1_a = engine
+        .subscribe(client, "demo.v1/Mix1", b"m1", vec!["t".into()], default_opts())
+        .expect("subscribe Mix1 A enabled");
+    let h_o1_b = engine
+        .subscribe(client, "demo.v1/Mix1", b"m1", vec!["t".into()], disabled_opts_b.clone())
+        .expect("subscribe Mix1 B disabled");
+    assert_eq!(h_o1_a, h_o1_b);
+    assert_eq!(engine.on_focus(client).expect("Mix1 enabled").len(), 2);
+    engine
+        .unsubscribe_with_enabled(client, h_o1_a, true)
+        .expect("unsub Mix1 A (enabled) first");
+    assert_eq!(
+        engine.on_focus(client).expect("Mix1 becomes disabled after A unmounts"),
+        vec![h_active]
+    );
+    assert_eq!(
+        engine.on_reconnect(client).expect("Mix1 skipped on reconnect"),
+        vec![h_active]
+    );
+    assert_eq!(engine.invalidate_all(client).expect("Mix1 skipped on invalidate_all"), 1);
+    // Toggle remaining B `false -> true` via adjust_slot_enabled (plus idempotent no-op `(true, true)`).
+    engine
+        .adjust_slot_enabled(client, h_o1_b, false, true)
+        .expect("enable Mix1 B");
+    engine
+        .adjust_slot_enabled(client, h_o1_b, true, true)
+        .expect("idempotent adjust");
+    assert_eq!(engine.on_focus(client).expect("Mix1 re-enabled").len(), 2);
+    engine
+        .unsubscribe_with_enabled(client, h_o1_b, true)
+        .expect("unsub Mix1 B");
+
+    // 2. A (`enabled: Some(false)`) + B (`enabled: None`/true) -> A unsubscribes FIRST -> stays enabled!
+    let h_o2_a = engine
+        .subscribe(client, "demo.v1/Mix2", b"m2", vec!["t".into()], disabled_opts_b)
+        .expect("subscribe Mix2 A disabled");
+    let h_o2_b = engine
+        .subscribe(client, "demo.v1/Mix2", b"m2", vec!["t".into()], default_opts())
+        .expect("subscribe Mix2 B enabled");
+    assert_eq!(h_o2_a, h_o2_b);
+    engine
+        .unsubscribe_with_enabled(client, h_o2_a, false)
+        .expect("unsub Mix2 A (disabled) first");
+    assert_eq!(engine.on_focus(client).expect("Mix2 stays enabled").len(), 2);
+    assert_eq!(engine.on_reconnect(client).expect("Mix2 stays on reconnect").len(), 2);
+    assert_eq!(engine.invalidate_all(client).expect("Mix2 stays on invalidate_all"), 2);
+    engine
+        .unsubscribe_with_enabled(client, h_o2_b, true)
+        .expect("unsub Mix2 B");
+
+    let h_inactive = engine
+        .subscribe(client, "demo.v1/Inactive", b"c", vec!["t".into()], default_opts())
+        .expect("subscribe inactive");
+    engine
+        .set_query_data(client, "demo.v1/Active", b"b", b"ALICE_A")
+        .expect("set active");
+    engine
+        .set_query_data(client, "demo.v1/Inactive", b"c", b"ALICE_I")
+        .expect("set inactive");
+    engine.unsubscribe(client, h_inactive).expect("unsub inactive");
+    assert_eq!(engine.live_slot_count(client).expect("live"), 5);
+
+    engine.clear(client).expect("clear");
+    assert_eq!(engine.live_slot_count(client).expect("live after clear"), 2);
+    let snap = engine.read(client, h_active).expect("read active");
+    assert_eq!(snap.state, QueryEntryState::Pending);
+    assert!(snap.data_bytes.is_none());
+    assert!(engine.read(client, h_inactive).is_err());
+    engine.unsubscribe_with_enabled(client, h_disabled, false).expect("unsub disabled");
+    engine.unsubscribe(client, h_active).expect("unsub active");
+    engine.destroy_client(client).expect("destroy");
 }

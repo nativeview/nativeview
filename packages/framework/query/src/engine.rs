@@ -8,13 +8,15 @@ use nativeview_rpc::{
     RpcError, RpcStatus, TagSink, Transport,
 };
 
+use core::sync::atomic::AtomicU64;
 use core::task::Waker;
 
+use crate::invalidation::apply_subscribe_options;
 use crate::optimistic::{prepare_recompute_job, settle_layers_up_to};
 use crate::slab::{
     pack_invalidation_version, rpc_status_from_u8, QueryMeta, QueryPayload, QuerySlotId,
     RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
-    FLAG_IS_FETCHING, FLAG_IS_INVALIDATED, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT,
+    FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 use crate::state::CacheState;
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,6 +69,7 @@ pub(crate) struct QueryClientInner<T, C> {
     pub(crate) codec: C,
     pub(crate) clock: Shared<dyn Clock>,
     pub(crate) config: QueryClientConfig,
+    pub(crate) clear_epoch: AtomicU64,
     pub(crate) state: CacheLock<CacheState>,
 }
 
@@ -139,6 +142,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 codec,
                 clock,
                 config,
+                clear_epoch: AtomicU64::new(0),
                 state: CacheLock::new(CacheState::new()),
             }),
         }
@@ -231,32 +235,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let mut interest_changed = false;
             let handle = if let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) {
                 let idx = slot.index();
-                let meta = &mut s.metas[idx];
-                if meta.subscriber_count == 0 {
-                    meta.stale_time_ms = options.stale_time_ms;
-                    meta.gc_time_ms = options.gc_time_ms;
-                    if options.refetch_on_focus {
-                        meta.flags |= FLAG_REFETCH_ON_FOCUS;
-                    } else {
-                        meta.flags &= !FLAG_REFETCH_ON_FOCUS;
-                    }
-                    if options.refetch_on_reconnect {
-                        meta.flags |= FLAG_REFETCH_ON_RECONNECT;
-                    } else {
-                        meta.flags &= !FLAG_REFETCH_ON_RECONNECT;
-                    }
-                    s.payloads[idx].options = options;
-                } else {
-                    // Merge shared-slot options conservatively across concurrent subscribers.
-                    meta.stale_time_ms = meta.stale_time_ms.min(options.stale_time_ms);
-                    meta.gc_time_ms = meta.gc_time_ms.max(options.gc_time_ms);
-                    if options.refetch_on_focus {
-                        meta.flags |= FLAG_REFETCH_ON_FOCUS;
-                    }
-                    if options.refetch_on_reconnect {
-                        meta.flags |= FLAG_REFETCH_ON_RECONNECT;
-                    }
-                }
+                apply_subscribe_options(s, slot, options);
                 s.payloads[idx].proc_name = P::NAME;
                 if s.attach_slot_tags(slot, sink.as_slice(), sink.is_overflow_all()) {
                     interest_changed = true;
@@ -268,7 +247,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
                 s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
-                s.insert_slot(
+                let h = s.insert_slot(
                     P::ID,
                     P::NAME,
                     key_hash,
@@ -277,7 +256,11 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     sink.as_slice(),
                     sink.is_overflow_all(),
                     now_ms,
-                )
+                );
+                if options.enabled {
+                    s.payloads[h.slot.index()].enabled_subscribers = 1;
+                }
+                h
             };
 
             if s.activate_slot(handle.slot) {
@@ -295,21 +278,10 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         Ok(handle)
     }
 
-    /// Unsubscribes one observer from `handle`. Starts the GC countdown when `subscriber_count`
-    /// reaches `0`.
+    /// Unsubscribes one observer from `handle` (assuming it was subscribed with `enabled: true`).
+    /// For observers that may have been disabled, prefer [`Self::unsubscribe_with_enabled`].
     pub fn unsubscribe(&self, handle: QueryHandle) {
-        let now_ms = self.inner.clock.now_ms();
-        let tag_cb = self.inner.state.with(|s| {
-            if !s.is_live(handle) {
-                return None;
-            }
-            s.deactivate_slot(handle.slot, now_ms)
-                .then(|| s.tag_interest_cb.clone())
-                .flatten()
-        });
-        if let Some(cb) = tag_cb {
-            cb();
-        }
+        self.unsubscribe_with_enabled(handle, true);
     }
 
     /// Reads the current typed [`QuerySnapshot`] for `handle` (zero heap allocations on cache hit;
@@ -483,8 +455,10 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             if !s.is_live(handle) {
                 return false;
             }
-            let meta = s.metas[handle.slot.index()];
-            !meta.is_fetching()
+            let idx = handle.slot.index();
+            let meta = s.metas[idx];
+            s.payloads[idx].is_enabled(meta.subscriber_count)
+                && !meta.is_fetching()
                 && !meta.is_stream_pending()
                 && meta.is_stale(now_ms, s.wildcard_epoch, grace)
         })

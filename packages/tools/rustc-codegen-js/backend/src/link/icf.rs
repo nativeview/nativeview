@@ -317,4 +317,46 @@ mod tests {
             "function caller(){return export_a(1)}\n"
         );
     }
+
+    #[test]
+    fn preserves_distinct_type_vtables() {
+        let mut table = BTreeMap::new();
+        for (name, js) in [
+            ("vtable$a$h0", "const vtable$a$h0=[null,0,1,fn$h1];\n"),
+            ("vtable$b$h2", "const vtable$b$h2=[null,0,1,fn$h1];\n"),
+        ] {
+            table.insert(
+                JsName::new(name.into()),
+                LinkItem {
+                    name: JsName::new(name.into()),
+                    kind: ItemKind::Vtable,
+                    js: js.into(),
+                    refs: BTreeSet::from([JsName::new("fn$h1".into())]),
+                    zombies: Vec::new(),
+                    seeds: Vec::new(),
+                    ir: None,
+                    linkage: Linkage::internal(),
+                    debug_path: name.into(),
+                    map: ItemMap::default(),
+                    dts: None,
+                },
+            );
+        }
+        let caller = make_fn(
+            "entry",
+            "(){return vtable$a$h0!==vtable$b$h2}",
+            &["vtable$a$h0", "vtable$b$h2"],
+            Linkage::exported("entry".into()),
+        );
+        table.insert(caller.name.clone(), caller);
+        let mut reachable: Vec<JsName> = table.keys().cloned().collect();
+        let folded = fold_identical_functions(&mut table, &mut reachable);
+        assert_eq!(folded, 0);
+        assert!(table.contains_key(&JsName::new("vtable$a$h0".into())));
+        assert!(table.contains_key(&JsName::new("vtable$b$h2".into())));
+        assert_eq!(
+            table[&JsName::new("entry".into())].js,
+            "function entry(){return vtable$a$h0!==vtable$b$h2}\n"
+        );
+    }
 }

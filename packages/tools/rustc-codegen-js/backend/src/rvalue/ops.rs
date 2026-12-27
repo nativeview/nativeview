@@ -77,8 +77,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// `BinOp::AddWithOverflow` and its siblings: the wrapped result paired with whether it wrapped.
     ///
     /// The destination is a `(T, bool)` tuple, which is a two element JS array. The exact result is
-    /// computed once and bound by an immediately applied arrow function: a `let` would need a
-    /// statement, and an rvalue is lowered in expression position.
+    /// stored in a hoisted function temporary inside a comma sequence expression instead of an
+    /// arrow IIFE, avoiding per-op closure allocation and call-frame overhead under `--jitless`
+    /// while letting `jsast::index` fold away the tuple when only `.0` or `.1` is consumed.
     ///
     /// A 32 bit product is not exact in a double, and does not have to be — it is only compared for
     /// *equality* with the wrapped result, and a rounded product that overflowed is never equal to
@@ -101,18 +102,15 @@ impl<'tcx> FnCx<'_, 'tcx> {
             _ => JsBinOp::Mul,
         };
         let exact = jsast::binary(js_op, lhs, rhs);
-        let bound = jsast::id(OVERFLOW_PARAM);
+        let bound = jsast::id(self.temp_name());
         let wrapped = mask(repr, signed, bits, bound.clone());
-        jsast::call(
-            jsast::arrow(
-                vec![OVERFLOW_PARAM.to_string()],
-                jsast::array(vec![
-                    wrapped.clone(),
-                    jsast::binary(JsBinOp::StrictNe, wrapped, bound),
-                ]),
-            ),
-            vec![exact],
-        )
+        jsast::seq(vec![
+            jsast::assign(bound.clone(), exact),
+            jsast::array(vec![
+                wrapped.clone(),
+                jsast::binary(JsBinOp::StrictNe, wrapped, bound),
+            ]),
+        ])
     }
 
     pub(super) fn codegen_binop(

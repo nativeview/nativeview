@@ -10,6 +10,7 @@
     readString, writeString, readBytes, wbgRt, exportedClasses,
     captureDesc, drainDescBuf, pushDesc, parseDesc, parseFnDesc,
     decodeFromWasm, decodeRet, encodeToWasm, toWasmRet,
+    needsWritebacks, compileDecoder, compileRetEncoder,
   } = w;
 
   // -------------------------------------------------------------------------
@@ -228,22 +229,241 @@
     return null;
   };
 
-  const bindImport = (imp, inlineMods) => {
-    const intrinsic = bindIntrinsic(imp.shim);
-    if (intrinsic) return intrinsic;
+  const buildFastInvoke = (imp, modBase, argDescs, enc) => {
+    const argc = argDescs.length;
+    if (argc > 3) return null;
+    const d0 = argc > 0 ? compileDecoder(argDescs[0]) : null;
+    const d1 = argc > 1 ? compileDecoder(argDescs[1]) : null;
+    const d2 = argc > 2 ? compileDecoder(argDescs[2]) : null;
 
+    if (imp.op === "getter" && !imp.is_static && argc === 1) {
+      const prop = imp.prop;
+      return enc
+        ? (a0, a1, a2, a3) => enc(d0(a0, a1, a2, a3)[prop])
+        : (a0, a1, a2, a3) => { d0(a0, a1, a2, a3)[prop]; };
+    }
+    if (imp.op === "setter" && !imp.is_static && argc === 2) {
+      const prop = imp.prop;
+      return (a0, a1, a2, a3, b0, b1, b2, b3) => {
+        d0(a0, a1, a2, a3)[prop] = d1(b0, b1, b2, b3);
+      };
+    }
+    if ((imp.op === "method" || imp.op === "method_this") && !imp.is_static) {
+      const name = imp.name;
+      if (argc === 1) {
+        return enc
+          ? (a0, a1, a2, a3) => enc(d0(a0, a1, a2, a3)[name]())
+          : (a0, a1, a2, a3) => { d0(a0, a1, a2, a3)[name](); };
+      }
+      if (argc === 2) {
+        return enc
+          ? (a0, a1, a2, a3, b0, b1, b2, b3) => enc(d0(a0, a1, a2, a3)[name](d1(b0, b1, b2, b3)))
+          : (a0, a1, a2, a3, b0, b1, b2, b3) => { d0(a0, a1, a2, a3)[name](d1(b0, b1, b2, b3)); };
+      }
+      if (argc === 3) {
+        return enc
+          ? (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) =>
+              enc(d0(a0, a1, a2, a3)[name](d1(b0, b1, b2, b3), d2(c0, c1, c2, c3)))
+          : (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) => {
+              d0(a0, a1, a2, a3)[name](d1(b0, b1, b2, b3), d2(c0, c1, c2, c3));
+            };
+      }
+    }
+    if (imp.op === "idx_get" && argc === 2) {
+      return enc
+        ? (a0, a1, a2, a3, b0, b1, b2, b3) => enc(d0(a0, a1, a2, a3)[d1(b0, b1, b2, b3)])
+        : (a0, a1, a2, a3, b0, b1, b2, b3) => { d0(a0, a1, a2, a3)[d1(b0, b1, b2, b3)]; };
+    }
+    if (imp.op === "idx_set" && argc === 3) {
+      return (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) => {
+        d0(a0, a1, a2, a3)[d1(b0, b1, b2, b3)] = d2(c0, c1, c2, c3);
+      };
+    }
+    if (!imp.op && imp.name && !imp.name.includes(".")) {
+      const name = imp.name;
+      const ns = imp.ns;
+      const hasNs = ns && ns.length > 0;
+      if (!hasNs) {
+        if (argc === 0) {
+          return enc ? () => enc(modBase[name]()) : () => { modBase[name](); };
+        }
+        if (argc === 1) {
+          return enc
+            ? (a0, a1, a2, a3) => enc(modBase[name](d0(a0, a1, a2, a3)))
+            : (a0, a1, a2, a3) => { modBase[name](d0(a0, a1, a2, a3)); };
+        }
+        if (argc === 2) {
+          return enc
+            ? (a0, a1, a2, a3, b0, b1, b2, b3) =>
+                enc(modBase[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3)))
+            : (a0, a1, a2, a3, b0, b1, b2, b3) => {
+                modBase[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3));
+              };
+        }
+        if (argc === 3) {
+          return enc
+            ? (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) =>
+                enc(modBase[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3), d2(c0, c1, c2, c3)))
+            : (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) => {
+                modBase[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3), d2(c0, c1, c2, c3));
+              };
+        }
+      } else {
+        if (argc === 0) {
+          return enc
+            ? () => enc(resolveNs(modBase, ns)[name]())
+            : () => { resolveNs(modBase, ns)[name](); };
+        }
+        if (argc === 1) {
+          return enc
+            ? (a0, a1, a2, a3) => enc(resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3)))
+            : (a0, a1, a2, a3) => { resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3)); };
+        }
+        if (argc === 2) {
+          return enc
+            ? (a0, a1, a2, a3, b0, b1, b2, b3) =>
+                enc(resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3)))
+            : (a0, a1, a2, a3, b0, b1, b2, b3) => {
+                resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3));
+              };
+        }
+        if (argc === 3) {
+          return enc
+            ? (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) =>
+                enc(resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3), d2(c0, c1, c2, c3)))
+            : (a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3) => {
+                resolveNs(modBase, ns)[name](d0(a0, a1, a2, a3), d1(b0, b1, b2, b3), d2(c0, c1, c2, c3));
+              };
+        }
+      }
+    }
+    return null;
+  };
+
+  const materializeImport = (imp, getInlineMod) => {
     const modBase =
       imp.module && imp.module.inline !== undefined
-        ? inlineMods[imp.module.inline]
+        ? getInlineMod(imp.module.inline)
         : imp.module && imp.module.named !== undefined
           ? loadLocalMod(imp.module.named)
           : globalThis;
 
+    if (imp.kind === "static") {
+      const fnDesc = imp.desc ? parseFnDesc(captureDesc(imp.desc)) : null;
+      const retDesc = fnDesc ? fnDesc.ret : { tag: T.EXTERNREF };
+      const enc = compileRetEncoder(retDesc);
+      return () => {
+        const val = resolveNs(modBase, imp.ns)?.[imp.name];
+        return enc ? enc(val) : undefined;
+      };
+    }
+
+    const fnDesc = imp.desc ? parseFnDesc(captureDesc(imp.desc)) : null;
+    const argDescs = fnDesc ? fnDesc.args : [];
+    const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
+    const enc = compileRetEncoder(retDesc);
+    const hasWritebacks = argDescs.some(needsWritebacks);
+
+    let invoke = !hasWritebacks ? buildFastInvoke(imp, modBase, argDescs, enc) : null;
+    if (!invoke) {
+      const decoders = hasWritebacks ? null : argDescs.map(compileDecoder);
+      invoke = (...rawArgs) => {
+        const writebacks = hasWritebacks ? [] : null;
+        const jsArgs = new Array(argDescs.length);
+        if (decoders) {
+          for (let i = 0; i < argDescs.length; i++) {
+            const b = i * 4;
+            jsArgs[i] = decoders[i](rawArgs[b], rawArgs[b + 1], rawArgs[b + 2], rawArgs[b + 3]);
+          }
+        } else {
+          for (let i = 0; i < argDescs.length; i++) {
+            const b = i * 4;
+            jsArgs[i] = decodeFromWasm(
+              argDescs[i],
+              rawArgs[b],
+              rawArgs[b + 1],
+              rawArgs[b + 2],
+              rawArgs[b + 3],
+              writebacks,
+            );
+          }
+        }
+        let res;
+        if (imp.op === "constructor") {
+          const Ctor = resolveNs(modBase, imp.ns)?.[imp.class];
+          res = new Ctor(...jsArgs);
+        } else if (imp.op === "getter") {
+          if (imp.is_static) {
+            res = resolveNs(modBase, imp.ns)?.[imp.class]?.[imp.prop];
+          } else {
+            res = jsArgs[0][imp.prop];
+          }
+        } else if (imp.op === "setter") {
+          if (imp.is_static) {
+            resolveNs(modBase, imp.ns)[imp.class][imp.prop] = jsArgs[0];
+          } else {
+            jsArgs[0][imp.prop] = jsArgs[1];
+          }
+        } else if (imp.op === "idx_get") {
+          res = jsArgs[0][jsArgs[1]];
+        } else if (imp.op === "idx_set") {
+          jsArgs[0][jsArgs[1]] = jsArgs[2];
+        } else if (imp.op === "idx_del") {
+          delete jsArgs[0][jsArgs[1]];
+        } else if (imp.op === "method" || imp.op === "method_this") {
+          if (imp.is_static) {
+            const target = resolveNs(modBase, imp.ns)?.[imp.class];
+            res = target[imp.name](...jsArgs);
+          } else {
+            const self = jsArgs[0];
+            const fn = self[imp.name];
+            res = fn.apply(self, jsArgs.slice(1));
+          }
+        } else {
+          let target = resolveNs(modBase, imp.ns);
+          let fn = target?.[imp.name];
+          if (typeof fn !== "function" && imp.name && imp.name.includes(".")) {
+            const segs = imp.name.split(".");
+            for (let k = 0; k < segs.length - 1 && target != null; k++) {
+              target = target[segs[k]];
+            }
+            fn = target?.[segs[segs.length - 1]];
+          }
+          res = fn.apply(target, jsArgs);
+        }
+        if (writebacks) {
+          for (let i = 0; i < writebacks.length; i++) writebacks[i]();
+        }
+        return enc ? enc(res) : undefined;
+      };
+    }
+
+    if (!imp.catch) return invoke;
+    return function () {
+      try {
+        return invoke.apply(null, arguments);
+      } catch (e) {
+        if (wbgRt().exn_store) wbgRt().exn_store(addHeapObject(e));
+        return { prim1: 0, prim2: 0, prim3: 0, prim4: 0 };
+      }
+    };
+  };
+
+  const bindImport = (imp, getInlineMod) => {
+    const intrinsic = bindIntrinsic(imp.shim);
+    if (intrinsic) return intrinsic;
+
     if (imp.kind === "string") {
-      return () => toWasmRet([addHeapObject(imp.value)]);
+      return () => ({ prim1: addHeapObject(imp.value), prim2: undefined, prim3: undefined, prim4: undefined });
     }
     if (imp.kind === "type") {
       return (idx) => {
+        const modBase =
+          imp.module && imp.module.inline !== undefined
+            ? getInlineMod(imp.module.inline)
+            : imp.module && imp.module.named !== undefined
+              ? loadLocalMod(imp.module.named)
+              : globalThis;
         const obj = getObject(idx >>> 0);
         const Ctor = resolveNs(modBase, imp.ns)?.[imp.name];
         let ok = false;
@@ -255,98 +475,40 @@
         return ok ? 1 : 0;
       };
     }
-    if (imp.kind === "static") {
-      const fnDesc = imp.desc ? parseFnDesc(captureDesc(imp.desc)) : null;
-      const retDesc = fnDesc ? fnDesc.ret : { tag: T.EXTERNREF };
-      return () => {
-        const val = resolveNs(modBase, imp.ns)?.[imp.name];
-        return toWasmRet(encodeToWasm(retDesc, val));
+
+    // Defer descriptor capture/parsing and specialization until first call, then self-replace
+    // on `globalThis.__rt[imp.shim]` so startup pays zero work for unused DOM imports.
+    if (imp.catch) {
+      return function () {
+        try {
+          const bound = materializeImport(imp, getInlineMod);
+          globalThis.__rt[imp.shim] = bound;
+          return bound.apply(null, arguments);
+        } catch (e) {
+          if (wbgRt().exn_store) wbgRt().exn_store(addHeapObject(e));
+          return { prim1: 0, prim2: 0, prim3: 0, prim4: 0 };
+        }
       };
     }
-
-    const fnDesc = imp.desc ? parseFnDesc(captureDesc(imp.desc)) : null;
-    const argDescs = fnDesc ? fnDesc.args : [];
-    const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
-
-    const invoke = (...rawArgs) => {
-      const writebacks = [];
-      const jsArgs = new Array(argDescs.length);
-      for (let i = 0; i < argDescs.length; i++) {
-        const b = i * 4;
-        jsArgs[i] = decodeFromWasm(
-          argDescs[i],
-          rawArgs[b],
-          rawArgs[b + 1],
-          rawArgs[b + 2],
-          rawArgs[b + 3],
-          writebacks,
-        );
-      }
-      let res;
-      if (imp.op === "constructor") {
-        const Ctor = resolveNs(modBase, imp.ns)?.[imp.class];
-        res = new Ctor(...jsArgs);
-      } else if (imp.op === "getter") {
-        if (imp.is_static) {
-          res = resolveNs(modBase, imp.ns)?.[imp.class]?.[imp.prop];
-        } else {
-          res = jsArgs[0][imp.prop];
-        }
-      } else if (imp.op === "setter") {
-        if (imp.is_static) {
-          resolveNs(modBase, imp.ns)[imp.class][imp.prop] = jsArgs[0];
-        } else {
-          jsArgs[0][imp.prop] = jsArgs[1];
-        }
-      } else if (imp.op === "idx_get") {
-        res = jsArgs[0][jsArgs[1]];
-      } else if (imp.op === "idx_set") {
-        jsArgs[0][jsArgs[1]] = jsArgs[2];
-      } else if (imp.op === "idx_del") {
-        delete jsArgs[0][jsArgs[1]];
-      } else if (imp.op === "method" || imp.op === "method_this") {
-        if (imp.is_static) {
-          const target = resolveNs(modBase, imp.ns)?.[imp.class];
-          res = target[imp.name](...jsArgs);
-        } else {
-          const self = jsArgs[0];
-          const fn = self[imp.name];
-          res = fn.apply(self, jsArgs.slice(1));
-        }
-      } else {
-        let target = resolveNs(modBase, imp.ns);
-        let fn = target?.[imp.name];
-        if (typeof fn !== "function" && imp.name && imp.name.includes(".")) {
-          const segs = imp.name.split(".");
-          for (let k = 0; k < segs.length - 1 && target != null; k++) {
-            target = target[segs[k]];
-          }
-          fn = target?.[segs[segs.length - 1]];
-        }
-        res = fn.apply(target, jsArgs);
-      }
-      for (let i = 0; i < writebacks.length; i++) writebacks[i]();
-      if (retDesc.tag === T.UNIT) return undefined;
-      return toWasmRet(encodeToWasm(retDesc, res));
-    };
-
-    if (!imp.catch) return invoke;
-    return (...rawArgs) => {
-      try {
-        return invoke(...rawArgs);
-      } catch (e) {
-        if (wbgRt().exn_store) wbgRt().exn_store(addHeapObject(e));
-        return toWasmRet([0, 0, 0, 0]);
-      }
+    return function () {
+      const bound = materializeImport(imp, getInlineMod);
+      globalThis.__rt[imp.shim] = bound;
+      return bound.apply(null, arguments);
     };
   };
 
   const wrapExportFn = (exp, isMethod) => {
-    const fnDesc = exp.desc ? parseFnDesc(captureDesc(exp.desc)) : null;
-    // wasm-bindgen describes the declared arguments only: `self` is not among them.
-    const argDescs = fnDesc ? fnDesc.args : [];
-    const retDesc = fnDesc ? fnDesc.ret : { tag: T.UNIT };
+    let parsed = null;
     return function (...jsArgs) {
+      if (parsed === null) {
+        const fnDesc = exp.desc ? parseFnDesc(captureDesc(exp.desc)) : null;
+        // wasm-bindgen describes the declared arguments only: `self` is not among them.
+        parsed = {
+          argDescs: fnDesc ? fnDesc.args : [],
+          retDesc: fnDesc ? fnDesc.ret : { tag: T.UNIT },
+        };
+      }
+      const { argDescs, retDesc } = parsed;
       const flat = isMethod ? [this.__wbg_ptr >>> 0] : [];
       for (let i = 0; i < argDescs.length; i++) {
         const p = encodeToWasm(argDescs[i], jsArgs[i]);
@@ -397,9 +559,16 @@
     };
     const starts = [];
     for (const prog of programs || []) {
-      const inlineMods = (prog.inline_js || []).map(evalInlineJs);
+      const inlineSources = prog.inline_js || [];
+      const inlineCache = new Array(inlineSources.length);
+      const getInlineMod = (idx) => {
+        if (inlineCache[idx] === undefined && idx < inlineSources.length) {
+          inlineCache[idx] = evalInlineJs(inlineSources[idx]);
+        }
+        return inlineCache[idx];
+      };
       for (const imp of prog.imports || []) {
-        globalThis.__rt[imp.shim] = bindImport(imp, inlineMods);
+        globalThis.__rt[imp.shim] = bindImport(imp, getInlineMod);
       }
       for (const st of prog.structs || []) {
         const Cls = getOrCreateClass(st.name, st.free);

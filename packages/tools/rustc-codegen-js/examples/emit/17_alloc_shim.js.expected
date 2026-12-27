@@ -24,7 +24,6 @@ function rust_entry() {
   if (core$ptr$mut_ptr$impl_0_is_null$h4(block)) {
     alloc$alloc$handle_alloc_error$h5(__rt.shallow_copy(layout));
     throw new Error("rustc_codegen_js: diverging call returned");
-    throw new Error("rustc_codegen_js: entered unreachable code");
   } else {
     core$ptr$mut_ptr$impl_0_write$h6(core$ptr$mut_ptr$impl_0_add$h7(block, 3, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 15 }), 41, { filename: "examples/emit/17_alloc_shim.rs", line: 31, col: 22 });
     grown = alloc$alloc$realloc$h8(block, __rt.shallow_copy(layout), 8);

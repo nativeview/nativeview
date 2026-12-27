@@ -80,10 +80,9 @@ pub(super) fn fold_property(entries: &[(String, Expr)], name: &str) -> Option<Ex
     found.cloned()
 }
 
-/// Whether an expression can be dropped without changing what the program does.
-///
-/// Deliberately narrow: anything that calls or assigns is kept.
-pub(super) fn is_droppable(expr: &Expr) -> bool {
+/// Whether an expression can be dropped without changing what the program does in a slot literal
+/// property fold (`fold_property`).
+fn is_droppable(expr: &Expr) -> bool {
     match expr {
         Expr::Num(_)
         | Expr::BigInt(_)
@@ -106,17 +105,135 @@ pub(super) fn is_droppable(expr: &Expr) -> bool {
     }
 }
 
-/// `obj[index]`, spelled `obj.name` when the index is a fixed property name.
+/// Whether an expression is strictly effect-free and cannot throw (no property/index derefs,
+/// calls, allocations with side effects, or assignments). Safe to drop when discarding ZST write
+/// RHS values or unused elements of a folded array literal.
+pub(crate) fn is_effect_free(expr: &Expr) -> bool {
+    match expr {
+        Expr::Num(_)
+        | Expr::BigInt(_)
+        | Expr::Str(_)
+        | Expr::Bool(_)
+        | Expr::Undefined
+        | Expr::Null
+        | Expr::Ident(_)
+        | Expr::Arrow(..) => true,
+        Expr::Unary(_, operand) => is_effect_free(operand),
+        Expr::Binary(_, lhs, rhs) => is_effect_free(lhs) && is_effect_free(rhs),
+        Expr::Cond(test, consequent, alternate) => {
+            is_effect_free(test) && is_effect_free(consequent) && is_effect_free(alternate)
+        }
+        Expr::Array(items) | Expr::Seq(items) => items.iter().all(is_effect_free),
+        Expr::Object(entries) => entries.iter().all(|(_, value)| is_effect_free(value)),
+        Expr::Member(..)
+        | Expr::Index(..)
+        | Expr::Call(..)
+        | Expr::New(..)
+        | Expr::Assign(..) => false,
+    }
+}
+
+/// `obj[index]`, spelled `obj.name` when the index is a fixed property name, and folded directly
+/// when indexing a fresh array literal (or comma sequence ending in one) by a constant integer
+/// index whose dropped siblings are side-effect-free.
 ///
 /// A slot whose `off` is a string names a field, so `p.buf[p.off]` on one folds to `x["field"]`;
 /// that is the same property access as `x.field`, and the printer only puts the brackets back for
-/// a name that is not an identifier.
+/// a name that is not an identifier. Likewise `[x][0]` (from `"rust-call"` argument packs) and
+/// `($t0 = a + b, [$t0 >>> 0, $t0 >>> 0 !== $t0])[0|1]` fold away the dead tuple allocation.
 pub fn index(obj: Expr, index: Expr) -> Expr {
     if let Expr::Str(name) = &index
-        && is_plain_ident(name) {
-            return member(obj, name.clone());
+        && is_plain_ident(name)
+    {
+        return member(obj, name.clone());
+    }
+    if let Expr::Num(n) = index
+        && n >= 0.0
+        && n.fract() == 0.0
+        && n <= (usize::MAX as f64)
+    {
+        let idx = n as usize;
+        match obj {
+            Expr::Array(items) => match fold_array_elem(items, idx) {
+                Ok(kept) => return kept,
+                Err(items) => return Expr::Index(Box::new(Expr::Array(items)), Box::new(index)),
+            },
+            Expr::Seq(mut seq_items) => {
+                if matches!(seq_items.last(), Some(Expr::Array(_)))
+                    && let Some(Expr::Array(items)) = seq_items.pop()
+                {
+                    match fold_array_elem(items, idx) {
+                        Ok(kept) => {
+                            if seq_items.len() == 1
+                                && let Some(simplified) = try_inline_single_temp(&seq_items[0], &kept)
+                            {
+                                return simplified;
+                            }
+                            seq_items.push(kept);
+                            return if seq_items.len() == 1 {
+                                seq_items.pop().unwrap_or(Expr::Undefined)
+                            } else {
+                                Expr::Seq(seq_items)
+                            };
+                        }
+                        Err(items) => {
+                            seq_items.push(Expr::Array(items));
+                            return Expr::Index(Box::new(Expr::Seq(seq_items)), Box::new(index));
+                        }
+                    }
+                }
+                return Expr::Index(Box::new(Expr::Seq(seq_items)), Box::new(index));
+            }
+            other => return Expr::Index(Box::new(other), Box::new(index)),
         }
+    }
     Expr::Index(Box::new(obj), Box::new(index))
+}
+
+fn fold_array_elem(mut items: Vec<Expr>, idx: usize) -> Result<Expr, Vec<Expr>> {
+    if idx >= items.len() {
+        return Err(items);
+    }
+    if !items.iter().enumerate().all(|(i, e)| i == idx || is_effect_free(e)) {
+        return Err(items);
+    }
+    Ok(items.swap_remove(idx))
+}
+
+/// Simplifies `($t = rhs, mask($t))` to `mask(rhs)` when `$t` is a compiler temporary used
+/// strictly once inside a pure single-chain masking expression (e.g. `($t0 = a + b, $t0 >>> 0)`
+/// -> `a + b >>> 0`).
+fn try_inline_single_temp(init: &Expr, body: &Expr) -> Option<Expr> {
+    let Expr::Assign(target, rhs) = init else { return None };
+    let Expr::Ident(tmp) = &**target else { return None };
+    if !tmp.starts_with("$t") {
+        return None;
+    }
+    substitute_single_mask_chain(body, tmp, rhs)
+}
+
+fn substitute_single_mask_chain(expr: &Expr, tmp: &str, rhs: &Expr) -> Option<Expr> {
+    match expr {
+        Expr::Ident(name) if name == tmp => Some(rhs.clone()),
+        Expr::Binary(op, lhs, lit) if matches!(&**lit, Expr::Num(_) | Expr::BigInt(_)) => {
+            let inner = substitute_single_mask_chain(lhs, tmp, rhs)?;
+            Some(Expr::Binary(*op, Box::new(inner), lit.clone()))
+        }
+        Expr::Call(callee, args)
+            if args.len() == 2
+                && matches!(&args[0], Expr::Num(_))
+                && matches!(
+                    &**callee,
+                    Expr::Member(obj, m)
+                        if matches!(&**obj, Expr::Ident(id) if id == "BigInt")
+                            && matches!(m.as_str(), "asUintN" | "asIntN")
+                ) =>
+        {
+            let inner = substitute_single_mask_chain(&args[1], tmp, rhs)?;
+            Some(Expr::Call(callee.clone(), vec![args[0].clone(), inner]))
+        }
+        _ => None,
+    }
 }
 
 /// `callee(args...)`.
@@ -437,4 +554,62 @@ pub fn import_named(names: Vec<(String, String)>, source: impl Into<String>) -> 
 /// A `//` line comment.
 pub fn comment(text: impl Into<String>) -> Stmt {
     Stmt::Comment(text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_folds_array_literal_and_overflow_seq_tuple() {
+        assert_eq!(
+            expr_to_string_styled(&index(array(vec![id("x")]), num(0)), Style::Compact),
+            "x"
+        );
+        // Overflow tuple indexed at 0 collapses single-use `$t0` temp + array completely.
+        let t = id("$t0");
+        let wrapped = u32_wrap(t.clone());
+        let overflow = binary(BinOp::StrictNe, wrapped.clone(), t.clone());
+        let seq_expr = seq(vec![
+            assign(t, binary(BinOp::Add, id("a"), id("b"))),
+            array(vec![wrapped, overflow]),
+        ]);
+        assert_eq!(
+            expr_to_string_styled(&index(seq_expr.clone(), num(0)), Style::Compact),
+            "a+b>>>0"
+        );
+        // Overflow tuple indexed at 1 drops array allocation while keeping `$t0` evaluated once.
+        assert_eq!(
+            expr_to_string_styled(&index(seq_expr, num(1)), Style::Compact),
+            "$t0=a+b,$t0>>>0!==$t0"
+        );
+        // Effectful or potentially throwing dropped siblings must NOT be folded away.
+        let effectful = array(vec![call(id("side"), vec![]), id("y")]);
+        assert_eq!(
+            expr_to_string_styled(&index(effectful, num(1)), Style::Compact),
+            "[side(),y][1]"
+        );
+        let member_sibling = array(vec![id("a"), member(id("b"), "field")]);
+        assert_eq!(
+            expr_to_string_styled(&index(member_sibling, num(0)), Style::Compact),
+            "[a,b.field][0]"
+        );
+        let index_sibling = array(vec![id("a"), index(id("b"), num(0))]);
+        assert_eq!(
+            expr_to_string_styled(&index(index_sibling, num(0)), Style::Compact),
+            "[a,b[0]][0]"
+        );
+        // Non-array last element of Seq must be preserved intact (never popped/discarded).
+        assert_eq!(
+            expr_to_string_styled(&index(seq(vec![id("a"), id("b")]), num(0)), Style::Compact),
+            "(a,b)[0]"
+        );
+        assert_eq!(
+            expr_to_string_styled(
+                &index(seq(vec![call(id("side"), vec![]), member(id("x"), "y")]), num(0)),
+                Style::Compact
+            ),
+            "(side(),x.y)[0]"
+        );
+    }
 }

@@ -10,6 +10,7 @@
 //!   - `1` = `InvalidateAll`: 0 payload bytes
 //!   - `2` = `QuerySettled`: `nv0q_len: u32` + `NV0Q` v2 bytes
 //!   - `3` = `RemoveSlot`: `proc_id: u64` + `args_len: u32` + `encoded_args` bytes
+//!   - `4` = `ClearAll`: 0 payload bytes (evicts inactive slots & wipes active slots on peers)
 //! - Zero trailing bytes permitted.
 
 use core::fmt;
@@ -39,6 +40,7 @@ const KIND_INVALIDATE_TAGS: u8 = 0;
 const KIND_INVALIDATE_ALL: u8 = 1;
 const KIND_QUERY_SETTLED: u8 = 2;
 const KIND_REMOVE_SLOT: u8 = 3;
+const KIND_CLEAR_ALL: u8 = 4;
 
 /// Failure returned when encoding, decoding, or transporting `NVQB` v1 multi-tab sync packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +124,8 @@ pub enum SyncMessageRef<'a> {
         /// Encoded procedure arguments identifying the slot.
         encoded_args: &'a [u8],
     },
+    /// Drops every cached entry across the peer client (`QueryClient::clear`).
+    ClearAll,
 }
 
 /// Owned decoded `NVQB` v1 message payload.
@@ -140,6 +144,8 @@ pub enum SyncMessage {
         /// Encoded procedure arguments identifying the slot.
         encoded_args: Vec<u8>,
     },
+    /// Drops every cached entry across the peer client (`QueryClient::clear`).
+    ClearAll,
 }
 
 /// Owned decoded `NVQB` v1 wire packet.
@@ -171,6 +177,7 @@ pub(crate) enum SyncMessageView<'a> {
         proc_id: ProcId,
         encoded_args: &'a [u8],
     },
+    ClearAll,
 }
 
 fn encoded_packet_len(message: SyncMessageRef<'_>) -> Result<usize, SyncError> {
@@ -181,7 +188,7 @@ fn encoded_packet_len(message: SyncMessageRef<'_>) -> Result<usize, SyncError> {
             }
             Ok(NVQB_HEADER_BYTES + 2 + tags.len() * 8)
         }
-        SyncMessageRef::InvalidateAll => Ok(NVQB_HEADER_BYTES),
+        SyncMessageRef::InvalidateAll | SyncMessageRef::ClearAll => Ok(NVQB_HEADER_BYTES),
         SyncMessageRef::QuerySettled(nv0q) => {
             if nv0q.len() > MAX_PERSIST_PAYLOAD_BYTES {
                 return Err(SyncError::TooLarge(nv0q.len()));
@@ -232,6 +239,9 @@ fn write_sync_packet_to_sink<S: ByteSink>(
             sink.put_u64(proc_id.raw())?;
             sink.put_len_max(encoded_args.len(), MAX_SYNC_ARGS_BYTES)?;
             sink.put_raw(encoded_args)?;
+        }
+        SyncMessageRef::ClearAll => {
+            sink.put_u8(KIND_CLEAR_ALL)?;
         }
     }
     Ok(())
@@ -327,6 +337,7 @@ pub(crate) fn decode_sync_packet_view(bytes: &[u8]) -> Result<SyncPacketView<'_>
                 encoded_args,
             }
         }
+        KIND_CLEAR_ALL => SyncMessageView::ClearAll,
         other => return Err(SyncError::UnknownKind(other)),
     };
 
@@ -361,6 +372,7 @@ pub fn decode_sync_packet(bytes: &[u8]) -> Result<SyncPacket, SyncError> {
             proc_id,
             encoded_args: encoded_args.to_vec(),
         },
+        SyncMessageView::ClearAll => SyncMessage::ClearAll,
     };
     Ok(SyncPacket {
         sender_id: view.sender_id,

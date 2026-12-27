@@ -26,10 +26,6 @@ mod ops;
 use cast::*;
 use ops::*;
 
-/// The parameter the checked-arithmetic arrow binds its exact result to. `$`-leading, so it can
-/// never collide with a Rust identifier or with a local (`naming.rs` reserves the namespace).
-const OVERFLOW_PARAM: &str = "$w";
-
 impl<'tcx> FnCx<'_, 'tcx> {
     /// Lowers one rvalue.
     ///
