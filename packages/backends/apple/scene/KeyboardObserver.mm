@@ -8,6 +8,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
+
+extern "C" float nv_apple_keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
+                                                bool os_adjusts_resize) {
+  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
+  const float covered =
+      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
+  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
+}
+
+extern "C" float nv_apple_reveal_delta(float target_start, float target_end, float view_start, float view_end) {
+  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
+      !std::isfinite(view_end) || view_end <= view_start) {
+    return 0.0f;
+  }
+  if (target_start < view_start) return target_start - view_start;
+  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
+  return 0.0f;
+}
 
 extern "C" bool nv_apple_keyboard_guide_sync_eval(float guide_height, float safe_area_bottom,
                                                   float current_height, bool interactive_guide_active,
@@ -65,6 +84,15 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
     out.flags |= NV_KEYBOARD_INSET_FLAG_VISIBLE;
   }
   return out;
+}
+
+float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
+                            bool os_adjusts_resize) noexcept {
+  return nv_apple_keyboard_reveal_limit(layout_height, keyboard_height, visible, os_adjusts_resize);
+}
+
+float reveal_delta(float target_start, float target_end, float view_start, float view_end) noexcept {
+  return nv_apple_reveal_delta(target_start, target_end, view_start, view_end);
 }
 
 #if TARGET_OS_OSX
@@ -125,6 +153,31 @@ NvDisplayCornerRadii mac_display_corners(NSView *view) noexcept {
 @end
 #endif
 
+#if !TARGET_OS_TV
+struct NvSavedScrollReveal {
+  __weak UIScrollView *scroll = nil;
+  CGFloat added_bottom_inset = 0.0;
+  CGFloat saved_offset_y = 0.0;
+  CGFloat last_revealed_y = 0.0;
+};
+
+static UIView *_Nullable nv_find_first_responder(UIView *_Nullable root, int depth = 0) {
+  if (root == nil || depth > 64) return nil;
+  if (root.isFirstResponder) return root;
+  for (UIView *sub in root.subviews) {
+    if (UIView *found = nv_find_first_responder(sub, depth + 1)) return found;
+  }
+  return nil;
+}
+
+static bool nv_scroll_view_allows_vertical_reveal(UIScrollView *sv) {
+  if (sv == nil || !sv.scrollEnabled || [sv isKindOfClass:[UITextView class]]) return false;
+  const bool horizOnly = sv.contentSize.width > sv.bounds.size.width + 0.5 &&
+                         sv.contentSize.height <= sv.bounds.size.height + 0.5 && !sv.alwaysBounceVertical;
+  return !horizOnly;
+}
+#endif
+
 @implementation NvAppleKeyboardObserver {
 #if !TARGET_OS_TV
   __weak UIView *_view;
@@ -136,6 +189,10 @@ NvDisplayCornerRadii mac_display_corners(NSView *view) noexcept {
   /// `true` when `Info.plist` `NVKeyboardMode` is `"resize"` (shrinks host surface height above IME).
   bool _resizeMode;
   nv::apple::WindowRecordSlot<NvKeyboardInsets> _keyboard;
+  std::vector<NvSavedScrollReveal> _savedScrolls;
+  float _lastRevealKbHeight;
+  CGSize _lastRevealBoundsSize;
+  __weak UIView *_lastRevealResponder;
 #endif
   __weak NvAppleComponentHost *_host;
   bool _invalidated;
@@ -170,6 +227,9 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
     for (NSNotificationName n in @[UIKeyboardWillHideNotification, UIKeyboardDidHideNotification]) {
       [nc addObserver:self selector:@selector(_handleKeyboardHideNotification:) name:n object:nil];
     }
+    for (NSNotificationName n in @[UITextFieldTextDidBeginEditingNotification, UITextViewTextDidBeginEditingNotification]) {
+      [nc addObserver:self selector:@selector(_handleTextInputFocusNotification:) name:n object:nil];
+    }
 #else
     (void)view;
 #endif
@@ -183,22 +243,18 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
   if (_invalidated) return;
 #if !TARGET_OS_TV
   [self _stopDisplayLink];
-  _showInFlight = false;
-  _hideInFlight = false;
-  _interactiveGuideActive = false;
-  _interactiveDragActive = false;
+  _showInFlight = _hideInFlight = _interactiveGuideActive = _interactiveDragActive = false;
   _needsInitialKeyboardSync = true;
   _keyboardHeight = 0.0f;
+  _lastRevealKbHeight = -1.0f;
+  _lastRevealBoundsSize = CGSizeZero;
+  _lastRevealResponder = nil;
   _keyboard.reset();
+  [self _restoreScrollRevealsWithDuration:0.0];
 #endif
-  _safeArea.reset();
-  _cutout.reset();
-  _displayCorners.reset();
+  _safeArea.reset(); _cutout.reset(); _displayCorners.reset();
 #if !TARGET_OS_TV
-  UIView *view = _view;
-  if (view != nil && view.window != nil) {
-    [self _followKeyboardLayoutGuideOf:view];
-  }
+  if (UIView *view = _view; view != nil && view.window != nil) [self _followKeyboardLayoutGuideOf:view];
 #endif
 }
 
@@ -207,6 +263,7 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
   _invalidated = true;
 #if !TARGET_OS_TV
   [self _stopDisplayLink];
+  [self _restoreScrollRevealsWithDuration:0.0];
   if (_resizeMode) {
     UIView *view = _view;
     if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
@@ -250,33 +307,163 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
   }
 }
 
+- (void)_animateOrApply:(void (^)(void))block duration:(double)durationSec {
+  if (durationSec > 0.01 && !_interactiveDragActive && !UIAccessibilityIsReduceMotionEnabled()) {
+    [UIView animateWithDuration:durationSec delay:0.0
+                        options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                     animations:block completion:nil];
+  } else {
+    block();
+  }
+}
+
+- (void)_applyScrollInsetDelta:(CGFloat)delta toScrollView:(UIScrollView *)sv {
+  if (sv == nil || std::fabs(delta) <= 0.01) return;
+  UIEdgeInsets ci = sv.contentInset;
+  ci.bottom = std::max<CGFloat>(0.0, ci.bottom + delta);
+  sv.contentInset = ci;
+  UIEdgeInsets vi = sv.verticalScrollIndicatorInsets;
+  vi.bottom = std::max<CGFloat>(0.0, vi.bottom + delta);
+  sv.verticalScrollIndicatorInsets = vi;
+}
+
+- (void)_restoreOneScroll:(const NvSavedScrollReveal &)rec duration:(double)durationSec {
+  UIScrollView *sv = rec.scroll;
+  if (sv == nil) return;
+  [self _animateOrApply:^{
+    [self _applyScrollInsetDelta:-rec.added_bottom_inset toScrollView:sv];
+    const CGFloat minY = -sv.contentInset.top;
+    const CGFloat maxY = std::max<CGFloat>(minY, sv.contentSize.height + sv.contentInset.bottom - sv.bounds.size.height);
+    const CGFloat curY = sv.contentOffset.y;
+    const CGFloat targetY = (std::fabs(curY - rec.last_revealed_y) <= 1.5)
+                                ? std::clamp(rec.saved_offset_y, minY, maxY)
+                                : std::clamp(curY, minY, maxY);
+    if (std::fabs(targetY - curY) > 0.5) sv.contentOffset = CGPointMake(sv.contentOffset.x, targetY);
+  } duration:durationSec];
+}
+
+- (void)_restoreScrollRevealsWithDuration:(double)durationSec {
+  if (_savedScrolls.empty()) return;
+  std::vector<NvSavedScrollReveal> snapshot = std::move(_savedScrolls);
+  _savedScrolls.clear();
+  for (const auto &rec : snapshot) [self _restoreOneScroll:rec duration:durationSec];
+}
+
+- (void)_revealFocusedFieldWithKeyboardHeight:(float)kbHeight duration:(double)durationSec {
+  UIView *view = _view;
+  if (_invalidated || view == nil || view.window == nil) return;
+  if (kbHeight <= 0.5f) {
+    _lastRevealKbHeight = 0.0f; _lastRevealResponder = nil;
+    [self _restoreScrollRevealsWithDuration:durationSec];
+    return;
+  }
+  const float rawH = static_cast<float>(view.bounds.size.height);
+  const float effLayoutH = _resizeMode ? std::max(0.0f, rawH - kbHeight) : rawH;
+  const float limitY = nv_apple_keyboard_reveal_limit(effLayoutH, kbHeight, true, _resizeMode);
+  UIView *focused = std::isfinite(limitY) ? nv_find_first_responder(view) : nil;
+  _lastRevealKbHeight = kbHeight;
+  _lastRevealBoundsSize = view.bounds.size;
+  _lastRevealResponder = focused;
+  if (focused == nil || focused == view) return;
+
+  const CGRect targetInRoot = [focused convertRect:focused.bounds toView:view];
+  CGFloat targetTop = CGRectGetMinY(targetInRoot), targetBottom = CGRectGetMaxY(targetInRoot);
+  const CGFloat kbTopInRoot = CGRectGetMaxY(view.bounds) - static_cast<CGFloat>(kbHeight);
+
+  std::vector<UIScrollView *> activeAncestors;
+  for (UIView *cur = focused.superview; cur != nil; cur = cur.superview) {
+    if ([cur isKindOfClass:[UIScrollView class]] && nv_scroll_view_allows_vertical_reveal((UIScrollView *)cur)) {
+      activeAncestors.push_back((UIScrollView *)cur);
+    }
+    if (cur == view) break;
+  }
+  for (size_t i = _savedScrolls.size(); i-- > 0u;) {
+    UIScrollView *prevSv = _savedScrolls[i].scroll;
+    if (prevSv == nil || std::find(activeAncestors.begin(), activeAncestors.end(), prevSv) == activeAncestors.end()) {
+      const NvSavedScrollReveal rec = _savedScrolls[i];
+      _savedScrolls.erase(_savedScrolls.begin() + static_cast<ptrdiff_t>(i));
+      [self _restoreOneScroll:rec duration:durationSec];
+    }
+  }
+
+  for (UIScrollView *sv : activeAncestors) {
+    auto it = std::find_if(_savedScrolls.begin(), _savedScrolls.end(),
+                           [sv](const NvSavedScrollReveal &r) { return r.scroll == sv; });
+    const CGFloat prevAdded = (it != _savedScrolls.end()) ? it->added_bottom_inset : 0.0;
+    const CGRect svInRoot = [sv convertRect:sv.bounds toView:view];
+    const CGFloat baseBottom = std::max<CGFloat>(0.0, sv.contentInset.bottom - prevAdded);
+    const CGFloat overlap = _resizeMode ? 0.0 : std::max<CGFloat>(0.0, CGRectGetMaxY(svInRoot) - kbTopInRoot);
+    const CGFloat desiredAdded = std::max<CGFloat>(0.0, overlap - baseBottom);
+    CGFloat actualAdded = prevAdded;
+    if (std::fabs(desiredAdded - prevAdded) > 0.5) {
+      [self _applyScrollInsetDelta:(desiredAdded - prevAdded) toScrollView:sv];
+      actualAdded = desiredAdded;
+    }
+
+    const CGFloat viewTop = CGRectGetMinY(svInRoot) + sv.contentInset.top;
+    const CGFloat effBottom = std::min<CGFloat>(CGRectGetMaxY(svInRoot) - baseBottom, static_cast<CGFloat>(limitY));
+    const CGFloat prevOffsetY = sv.contentOffset.y;
+    CGFloat nextY = prevOffsetY;
+    const bool userScrolling = sv.isDragging || sv.isTracking || sv.isDecelerating;
+    if (!userScrolling && effBottom > viewTop) {
+      const float dy = nv_apple_reveal_delta(
+          static_cast<float>(targetTop), static_cast<float>(targetBottom),
+          static_cast<float>(viewTop), static_cast<float>(effBottom));
+      if (std::fabs(dy) > 0.5f) {
+        const CGFloat minY = -sv.contentInset.top;
+        const CGFloat maxY = std::max<CGFloat>(minY, sv.contentSize.height + sv.contentInset.bottom - sv.bounds.size.height);
+        nextY = std::clamp(prevOffsetY + static_cast<CGFloat>(dy), minY, maxY);
+      }
+    }
+    const bool moved = std::fabs(nextY - prevOffsetY) > 0.5;
+    if (actualAdded > 0.5 || moved || it != _savedScrolls.end()) {
+      if (it == _savedScrolls.end()) _savedScrolls.push_back(NvSavedScrollReveal{sv, actualAdded, prevOffsetY, nextY});
+      else { it->added_bottom_inset = actualAdded; if (moved) it->last_revealed_y = nextY; }
+    }
+    if (moved) {
+      targetTop -= (nextY - prevOffsetY);
+      targetBottom -= (nextY - prevOffsetY);
+      [self _animateOrApply:^{ sv.contentOffset = CGPointMake(sv.contentOffset.x, nextY); } duration:durationSec];
+    }
+  }
+}
+
+- (void)_handleTextInputFocusNotification:(NSNotification *)note {
+  UIView *view = _view, *sender = [note.object isKindOfClass:[UIView class]] ? (UIView *)note.object : nil;
+  if (!_invalidated && view != nil && sender != nil && [sender isDescendantOfView:view] && _keyboardHeight > 0.5f) {
+    [self _revealFocusedFieldWithKeyboardHeight:_keyboardHeight duration:0.22];
+  }
+}
+
+- (void)revealFocusedFieldIfOccluded {
+  UIView *view = _view;
+  if (_invalidated || view == nil || _keyboardHeight <= 0.5f) return;
+  UIView *focused = nv_find_first_responder(view);
+  const CGSize sz = view.bounds.size;
+  if (std::fabs(_keyboardHeight - _lastRevealKbHeight) <= 0.5f && std::fabs(sz.width - _lastRevealBoundsSize.width) <= 0.5 &&
+      std::fabs(sz.height - _lastRevealBoundsSize.height) <= 0.5 && focused == _lastRevealResponder) return;
+  [self _revealFocusedFieldWithKeyboardHeight:_keyboardHeight duration:0.0];
+}
+
 - (void)_pushKeyboard:(const NvKeyboardInsets &)rawInsets {
   NvKeyboardInsets insets = rawInsets;
   const bool visible = (insets.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && insets.height > 0.5f;
-  if (_resizeMode && visible) {
-    insets.flags |= NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE;
-  }
+  const double durSec = static_cast<double>(insets.animation_duration_ms) / 1000.0;
+  if (_resizeMode && visible) insets.flags |= NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE;
   if (_keyboard.push(_host, NV_EVENT_WINDOW_KEYBOARD_INSETS, insets)) {
     _keyboardHeight = insets.height;
     if (_resizeMode) {
       UIView *view = _view;
-      if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
-        ((NvAppleComponentViewBase *)view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
-      } else if (view != nil && _host != nil) {
+      if ([view isKindOfClass:[NvAppleComponentViewBase class]]) ((NvAppleComponentViewBase *)view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
+      else if (view != nil && _host != nil && view.bounds.size.width > 0.0 && view.bounds.size.height > 0.0) {
         const CGSize sz = view.bounds.size;
-        if (sz.width > 0.0 && sz.height > 0.0) {
-          const float effH = visible ? std::max(1.0f, static_cast<float>(sz.height) - insets.height)
-                                     : static_cast<float>(sz.height);
-          const CGFloat scale = view.contentScaleFactor > 0.0 ? view.contentScaleFactor : 1.0;
-          [_host updateSurfaceWidth:static_cast<float>(sz.width) height:effH scaleFactor:static_cast<float>(scale)];
-        }
+        const float effH = visible ? std::max(1.0f, static_cast<float>(sz.height) - insets.height) : static_cast<float>(sz.height);
+        [_host updateSurfaceWidth:static_cast<float>(sz.width) height:effH scaleFactor:static_cast<float>(view.contentScaleFactor > 0.0 ? view.contentScaleFactor : 1.0)];
       }
     }
-  } else if (_resizeMode) {
-    UIView *view = _view;
-    if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
-      ((NvAppleComponentViewBase *)view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
-    }
+    [self _revealFocusedFieldWithKeyboardHeight:(visible ? insets.height : 0.0f) duration:durSec];
+  } else if (_resizeMode && [_view isKindOfClass:[NvAppleComponentViewBase class]]) {
+    ((NvAppleComponentViewBase *)_view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
   }
 }
 
@@ -329,31 +516,27 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
                      [name isEqualToString:UIKeyboardDidChangeFrameNotification];
   _hideInFlight = hidden && isWill;
   if (hidden) {
-    _showInFlight = false;
-    _interactiveGuideActive = false;
+    _showInFlight = _interactiveGuideActive = false;
   } else if ([name isEqualToString:UIKeyboardWillShowNotification] ||
              [name isEqualToString:UIKeyboardWillChangeFrameNotification]) {
-    _showInFlight = true;
-    _interactiveGuideActive = false;
+    _showInFlight = true; _interactiveGuideActive = false;
   } else if ([name isEqualToString:UIKeyboardDidShowNotification] ||
              [name isEqualToString:UIKeyboardDidChangeFrameNotification]) {
     _showInFlight = false;
   }
-  if (isDid && !_interactiveDragActive) {
-    [self _stopDisplayLink];
-  }
+  if (isDid && !_interactiveDragActive) [self _stopDisplayLink];
   [self _pushKeyboard:nv::apple::keyboard_insets(view.bounds, inView, durSec)];
 }
 #endif
 
 - (void)setAccessoryDismissPadding:(CGFloat)padding {
 #if !TARGET_OS_TV
-  UIView *view = _view;
-  if (view == nil) return;
-  if (@available(iOS 17.0, *)) {
-    const CGFloat clamped = (std::isfinite(padding) && padding > 0.0) ? padding : 0.0;
-    if ([view.keyboardLayoutGuide respondsToSelector:@selector(setKeyboardDismissPadding:)]) {
-      view.keyboardLayoutGuide.keyboardDismissPadding = clamped;
+  if (UIView *view = _view; view != nil) {
+    if (@available(iOS 17.0, *)) {
+      const CGFloat clamped = (std::isfinite(padding) && padding > 0.0) ? padding : 0.0;
+      if ([view.keyboardLayoutGuide respondsToSelector:@selector(setKeyboardDismissPadding:)]) {
+        view.keyboardLayoutGuide.keyboardDismissPadding = clamped;
+      }
     }
   }
 #else
@@ -371,10 +554,7 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
 - (void)endInteractiveTracking {
 #if !TARGET_OS_TV
   _interactiveDragActive = false;
-  if (_displayLink != nil) {
-    // Keep tracking briefly for post-drag spring settle before stopping.
-    _trackingDeadline = CACurrentMediaTime() + 0.35;
-  }
+  if (_displayLink != nil) _trackingDeadline = CACurrentMediaTime() + 0.35;
 #endif
 }
 
@@ -386,12 +566,14 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
 #endif
 }
 
+#if TARGET_OS_TV
+- (void)revealFocusedFieldIfOccluded {}
+#endif
+
 - (BOOL)pushSafeAreaInsets:(UIEdgeInsets)insets {
   return _safeArea.push(_host, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-                        NvSafeAreaInsets{.top = static_cast<float>(insets.top),
-                                         .right = static_cast<float>(insets.right),
-                                         .bottom = static_cast<float>(insets.bottom),
-                                         .left = static_cast<float>(insets.left)});
+                        NvSafeAreaInsets{static_cast<float>(insets.top), static_cast<float>(insets.right),
+                                         static_cast<float>(insets.bottom), static_cast<float>(insets.left)});
 }
 
 - (BOOL)pushDisplayCutoutForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets {
@@ -399,29 +581,21 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
   UIWindow *window = view.window;
   const UIEdgeInsets safe = window != nil ? window.safeAreaInsets : insets;
   const CGSize size = window != nil ? window.bounds.size : view.bounds.size;
-  const CGRect surface = window != nil ? [view convertRect:view.bounds toView:window] : view.bounds;
-  NvDisplayCutoutReport report{};
-  report.safe_top = static_cast<float>(safe.top);
-  report.safe_right = static_cast<float>(safe.right);
-  report.safe_bottom = static_cast<float>(safe.bottom);
-  report.safe_left = static_cast<float>(safe.left);
-  report.window_width = static_cast<float>(size.width);
-  report.window_height = static_cast<float>(size.height);
-  report.surface_x = static_cast<float>(surface.origin.x);
-  report.surface_y = static_cast<float>(surface.origin.y);
-  report.surface_width = static_cast<float>(surface.size.width);
-  report.surface_height = static_cast<float>(surface.size.height);
-  if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
-    report.source = NV_DISPLAY_CUTOUT_SOURCE_IPHONE;
-  }
+  const CGRect s = window != nil ? [view convertRect:view.bounds toView:window] : view.bounds;
+  NvDisplayCutoutReport r{};
+  r.safe_top = static_cast<float>(safe.top); r.safe_right = static_cast<float>(safe.right);
+  r.safe_bottom = static_cast<float>(safe.bottom); r.safe_left = static_cast<float>(safe.left);
+  r.window_width = static_cast<float>(size.width); r.window_height = static_cast<float>(size.height);
+  r.surface_x = static_cast<float>(s.origin.x); r.surface_y = static_cast<float>(s.origin.y);
+  r.surface_width = static_cast<float>(s.size.width); r.surface_height = static_cast<float>(s.size.height);
+  if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) r.source = NV_DISPLAY_CUTOUT_SOURCE_IPHONE;
 #if TARGET_OS_IOS
-  // The orientations are named after the side of the home button, opposite the sensors.
-  UIInterfaceOrientation orientation = UIInterfaceOrientationUnknown;
-  if (@available(iOS 16.0, *)) orientation = window.windowScene.effectiveGeometry.interfaceOrientation;
-  if (orientation == UIInterfaceOrientationLandscapeLeft) report.landscape_edge = NV_DISPLAY_CUTOUT_EDGE_RIGHT;
-  if (orientation == UIInterfaceOrientationLandscapeRight) report.landscape_edge = NV_DISPLAY_CUTOUT_EDGE_LEFT;
+  UIInterfaceOrientation o = UIInterfaceOrientationUnknown;
+  if (@available(iOS 16.0, *)) o = window.windowScene.effectiveGeometry.interfaceOrientation;
+  if (o == UIInterfaceOrientationLandscapeLeft) r.landscape_edge = NV_DISPLAY_CUTOUT_EDGE_RIGHT;
+  if (o == UIInterfaceOrientationLandscapeRight) r.landscape_edge = NV_DISPLAY_CUTOUT_EDGE_LEFT;
 #endif
-  return _cutout.push(_host, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, report);
+  return _cutout.push(_host, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, r);
 }
 
 - (BOOL)pushDisplayCornersForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets {
@@ -452,25 +626,19 @@ static bool nv_ios_keyboard_mode_is_resize(void) {
   } else {
     const CGSize sz = screen.bounds.size;
     const UIEdgeInsets sa = win.safeAreaInsets;
-    const CGFloat top = sa.top > 0.0 ? sa.top : insets.top;
-    const CGFloat left = sa.left > 0.0 ? sa.left : insets.left;
-    const CGFloat right = sa.right > 0.0 ? sa.right : insets.right;
+    const CGFloat top = sa.top > 0.0 ? sa.top : insets.top, left = sa.left > 0.0 ? sa.left : insets.left, right = sa.right > 0.0 ? sa.right : insets.right;
     const float notchInset = static_cast<float>(std::max(top, std::max(left, right)));
     const float safeBottom = static_cast<float>(sa.bottom > 0.0 ? sa.bottom : insets.bottom);
     screenCorners = nv::host::infer_apple_display_corners(
-        static_cast<float>(sz.width), static_cast<float>(sz.height),
-        static_cast<float>(screen.scale), notchInset,
-        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad, safeBottom);
+        static_cast<float>(sz.width), static_cast<float>(sz.height), static_cast<float>(screen.scale),
+        notchInset, UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad, safeBottom);
   }
-  const CGRect rectInScreen = [view convertRect:view.bounds toCoordinateSpace:screen.coordinateSpace];
-  const CGRect screenBounds = screen.bounds;
-  const NvDisplayCornerRadii masked = nv::host::mask_display_corners_for_surface(
-      screenCorners,
-      static_cast<float>(screenBounds.size.width), static_cast<float>(screenBounds.size.height),
-      static_cast<float>(rectInScreen.origin.x - screenBounds.origin.x),
-      static_cast<float>(rectInScreen.origin.y - screenBounds.origin.y),
-      static_cast<float>(rectInScreen.size.width), static_cast<float>(rectInScreen.size.height));
-  return _displayCorners.push(_host, NV_EVENT_WINDOW_DISPLAY_CORNERS, masked);
+  const CGRect r = [view convertRect:view.bounds toCoordinateSpace:screen.coordinateSpace], sb = screen.bounds;
+  return _displayCorners.push(_host, NV_EVENT_WINDOW_DISPLAY_CORNERS,
+      nv::host::mask_display_corners_for_surface(
+          screenCorners, static_cast<float>(sb.size.width), static_cast<float>(sb.size.height),
+          static_cast<float>(r.origin.x - sb.origin.x), static_cast<float>(r.origin.y - sb.origin.y),
+          static_cast<float>(r.size.width), static_cast<float>(r.size.height)));
 #endif
 }
 

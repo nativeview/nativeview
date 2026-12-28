@@ -83,6 +83,29 @@ struct GtkHostConfig {
   float scale_factor = 1.0f;
 };
 
+/// Exact port of `nativeview_abi::keyboard::keyboard_reveal_limit`: layout y a focused widget's
+/// bottom edge must stay above while a keyboard shows, or `NAN` when hidden/invalid.
+[[nodiscard]] inline float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
+                                                 bool os_adjusts_resize) noexcept {
+  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
+  const float covered =
+      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
+  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
+}
+
+/// Exact port of `nativeview_abi::reveal::reveal_delta`: minimal 1D scroll delta bringing
+/// `[target_start, target_end]` into `[view_start, view_end]`.
+[[nodiscard]] inline float reveal_delta(float target_start, float target_end, float view_start,
+                                        float view_end) noexcept {
+  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
+      !std::isfinite(view_end) || view_end <= view_start) {
+    return 0.0f;
+  }
+  if (target_start < view_start) return target_start - view_start;
+  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
+  return 0.0f;
+}
+
 /// Native GTK4 host: one `libnv_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
 /// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Scroll →
@@ -234,6 +257,15 @@ class NvGtkHost {
   }
   /// Reads the enclosing `GtkWindow` state and pushes masked display corner radii.
   bool sync_window_display_corners() noexcept;
+  /// Pushes deduplicated `NV_EVENT_WINDOW_KEYBOARD_INSETS` (`NV_SERVICE_WINDOW`) and scrolls
+  /// ancestor `GtkScrolledWindow`s so the focused widget stays above an overlaying keyboard,
+  /// restoring cleanly on dismiss.
+  bool push_keyboard_insets(float height_px, uint16_t animation_duration_ms = 0u,
+                            uint16_t flags = NV_KEYBOARD_INSET_FLAG_VISIBLE);
+  /// Reveals the currently focused widget above the active overlaying keyboard (no-op if hidden).
+  bool reveal_focused_above_keyboard();
+  /// Restores any `GtkScrolledWindow` offsets shifted by keyboard reveal.
+  void restore_keyboard_scroll_reveals();
   /// Pango measurement of an attributed paragraph (`NvTextParagraphView`) with per-run font
   /// family, size, weight, style, letter spacing, and line height, plus paragraph `white-space` and
   /// `max_lines`; also the runtime's paragraph measurer. `max_width` is INFINITY when
@@ -249,6 +281,11 @@ class NvGtkHost {
   [[nodiscard]] std::vector<GtkWidget*> accessible_relation_targets(uint32_t node_id,
                                                                     GtkAccessibleRelation rel) const;
   [[nodiscard]] GtkWidget* widget_for_node_id(uint32_t node_id) const noexcept;
+  /// Packed `NodeId` owning `widget` or its nearest node-view ancestor (`0` when none).
+  [[nodiscard]] uint32_t node_id_for_widget(GtkWidget* widget) const noexcept;
+  /// Feeds one press-drag-release menu scrub sample to `HostSession::dispatch_pointer_scrub`.
+  uint32_t dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                  uint8_t pointer_type, uint32_t node);
   [[nodiscard]] bool has_drop_target_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] bool is_composing_node(uint32_t node_id) const noexcept;
   [[nodiscard]] uint32_t focused_node_id() const noexcept { return focused_node_id_; }
@@ -547,6 +584,16 @@ class NvGtkHost {
   gulong surface_state_handler_ = 0u;
   WindowBinding window_binding_;
   NvDisplayCornerRadii last_display_corners_{};
+  struct SavedKeyboardScroll {
+    uint32_t scroller_id = 0u;
+    double saved_y = 0.0;
+    double last_revealed_y = 0.0;
+  };
+  bool has_keyboard_insets_ = false;
+  float last_keyboard_height_ = 0.0f;
+  uint16_t last_keyboard_duration_ = 0u;
+  uint16_t last_keyboard_flags_ = 0u;
+  std::vector<SavedKeyboardScroll> saved_keyboard_scrolls_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 

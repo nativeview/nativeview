@@ -476,31 +476,174 @@ void NvGtkHost::settle_overlay_focus() {
 }
 
 void NvGtkHost::clear_top_layer_scrims() {
-  if (GtkSettings* settings = gtk_settings_get_default(); settings != nullptr) {
-    g_signal_handlers_disconnect_by_data(settings, this);
-  }
+  if (GtkSettings* s = gtk_settings_get_default()) g_signal_handlers_disconnect_by_data(s, this);
   for (auto& slot : scrim_pool_) {
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(slot->widget), nullptr, nullptr, nullptr);
     gtk_widget_remove_controller(slot->widget, slot->scroll);
     gtk_internal::detach_from_parent(slot->widget);
     g_object_unref(slot->widget);
   }
-  scrim_pool_.clear();
-  active_scrim_count_ = 0u;
-  touch_ids_.clear();
-  raw_pointer_handled_release_ = false;
-  ++raw_release_gen_;
+  scrim_pool_.clear(); active_scrim_count_ = 0u; touch_ids_.clear();
+  raw_pointer_handled_release_ = false; ++raw_release_gen_;
 }
 
 std::optional<host::ScrimColor> NvGtkHost::scrim_color(size_t index) const noexcept {
-  if (index >= active_scrim_count_ || !scrim_pool_[index]->paint) return std::nullopt;
-  return scrim_pool_[index]->color;
+  return (index < active_scrim_count_ && scrim_pool_[index]->paint) ? std::optional(scrim_pool_[index]->color) : std::nullopt;
 }
 
 void NvGtkHost::resize_active_scrims() {
-  const int vw = std::max(1, px(config_.width));
-  const int vh = std::max(1, px(config_.height));
+  const int vw = std::max(1, px(config_.width)), vh = std::max(1, px(config_.height));
   for (size_t i = 0u; i < active_scrim_count_; ++i) gtk_widget_set_size_request(scrim_pool_[i]->widget, vw, vh);
+}
+
+uint32_t NvGtkHost::node_id_for_widget(GtkWidget* widget) const noexcept {
+  for (GtkWidget* cur = widget; cur != nullptr && cur != overlay_wrapper_; cur = gtk_widget_get_parent(cur)) {
+    if (auto* v = static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(cur), kViewKey)); v != nullptr && v->id != 0u) return v->id;
+  }
+  return 0u;
+}
+
+uint32_t NvGtkHost::dispatch_pointer_scrub(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                           uint8_t pointer_type, uint32_t node) {
+  if (syncing_ || !session_) return 0u;
+  const auto alive = alive_;
+  const uint32_t outcome = session_->dispatch_pointer_scrub(kind, x, y, pointer_id, pointer_type, node);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return outcome;
+}
+
+bool NvGtkHost::push_keyboard_insets(float height_px, uint16_t animation_duration_ms, uint16_t flags) {
+  if (!session_) return false;
+  const auto alive = alive_;
+  const float h = (std::isfinite(height_px) && height_px > 0.0f) ? height_px : 0.0f;
+  uint16_t clean_flags = static_cast<uint16_t>(flags & 0x0007u);
+  if (h <= 0.0f) clean_flags = static_cast<uint16_t>(clean_flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
+  if (has_keyboard_insets_ && last_keyboard_height_ == h && last_keyboard_flags_ == clean_flags &&
+      last_keyboard_duration_ == animation_duration_ms) return false;
+  NvKeyboardInsets rec{h, animation_duration_ms, clean_flags};
+  if (session_->push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+                                std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec))) != NV_RUNTIME_OK) return false;
+  if (!alive->load(std::memory_order_acquire)) return true;
+  has_keyboard_insets_ = true; last_keyboard_height_ = h; last_keyboard_duration_ = animation_duration_ms; last_keyboard_flags_ = clean_flags;
+  if (!syncing_) (void)pump();
+  if (!alive->load(std::memory_order_acquire)) return true;
+  const bool visible = (clean_flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && h > 0.5f;
+  if (visible) (void)reveal_focused_above_keyboard();
+  else restore_keyboard_scroll_reveals();
+  return true;
+}
+
+namespace {
+
+std::pair<float, float> gtk_view_vertical_span(const NvGtkHost& host, const GtkNodeView& v,
+                                               const std::function<const GtkNodeView*(const GtkNodeView*)>& parent_fn) {
+  graphene_rect_t bounds{};
+  if (v.widget != nullptr && gtk_widget_get_height(v.widget) > 0 && gtk_widget_compute_bounds(v.widget, host.host_widget(), &bounds)) {
+    return {bounds.origin.y, bounds.origin.y + bounds.size.height};
+  }
+  float y = 0.0f;
+  for (const GtkNodeView* cur = &v; cur != nullptr; cur = parent_fn(cur)) {
+    y += cur->effective_local().y + cur->sticky_dy;
+    if (const GtkNodeView* p = parent_fn(cur); p != nullptr && p->kind == WidgetKind::Scrolled && p->widget != nullptr) {
+      if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(p->widget))) y -= static_cast<float>(gtk_adjustment_get_value(va));
+    }
+  }
+  return {y, y + v.effective_local().height};
+}
+
+double gtk_scroller_max_y(const GtkNodeView& sc, GtkAdjustment* vadj) noexcept {
+  const double lower = gtk_adjustment_get_lower(vadj), upper = gtk_adjustment_get_upper(vadj);
+  const double adj_max = std::max(lower, upper - gtk_adjustment_get_page_size(vadj));
+  const double lay_max = std::max(0.0, static_cast<double>(sc.content_height() - sc.effective_local().height));
+  return upper > lower + 0.5 ? adj_max : lay_max;
+}
+
+void gtk_apply_scroller_y(NvGtkHost& host, GtkNodeView& sc, GtkScrolledWindow* sw, GtkAdjustment* vadj, double target_y) {
+  { host::ScopedBoolFlag guard(sc.scrolling_programmatically); gtk_adjustment_set_value(vadj, target_y); }
+  GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+  const float max_x = hadj ? static_cast<float>(std::max(0.0, gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj))) : 0.0f;
+  const float cx = host::native_scroll_x_to_core(hadj ? static_cast<float>(gtk_adjustment_get_value(hadj)) : 0.0f, max_x, sc.is_rtl);
+  (void)host.dispatch_scroll(sc.id, cx, static_cast<float>(target_y), sc.content_width(), sc.content_height());
+}
+
+}  // namespace
+
+void NvGtkHost::restore_keyboard_scroll_reveals() {
+  if (saved_keyboard_scrolls_.empty()) return;
+  const auto saved = std::exchange(saved_keyboard_scrolls_, {});
+  const auto alive = alive_;
+  for (const auto& rec : saved) {
+    if (!alive->load(std::memory_order_acquire)) return;
+    GtkNodeView* const* found = tree_.find(rec.scroller_id);
+    if (found == nullptr || *found == nullptr || (*found)->kind != WidgetKind::Scrolled || (*found)->widget == nullptr) continue;
+    GtkNodeView& sc = **found; GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(sc.widget);
+    if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(sw)) {
+      const double cur_y = gtk_adjustment_get_value(va), lo = gtk_adjustment_get_lower(va), mx = gtk_scroller_max_y(sc, va);
+      const double ty = (std::abs(cur_y - rec.last_revealed_y) <= 1.0) ? std::clamp(rec.saved_y, lo, mx) : std::clamp(cur_y, lo, mx);
+      if (std::abs(ty - cur_y) > 0.5) gtk_apply_scroller_y(*this, sc, sw, va, ty);
+    }
+  }
+}
+
+bool NvGtkHost::reveal_focused_above_keyboard() {
+  if (syncing_ || focused_node_id_ == 0u) return false;
+  const bool visible = (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && last_keyboard_height_ > 0.5f;
+  if (!visible) return false;
+  const bool os_resize = (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0u;
+  const float limit_y = keyboard_reveal_limit(config_.height, last_keyboard_height_, true, os_resize);
+  GtkNodeView* const* f_ptr = std::isfinite(limit_y) ? tree_.find(focused_node_id_) : nullptr;
+  if (f_ptr == nullptr || *f_ptr == nullptr) return false;
+
+  const auto parent_fn = [this](const GtkNodeView* v) { return logical_parent_of(v); };
+  auto [target_top, target_bottom] = gtk_view_vertical_span(*this, **f_ptr, parent_fn);
+  std::vector<uint32_t> active_scrollers;
+  for (const GtkNodeView* p = *f_ptr; p != nullptr;) {
+    if (p->widget != nullptr && top_layer_fixed_ != nullptr && gtk_widget_get_parent(p->widget) == top_layer_fixed_) break;
+    p = parent_fn(p);
+    if (p != nullptr && p->kind == WidgetKind::Scrolled && p->scroll_axes != NV_SCROLL_AXES_HORIZONTAL) active_scrollers.push_back(p->id);
+  }
+  const auto alive = alive_;
+  for (size_t i = saved_keyboard_scrolls_.size(); i-- > 0u;) {
+    if (!alive->load(std::memory_order_acquire)) return false;
+    const auto rec = saved_keyboard_scrolls_[i];
+    if (std::find(active_scrollers.begin(), active_scrollers.end(), rec.scroller_id) != active_scrollers.end()) continue;
+    saved_keyboard_scrolls_.erase(saved_keyboard_scrolls_.begin() + static_cast<ptrdiff_t>(i));
+    GtkNodeView* const* sp = tree_.find(rec.scroller_id);
+    if (sp == nullptr || *sp == nullptr || (*sp)->kind != WidgetKind::Scrolled || (*sp)->widget == nullptr) continue;
+    GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW((*sp)->widget);
+    if (GtkAdjustment* va = gtk_scrolled_window_get_vadjustment(sw)) {
+      const double cur_y = gtk_adjustment_get_value(va), lo = gtk_adjustment_get_lower(va), mx = gtk_scroller_max_y(**sp, va);
+      const double ty = (std::abs(cur_y - rec.last_revealed_y) <= 1.0) ? std::clamp(rec.saved_y, lo, mx) : std::clamp(cur_y, lo, mx);
+      if (std::abs(ty - cur_y) > 0.5) gtk_apply_scroller_y(*this, **sp, sw, va, ty);
+    }
+  }
+  bool scrolled_any = false;
+  for (const uint32_t sc_id : active_scrollers) {
+    if (!alive->load(std::memory_order_acquire)) return scrolled_any;
+    GtkNodeView* const* sp = tree_.find(sc_id);
+    if (sp == nullptr || *sp == nullptr || (*sp)->widget == nullptr) continue;
+    GtkNodeView& sc = **sp; GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(sc.widget);
+    GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
+    if (vadj == nullptr) continue;
+    const auto [vp_top, vp_bottom] = gtk_view_vertical_span(*this, sc, parent_fn);
+    const float eff_bottom = std::min(vp_bottom, limit_y);
+    if (eff_bottom <= vp_top) continue;
+    const float dy = reveal_delta(target_top, target_bottom, vp_top, eff_bottom);
+    if (std::abs(dy) <= 0.5f) continue;
+    const double cur_y = gtk_adjustment_get_value(vadj), lo = gtk_adjustment_get_lower(vadj), max_y = gtk_scroller_max_y(sc, vadj);
+    if (gtk_adjustment_get_upper(vadj) <= lo + 0.5 && max_y > 0.0) {
+      host::ScopedBoolFlag guard(sc.scrolling_programmatically);
+      gtk_adjustment_configure(vadj, cur_y, 0.0, sc.content_height(), 1.0, sc.effective_local().height, sc.effective_local().height);
+    }
+    const double next_y = std::clamp(cur_y + static_cast<double>(dy), lo, max_y);
+    if (std::abs(next_y - cur_y) <= 0.5) continue;
+    auto it = std::find_if(saved_keyboard_scrolls_.begin(), saved_keyboard_scrolls_.end(), [sc_id](const SavedKeyboardScroll& r) { return r.scroller_id == sc_id; });
+    if (it == saved_keyboard_scrolls_.end()) saved_keyboard_scrolls_.push_back({sc_id, cur_y, next_y}); else it->last_revealed_y = next_y;
+    const float actual = static_cast<float>(next_y - cur_y);
+    target_top -= actual; target_bottom -= actual; scrolled_any = true;
+    gtk_apply_scroller_y(*this, sc, sw, vadj, next_y);
+  }
+  return scrolled_any;
 }
 
 }  // namespace nv::gtk

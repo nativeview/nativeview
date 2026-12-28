@@ -165,6 +165,8 @@ void NvQtQuickItem::Impl::clear_views() {
   top_layers_.clear();
   top_layers_dirty_ = true;
   scrollers_.clear();
+  saved_keyboard_scrolls_.clear();
+  saved_flickable_scrolls_.clear();
   native_item_count_ = 0u;
   focused_ = 0u;
   yielded_native_pointers_.clear();
@@ -470,6 +472,8 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
 void NvQtQuickItem::Impl::on_frame0_booted() {
   cancel_scroll_snap();
   clear_pending_scrolls();
+  saved_keyboard_scrolls_.clear();
+  saved_flickable_scrolls_.clear();
   focused_ = 0u;
   top_layers_.clear();
   top_layers_dirty_ = true;

@@ -136,7 +136,10 @@ void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos) {
 void view_focus(QtNodeView* view, bool focused) {
   if (view == nullptr || !view->sem.focusable || view->host->suppressing_native_focus_) return;
   if (focused && view->host->virtual_focused_node_ != 0u) view->host->clear_virtual_focus();
-  (void)view->host->dispatch_focus(view->id, focused);
+  const auto alive = view->host->alive_token();
+  auto* host = view->host;
+  (void)host->dispatch_focus(view->id, focused);
+  if (focused && alive->load(std::memory_order_acquire)) (void)host->reveal_focused_above_keyboard();
 }
 
 uint32_t key_flags_for(const QtNodeView* view, uint32_t focused_id, NvInteractionEvent kind, uint32_t base, bool composing) {

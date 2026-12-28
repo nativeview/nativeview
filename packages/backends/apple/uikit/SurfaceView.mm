@@ -194,6 +194,7 @@ using nv::apple::NodeView;
     [self.nvHost renderFrame];
   }
   [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
+  [_windowInsetsObserver revealFocusedFieldIfOccluded];
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {

@@ -241,7 +241,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       windowHeight: mq.size.height,
       surface: surface,
     );
-    widget.controller.reportKeyboardInsets(height: kb.height, flags: kb.flags);
+    widget.controller.reportKeyboardInsets(height: kb.height, flags: kb.flags, surfaceHeight: surface.height);
 
     final alreadyQueried = _platformQueriedThisFrame;
     _platformQueriedThisFrame = false;
@@ -384,8 +384,10 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       nodeId != 0 && _captured.entries.any((e) => e.snapshot.nodeId == nodeId && e.overlay.ownsKeyboardFocus);
 
   void _onFocusedNodeChanged() {
-    if (!mounted || !_hasOverlays || !_focus.hasFocus || _focus.hasPrimaryFocus) return;
+    if (!mounted) return;
     final target = widget.controller.focusedNodeId;
+    if (target != 0) widget.controller.revealFocusedAboveKeyboard(surfaceHeight: _reportedSurface?.height);
+    if (!_hasOverlays || !_focus.hasFocus || _focus.hasPrimaryFocus) return;
     if (target != 0 && !_isFocusOwningOverlay(target)) _focus.requestFocus();
   }
 

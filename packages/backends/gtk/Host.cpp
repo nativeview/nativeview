@@ -375,6 +375,7 @@ bool NvGtkHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, u
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
   focused_node_id_ = pending_blur_id_ = 0u;
   pending_scrolls_.clear();
+  saved_keyboard_scrolls_.clear();
   yielded_native_pointers_.clear();
   (void)pump();
   return true;
@@ -384,6 +385,7 @@ bool NvGtkHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t ap
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
   focused_node_id_ = pending_blur_id_ = 0u;
   pending_scrolls_.clear();
+  saved_keyboard_scrolls_.clear();
   yielded_native_pointers_.clear();
   (void)pump();
   return true;

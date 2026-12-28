@@ -388,6 +388,12 @@ class NvQtWidget::Impl final : public QtHost {
   uint32_t virtual_focused_node_ = 0u;
   bool suppressing_native_focus_ = false;
   bool tearing_down_ = false;
+  struct SavedKeyboardScroll {
+    QPointer<QScrollArea> area;
+    int saved_y = 0;
+    int last_revealed_y = 0;
+  };
+  std::vector<SavedKeyboardScroll> saved_keyboard_scrolls_;
   std::vector<const QWidget*> backdrop_capture_stack_;
 
   void invalidate_node_paint(uint32_t node_id) noexcept override;
@@ -397,6 +403,8 @@ class NvQtWidget::Impl final : public QtHost {
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
   void after_sync() override;
   void on_frame0_booted() override;
+  bool on_keyboard_reveal_requested(float keyboard_height_dp, bool os_adjusts_resize) override;
+  void on_keyboard_reveal_restore() override;
   void force_resync() noexcept override { tree_.force_resync(); }
   [[nodiscard]] std::vector<uint64_t> native_table_keys(std::vector<uint64_t> keys) const override {
     return native_components_.table_keys(std::move(keys));

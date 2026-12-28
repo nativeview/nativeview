@@ -47,6 +47,29 @@ struct MappedQtKey {
   uint32_t key_code = 0u;
 };
 
+/// Exact port of `nativeview_abi::keyboard::keyboard_reveal_limit`: layout y a focused item's
+/// bottom edge must stay above while a keyboard shows, or `NAN` when hidden/invalid.
+[[nodiscard]] inline float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
+                                                 bool os_adjusts_resize) noexcept {
+  if (!visible || !std::isfinite(layout_height) || layout_height <= 0.0f) return NAN;
+  const float covered =
+      os_adjusts_resize ? 0.0f : ((std::isfinite(keyboard_height) && keyboard_height > 0.0f) ? keyboard_height : 0.0f);
+  return std::max(0.0f, layout_height - covered - static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX));
+}
+
+/// Exact port of `nativeview_abi::reveal::reveal_delta`: minimal 1D scroll delta bringing
+/// `[target_start, target_end]` into `[view_start, view_end]`.
+[[nodiscard]] inline float reveal_delta(float target_start, float target_end, float view_start,
+                                        float view_end) noexcept {
+  if (!std::isfinite(target_start) || !std::isfinite(target_end) || !std::isfinite(view_start) ||
+      !std::isfinite(view_end) || view_end <= view_start) {
+    return 0.0f;
+  }
+  if (target_start < view_start) return target_start - view_start;
+  if (target_end > view_end) return std::min(target_end - view_end, target_start - view_start);
+  return 0.0f;
+}
+
 /// `NV_EVENT_FLAG_MOD_*` bits of Qt keyboard modifiers `mods`.
 [[nodiscard]] uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept;
 /// `Begin` / `Zoom` / `Rotate` / `EndNativeGesture`: the native gestures `QtHost` forwards.
@@ -137,6 +160,22 @@ class QtHost {
   }
   /// Computes platform floating-window display corner radii masked to `surface_in_win` inside `win`.
   bool sync_window_display_corners(const QWindow* win, const QRectF& surface_in_win) noexcept;
+  /// Pushes deduplicated `NV_EVENT_WINDOW_KEYBOARD_INSETS` (`NV_SERVICE_WINDOW`) and scrolls
+  /// nearest scrollable ancestor (`QScrollArea` / Quick scroller / `Flickable`) to keep the
+  /// focused item above an overlaying keyboard, restoring cleanly on dismiss.
+  bool push_keyboard_insets(float height_dp, uint16_t animation_duration_ms = 0u,
+                            uint16_t flags = NV_KEYBOARD_INSET_FLAG_VISIBLE);
+  /// Reveals the currently focused widget/item above the active overlaying keyboard.
+  bool reveal_focused_above_keyboard();
+  /// Restores any scroll offsets shifted by keyboard reveal.
+  void restore_keyboard_scroll_reveals();
+  [[nodiscard]] bool keyboard_visible() const noexcept {
+    return (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && last_keyboard_height_ > 0.5f;
+  }
+  [[nodiscard]] float last_keyboard_height() const noexcept { return last_keyboard_height_; }
+  [[nodiscard]] bool keyboard_os_adjusts_resize() const noexcept {
+    return (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0u;
+  }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (session_) (void)session_->notify_memory_pressure(level);
@@ -310,6 +349,14 @@ class QtHost {
   virtual void after_sync() {}
   /// Runs right after `boot_frame0_*` replaces the scene so hosts clear stale focus/input state.
   virtual void on_frame0_booted() {}
+  /// Called by `push_keyboard_insets` / `reveal_focused_above_keyboard` to scroll focused item above IME.
+  virtual bool on_keyboard_reveal_requested(float keyboard_height_dp, bool os_adjusts_resize) {
+    (void)keyboard_height_dp;
+    (void)os_adjusts_resize;
+    return false;
+  }
+  /// Called on keyboard dismiss to restore scroll offsets shifted by `on_keyboard_reveal_requested`.
+  virtual void on_keyboard_reveal_restore() {}
   /// `keys` plus the derived host's native-view plugin tables (`ComponentRegistry::table_keys`).
   [[nodiscard]] virtual std::vector<uint64_t> native_table_keys(std::vector<uint64_t> keys) const { return keys; }
   /// Forces the derived host's `RetainedTree` to run a full pass after plugin registration.
@@ -436,6 +483,10 @@ class QtHost {
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   NvDisplayCornerRadii last_display_corners_{};
+  bool has_keyboard_insets_ = false;
+  float last_keyboard_height_ = 0.0f;
+  uint16_t last_keyboard_duration_ = 0u;
+  uint16_t last_keyboard_flags_ = 0u;
   std::function<void()> on_surface_recreated_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

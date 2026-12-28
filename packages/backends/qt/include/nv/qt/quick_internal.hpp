@@ -398,6 +398,18 @@ class NvQtQuickItem::Impl final : public QtHost {
   QTimer* scroll_settle_timer_ = nullptr;
   uint32_t pending_snap_node_ = 0u;
   uint32_t drag_snap_node_ = 0u;
+  struct SavedQuickScroll {
+    uint32_t scroller_id = 0u;
+    float saved_y = 0.0f;
+    float last_revealed_y = 0.0f;
+  };
+  struct SavedFlickableScroll {
+    QPointer<QQuickItem> item;
+    double saved_y = 0.0;
+    double last_revealed_y = 0.0;
+  };
+  std::vector<SavedQuickScroll> saved_keyboard_scrolls_;
+  std::vector<SavedFlickableScroll> saved_flickable_scrolls_;
 
   [[nodiscard]] bool is_node_focusable(const QuickNodeView& v) const noexcept {
     if (!v.visible || v.disabled) return false;
@@ -412,6 +424,8 @@ class NvQtQuickItem::Impl final : public QtHost {
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
   void after_sync() override;
   void on_frame0_booted() override;
+  bool on_keyboard_reveal_requested(float keyboard_height_dp, bool os_adjusts_resize) override;
+  void on_keyboard_reveal_restore() override;
   void force_resync() noexcept override { tree_.force_resync(); }
   [[nodiscard]] std::vector<uint64_t> native_table_keys(std::vector<uint64_t> keys) const override {
     return native_components_.table_keys(std::move(keys));

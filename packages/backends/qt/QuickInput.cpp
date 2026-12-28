@@ -340,7 +340,10 @@ void NvQtQuickItem::Impl::set_focus(uint32_t id) {
   QGuiApplication::inputMethod()->update(Qt::ImQueryAll);
   if (id != 0u) a11y_focused(id);
   if (before != 0u && find(before) != nullptr) { (void)dispatch_focus(before, false); if (!alive->load(std::memory_order_acquire)) return; }
-  if (id != 0u && find(id) != nullptr) (void)dispatch_focus(id, true);
+  if (id != 0u && find(id) != nullptr) {
+    (void)dispatch_focus(id, true);
+    if (alive->load(std::memory_order_acquire) && focused_ == id) (void)reveal_focused_above_keyboard();
+  }
 }
 
 bool NvQtQuickItem::Impl::key(QKeyEvent& event) {

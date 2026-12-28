@@ -153,6 +153,7 @@ void NvQtWidget::Impl::clear_views() {
   root_ordered_known_ = false;
   restack_.clear();
   scroll_dirty_.clear();
+  saved_keyboard_scrolls_.clear();
   clear_pending_scrolls();
   root_synced_ = false;
   root_sem_ = {};
@@ -169,6 +170,7 @@ void NvQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
 
 void NvQtWidget::Impl::on_frame0_booted() {
   clear_pending_scrolls();
+  saved_keyboard_scrolls_.clear();
   virtual_focused_node_ = 0u;
   if (QWidget* fw = owner_->focusWidget(); fw != nullptr && owner_->isAncestorOf(fw)) {
     fw->clearFocus();

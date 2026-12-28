@@ -45,6 +45,15 @@ bool keyboard_is_docked(CGRect keyboard_on_screen, CGRect screen_bounds) noexcep
 /// `keyboard` is a hidden one).
 NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double animation_duration_s) noexcept;
 
+/// Exact port of `nativeview_abi::keyboard::keyboard_reveal_limit`: layout y a focused field's
+/// bottom edge must stay above while a keyboard shows, or `NAN` when hidden/invalid.
+float keyboard_reveal_limit(float layout_height, float keyboard_height, bool visible,
+                            bool os_adjusts_resize) noexcept;
+
+/// Exact port of `nativeview_abi::reveal::reveal_delta`: minimal 1D scroll delta bringing
+/// `[target_start, target_end]` into `[view_start, view_end]`.
+float reveal_delta(float target_start, float target_end, float view_start, float view_end) noexcept;
+
 #if TARGET_OS_OSX
 /// Physical corner radii of `view` inside its hosting `NSWindow` (masked to window-flush edges).
 NvDisplayCornerRadii mac_display_corners(NSView *_Nullable view) noexcept;
@@ -78,6 +87,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;
+
+/// Scrolls ancestor `UIScrollView`s so the active first responder stays above an overlaying keyboard.
+- (void)revealFocusedFieldIfOccluded;
 
 /// Sets `view.keyboardLayoutGuide.keyboardDismissPadding` on iOS 17+ so interactive drag-to-dismiss
 /// starts at the top of an accessory bar (no-op on earlier iOS / tvOS).

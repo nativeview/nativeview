@@ -210,6 +210,7 @@ void NvGtkHost::on_widget_focus_change(GtkNodeView& view, bool focused) {
       focused_node_id_ = id;
     }
     (void)dispatch_focus(id, true);
+    if (alive->load(std::memory_order_acquire) && focused_node_id_ == id) (void)reveal_focused_above_keyboard();
     return;
   }
   if (focused_node_id_ == id) focused_node_id_ = 0u;
@@ -256,6 +257,7 @@ bool NvGtkHost::set_focused_node(uint32_t node_id) {
       }
       focused_node_id_ = node_id;
       (void)dispatch_focus(node_id, true);
+      if (alive->load(std::memory_order_acquire) && focused_node_id_ == node_id) (void)reveal_focused_above_keyboard();
       return true;
     }
     target = *found;
