@@ -120,6 +120,18 @@ void main() {
   );
   expect(postReq.body.length == 3, 'explicit body length');
 
+  // Tagged-enum struct variants default const-defaultable fields (e.g. bypassHosts, parts, maxHops).
+  const manualProxy = HttpProxyConfigManual(url: 'http://proxy.internal:8080');
+  expect(manualProxy.bypassHosts.isEmpty, 'default manualProxy.bypassHosts empty');
+  const mpBody = HttpBodySourceMultipart();
+  expect(mpBody.boundary == null && mpBody.parts.isEmpty, 'default multipart body');
+  const bgDl = DownloadRequest(
+    url: 'https://example.com/bg.bin',
+    destPath: '/tmp/bg.bin',
+    mode: HttpTransferModeBackground(BackgroundTransferOptions(notificationTitle: 'Sync')),
+  );
+  expect(bgDl.mode is HttpTransferModeBackground, 'nested default BackgroundTransferOptions');
+
   print('DART_HTTP_STRUCT_DEFAULTS_OK');
 }
 "#;
@@ -272,18 +284,57 @@ assertEq(decDl.url, 'https://example.com/archive.tar.zst', 'decDl.url');
 assertEq(decDl.destPath, '/tmp/archive.tar.zst', 'decDl.destPath');
 assertEq(decDl.mode.tag, 'Foreground', 'decDl.mode.tag');
 
-// 4. Verify HttpClient method signatures accept minimal partial objects directly (type-checked by tsc).
+// 4. Nested tagged-enum payloads accept partial structs & omitted struct-variant fields.
+const bgDl: DownloadRequest = createDownloadRequest({
+  url: 'https://example.com/bg.bin',
+  destPath: '/tmp/bg.bin',
+  mode: { tag: 'Background', value: { notificationTitle: 'Sync' } },
+});
+assertEq(bgDl.mode.tag, 'Background', 'bgDl.mode.tag');
+if (bgDl.mode.tag === 'Background') {
+  assertEq(bgDl.mode.value.notificationTitle, 'Sync', 'bgDl.mode.value.notificationTitle');
+  assertEq(bgDl.mode.value.discretionary, false, 'bgDl.mode.value.discretionary');
+  assertEq(bgDl.mode.value.requiresUnmetered, false, 'bgDl.mode.value.requiresUnmetered');
+}
+
+const wNested = new _nv.WireWriter();
+encodeHttpRequestWire(wNested, {
+  url: 'https://example.com/upload',
+  bodySource: {
+    tag: 'Multipart',
+    parts: [{ name: 'doc', source: { tag: 'Bytes', value: new Uint8Array([1, 2]) } }],
+  },
+});
+const rNested = new _nv.WireReader(wNested.toBytes());
+const decNested = decodeHttpRequestWire(rNested);
+rNested.requireEnd();
+assertEq(decNested.bodySource?.tag, 'Multipart', 'decNested.bodySource.tag');
+if (decNested.bodySource?.tag === 'Multipart') {
+  assertEq(decNested.bodySource.boundary, null, 'decNested.bodySource.boundary');
+  assertEq(decNested.bodySource.parts.length, 1, 'decNested.bodySource.parts.length');
+  assertEq(decNested.bodySource.parts[0]?.name, 'doc', 'decNested.bodySource.parts[0].name');
+  assertEq(decNested.bodySource.parts[0]?.filename, null, 'decNested.bodySource.parts[0].filename');
+}
+
+// 5. Verify HttpClient method signatures accept minimal partial objects directly (type-checked by tsc).
 const _typeCheckClientCalls = (client: HttpClient): void => {
   void client.send({ url: 'https://example.com' });
+  void client.send({
+    url: 'https://example.com/upload',
+    bodySource: {
+      tag: 'Multipart',
+      parts: [{ name: 'file', source: { tag: 'Bytes', value: new Uint8Array(0) } }],
+    },
+  });
   void client.send(emptyReq); // full HttpRequest remains assignable
   const sid = client.createSession({
-    proxy: { tag: 'System' },
+    proxy: { tag: 'Manual', url: 'http://proxy.internal:8080' },
     redirectPolicy: { tag: 'Manual' },
   });
   client.startDownload(sid, {
     url: 'https://example.com/file.bin',
     destPath: 'file.bin',
-    mode: { tag: 'Foreground' },
+    mode: { tag: 'Background', value: { notificationTitle: 'Sync' } },
   });
 };
 void _typeCheckClientCalls;

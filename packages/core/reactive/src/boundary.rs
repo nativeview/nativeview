@@ -370,6 +370,26 @@ pub fn throw_ui_error(message: impl Into<String>) {
     throw_error(UiError::new(message));
 }
 
+/// Returns the nearest enclosing [`ErrorContext`] from the active scope that can still absorb
+/// errors (`can_absorb_error_untracked()`), or `None` if none exists or no runtime is entered.
+///
+/// Mirrors [`throw_error`] escalation: when called inside an already-tripped boundary's fallback,
+/// this skips the tripped boundary and resolves to the enclosing untripped [`ErrorContext`].
+#[must_use]
+pub fn find_absorbable_error_context() -> Option<ErrorContext> {
+    try_with_runtime(|rt| {
+        let sid = rt.current_scope.get();
+        rt.core
+            .borrow()
+            .scopes
+            .find_context_matching::<ErrorContext, ErrorContext>(sid, |_sid, ctx| {
+                ctx.can_absorb_error_untracked().then(|| ctx.clone())
+            })
+    })
+    .ok()
+    .flatten()
+}
+
 /// Internal helper marking `scope` faulted and routing `error` to the nearest enclosing
 /// [`ErrorContext`] that can still absorb errors (or `runtime.unhandled_error` if none exists).
 pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {

@@ -64,6 +64,10 @@ name = "bindgen_init"
 required-features = ["bundle", "bindgen"]
 
 [[test]]
+name = "crash_and_sourcemaps"
+required-features = ["bundle"]
+
+[[test]]
 name = "delivery"
 required-features = ["bundle"]
 

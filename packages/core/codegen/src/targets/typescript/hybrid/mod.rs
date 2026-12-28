@@ -124,6 +124,10 @@ pub fn generate_hybrid_ts_with_api(
     );
     writeln!(out);
     imports.emit(&mut out);
+    if body.contains("_NV_EMPTY_OBJ") {
+        writeln!(out, "const _NV_EMPTY_OBJ = Object.freeze({{}});");
+        writeln!(out);
+    }
     out.push_str(&body);
 
     Ok((

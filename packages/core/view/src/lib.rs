@@ -124,16 +124,18 @@ pub use context::RenderProbe;
 pub use context::{ChildTarget, MountCx, with_mount_cx};
 pub use control::{
     BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, DEFAULT_MAX_HIDDEN,
-    DEFAULT_MAX_SNAPSHOTS, Deferred, ErrorBoundary, For, ForKeyed, ForKeyedRange, KeepAlive,
-    KeepAliveSwitch, KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, MAX_CHUNK_ID_LEN,
-    Match, MatchSwitch, MemoryPressurePolicy, MountBudget, ProgressiveHandle, ProgressiveMount,
-    RetainPolicy, RetainSet, RetainSlot, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
-    SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX, Show, SplitChunk, SplitChunkError,
-    SuspendedHideMode, SuspenseBoundary, clear_split_chunk_prefetcher, clear_wasm_chunk_loader,
-    is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded,
-    prefetch_split_chunk, reset_wasm_chunk_cache, set_default_split_chunk_is_loaded,
-    set_default_split_chunk_prefetcher, set_default_wasm_chunk_loader, set_split_chunk_prefetcher,
-    set_wasm_chunk_loader, split_export_symbol, validate_chunk_id,
+    DEFAULT_MAX_SNAPSHOTS, Deferred, ErrorBoundary, ErrorBoundaryContext, For, ForKeyed,
+    ForKeyedRange, IntoResetKey, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
+    LoadWasmChunkFuture, MAX_CHUNK_ID_LEN, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
+    ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot,
+    SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN,
+    SPLIT_SYMBOL_PREFIX, Show, SplitChunk, SplitChunkError, SuspendedHideMode, SuspenseBoundary,
+    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
+    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
+    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded,
+    set_default_split_chunk_prefetcher, set_default_wasm_chunk_loader,
+    set_split_chunk_prefetcher, set_wasm_chunk_loader, split_export_symbol, use_error_boundary,
+    validate_chunk_id,
 };
 #[cfg(feature = "devtools")]
 pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
@@ -269,9 +271,10 @@ pub mod __macro_support {
 pub mod prelude {
     pub use crate::context::{ChildTarget, MountCx};
     pub use crate::control::{
-        BranchUpdate, Deferred, ErrorBoundary, For, ForKeyed, KeepAlive, KeepAliveSwitch,
-        KeyedRemount, LazyCache, LazyView, Match, MatchSwitch, MountBudget, ProgressiveHandle,
-        ProgressiveMount, RetainPolicy, Show, SplitChunk, SplitChunkError, SuspenseBoundary,
+        BranchUpdate, Deferred, ErrorBoundary, ErrorBoundaryContext, For, ForKeyed, IntoResetKey,
+        KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView, Match, MatchSwitch,
+        MountBudget, ProgressiveHandle, ProgressiveMount, RetainPolicy, Show, SplitChunk,
+        SplitChunkError, SuspenseBoundary, use_error_boundary,
     };
     pub use crate::events::{
         CustomEventModifier, DragPayloadView, EventCx, EventListener, PostDispatchHookId,

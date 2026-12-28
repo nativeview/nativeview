@@ -9,7 +9,10 @@
 mod graph;
 mod helpers;
 mod rewrite;
+pub mod trap_guard;
 mod validate;
+
+pub use self::trap_guard::render_wasm_trap_guard_js;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -57,6 +60,10 @@ pub struct JsBundleOptions {
     pub wasm_split_chunk_sri: BTreeMap<String, String>,
     /// Set of `chunk_id`s that depend on the lazy common chunk (`shared.wasm`).
     pub wasm_split_shared_deps: BTreeSet<String>,
+    /// Wrap default / `initSync` exports in a `WebAssembly.RuntimeError` trap-recovery guard
+    /// forwarding traps to `globalThis.__nvOnCrash`, `document.__nvHost.onWasmTrap`, and
+    /// `[data-nv-crash-fallback]` DOM fallbacks.
+    pub wasm_trap_guard: bool,
 }
 
 impl Default for JsBundleOptions {
@@ -67,6 +74,7 @@ impl Default for JsBundleOptions {
             wasm_split_chunks: BTreeMap::new(),
             wasm_split_chunk_sri: BTreeMap::new(),
             wasm_split_shared_deps: BTreeSet::new(),
+            wasm_trap_guard: false,
         }
     }
 }
@@ -111,6 +119,9 @@ pub fn bundle_esm_entry(entry_path: &Path, opts: &JsBundleOptions) -> Result<Bun
     }
 
     let mut combined = String::new();
+    if opts.wasm_trap_guard {
+        combined.push_str(render_wasm_trap_guard_js());
+    }
     if !opts.wasm_split_chunks.is_empty() {
         combined.push_str(&crate::wasm_split::render_chunk_loader_js_full(
             &opts.wasm_split_chunks,
@@ -168,7 +179,10 @@ fn finalize_combined_esm(
     }
 
     if !opts.wasm_split_chunks.is_empty() {
-        wrap_default_export_for_split_init(&allocator, &mut program);
+        wrap_entry_exports(&allocator, &mut program, "__nv_wrap_split_init", "__nv_split_wrap", false);
+    }
+    if opts.wasm_trap_guard {
+        wrap_entry_exports(&allocator, &mut program, "__nv_wrap_wasm_trap", "__nv_trap_wrap", true);
     }
 
     let code = if opts.minify {
@@ -193,12 +207,15 @@ fn finalize_combined_esm(
     Ok((code, rewrites))
 }
 
-/// Wraps `export default <expr>` and named `export { __wbg_init as default, initSync }`
-/// bindings in `__nv_wrap_split_init(...)` so calling `await init()` or `initSync()` on a
-/// `wasm-bindgen --target web` bundle automatically registers `primaryExports` on `__nvHost`.
-fn wrap_default_export_for_split_init<'a>(
+/// Wraps `export default <expr>` and named `export { ... }` bindings in `wrapper_fn(...)`.
+/// When `wrap_all_named` is `false`, only `default` and `initSync` are wrapped; when `true`,
+/// every named export is wrapped (classes and non-functions pass through untouched at runtime).
+fn wrap_entry_exports<'a>(
     allocator: &'a Allocator,
     program: &mut oxc::ast::ast::Program<'a>,
+    wrapper_fn: &str,
+    local_prefix: &str,
+    wrap_all_named: bool,
 ) {
     let ast = AstBuilder::new(allocator);
     let mut wrapped_stmts: Vec<(usize, Statement<'a>)> = Vec::new();
@@ -217,7 +234,7 @@ fn wrap_default_export_for_split_init<'a>(
                 };
                 let callee = Expression::Identifier(IdentifierReference::boxed(
                     SPAN,
-                    Ident::from_str_in("__nv_wrap_split_init", &ast),
+                    Ident::from_str_in(wrapper_fn, &ast),
                     &ast,
                 ));
                 let mut args = ArenaVec::with_capacity_in(1, &allocator);
@@ -230,14 +247,14 @@ fn wrap_default_export_for_split_init<'a>(
             Statement::ExportNamedDeclaration(decl) => {
                 for spec in &mut decl.specifiers {
                     let exported = spec.exported.name();
-                    if exported != "default" && exported != "initSync" {
+                    if !wrap_all_named && exported != "default" && exported != "initSync" {
                         continue;
                     }
                     let local_name = spec.local.name().as_str();
-                    let wrapper_name = format!("__nv_split_wrap_{seq}");
+                    let wrapper_name = format!("{local_prefix}_{seq}");
                     seq += 1;
                     let snippet = allocator.alloc_str(&format!(
-                        "const {wrapper_name}=__nv_wrap_split_init({local_name});"
+                        "const {wrapper_name}={wrapper_fn}({local_name});"
                     ));
                     let mut parsed = Parser::new(allocator, snippet, SourceType::mjs()).parse();
                     if let Some(var_stmt) = parsed.program.body.pop() {

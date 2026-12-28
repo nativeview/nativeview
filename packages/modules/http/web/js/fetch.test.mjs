@@ -429,3 +429,95 @@ test('sendBrowserHttp gives up when no data arrives within readTimeoutMs', async
     await failed;
   }
 });
+
+test('sendBrowserHttp with keepChunks=true preserves raw stream chunks with zero JS concat copies', async () => {
+  const c1 = new Uint8Array([1, 2, 3, 4]);
+  const c2 = new Uint8Array([5, 6, 7, 8]);
+  const c3 = new Uint8Array([9, 10]);
+  const chunks = [c1, c2, c3];
+  const mockFetch = async (url) => {
+    let idx = 0;
+    return {
+      status: 200,
+      type: 'basic',
+      url,
+      headers: new Headers(),
+      body: {
+        getReader: () => ({
+          async read() {
+            return idx < chunks.length
+              ? { done: false, value: chunks[idx++] }
+              : { done: true, value: undefined };
+          },
+          async cancel() {},
+        }),
+      },
+    };
+  };
+
+  const origSet = Uint8Array.prototype.set;
+  let chunkSetCalls = 0;
+  Uint8Array.prototype.set = function (src, off) {
+    if (src === c1 || src === c2 || src === c3) chunkSetCalls += 1;
+    return origSet.call(this, src, off);
+  };
+  try {
+    const resp = await sendBrowserHttp(
+      { method: 'GET', url: 'https://example.com/chunked' },
+      mockFetch,
+      null,
+      true,
+    ).promise;
+    assert.equal(chunkSetCalls, 0, 'keepChunks=true must perform 0 JS chunk concat copies');
+    assert.equal(resp.bodyBytes, 10);
+    assert.equal(resp.bodyChunks?.length, 3);
+    assert.strictEqual(resp.bodyChunks?.[0], c1);
+    assert.strictEqual(resp.bodyChunks?.[1], c2);
+    assert.strictEqual(resp.bodyChunks?.[2], c3);
+
+    const concatResp = await sendBrowserHttp(
+      { method: 'GET', url: 'https://example.com/chunked' },
+      mockFetch,
+      null,
+      false,
+    ).promise;
+    assert.equal(chunkSetCalls, 3, 'keepChunks=false concatenates all 3 chunks');
+    assert.equal(concatResp.body.byteLength, 10);
+  } finally {
+    Uint8Array.prototype.set = origSet;
+  }
+});
+
+test('sendBrowserHttp cancels and releases reader lock on mid-stream read error', async () => {
+  let cancelled = 0;
+  let released = 0;
+  let reads = 0;
+  const mockFetch = async (url) => ({
+    status: 200,
+    type: 'basic',
+    url,
+    headers: new Headers(),
+    body: {
+      getReader: () => ({
+        async read() {
+          reads += 1;
+          if (reads === 1) return { done: false, value: new Uint8Array([1, 2, 3]) };
+          throw new Error('network reset mid-stream');
+        },
+        async cancel() {
+          cancelled += 1;
+        },
+        releaseLock() {
+          released += 1;
+        },
+      }),
+    },
+  });
+
+  await assert.rejects(
+    sendBrowserHttp({ method: 'GET', url: 'https://example.com/reset' }, mockFetch, null, true).promise,
+    (err) => err.code === HttpStatus.IoError,
+  );
+  assert.equal(cancelled, 1, 'reader.cancel() must be invoked on mid-stream error');
+  assert.equal(released, 1, 'reader.releaseLock() must always be invoked in finally');
+});

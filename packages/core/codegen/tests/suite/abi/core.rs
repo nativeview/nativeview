@@ -368,7 +368,7 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
         pub const MAX_LINKS: usize = 16;
     }
 
-    let layouts = module_layouts_from_manifests(&root, &[manifest_path.clone()], &[spec]).expect("layouts");
+    let layouts = module_layouts_from_manifests(&root, std::slice::from_ref(&manifest_path), &[spec]).expect("layouts");
     let files = generate_policy_files(&[&LINK_JAVA], &layouts).expect("render module Java policy");
     assert_eq!(files.len(), 1);
     assert_eq!(
@@ -387,7 +387,7 @@ fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     assert_eq!(spec_no_pkg.java_package, None);
     assert!(spec_no_pkg.leaf_dir(ModuleLeaf::JavaGenerated).is_err());
     let layouts_no_pkg =
-        module_layouts_from_manifests(&root, &[manifest_path.clone()], &[spec_no_pkg]).expect("layouts");
+        module_layouts_from_manifests(&root, std::slice::from_ref(&manifest_path), &[spec_no_pkg]).expect("layouts");
     let err = generate_policy_files(&[&LINK_JAVA], &layouts_no_pkg)
         .expect_err("module Java policy without java_package must fail closed")
         .to_string();

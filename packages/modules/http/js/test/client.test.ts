@@ -471,6 +471,26 @@ test('openStream streamChunk eliminates 3x WASM round-trip copies (single wire-f
       client.cancelStream(silentId);
       assert.equal(setCalls, 0, 'unsubscribed stream must perform 0 chunk copies');
       assert.equal(sliceCalls, 0, 'unsubscribed stream must perform 0 slice copies');
+
+      // Multi-chunk buffered send() writes each ReadableStream chunk directly into WASM linear
+      // memory (1 copy per chunk; zero JS concat copy and zero WireWriter body copy).
+      setCalls = 0;
+      setBytes = 0;
+      counting = true;
+      const bufferedResp = await client.send({
+        url: 'https://example.com/multi-chunk-send',
+        maxResponseBytes: CHUNKS * CHUNK_BYTES,
+      });
+      counting = false;
+      assert.equal(bufferedResp.status, 200);
+      assert.equal(bufferedResp.body.byteLength, CHUNKS * CHUNK_BYTES);
+      for (let i = 0; i < CHUNKS; i += 1) {
+        const expected = (i + 1) & 0xff;
+        assert.equal(bufferedResp.body[i * CHUNK_BYTES], expected);
+        assert.equal(bufferedResp.body[(i + 1) * CHUNK_BYTES - 1], expected);
+      }
+      assert.equal(setCalls, CHUNKS, `expected 1 direct WASM copy per chunk (${CHUNKS}), got ${setCalls}`);
+      assert.equal(setBytes, CHUNKS * CHUNK_BYTES);
     } finally {
       Uint8Array.prototype.set = origSet;
       Uint8Array.prototype.slice = origSlice;
@@ -560,6 +580,59 @@ test('openStream slices chunks exceeding WIRE_DEFAULT_MAX_BYTES (>16 MiB) into v
       { len: TAIL, first: 0x33, last: 0x44, eof: false },
       { len: 0, first: undefined, last: undefined, eof: true },
     ]);
+  } finally {
+    loaded.dispose();
+  }
+});
+
+test('start_fetch completes pending WASM request cleanly if host.claim throws during fulfillment', async (t) => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const wasmPath =
+    process.env.NV_HTTP_WASM ||
+    resolve(here, '../../../../../target/wasm32-unknown-unknown/debug/nativeview_http.wasm');
+  if (!existsSync(wasmPath)) {
+    t.skip(`WASM module not built (${wasmPath})`);
+    return;
+  }
+
+  const mockFetch = (async (url: string | URL | Request) =>
+    new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { 'x-url': String(url) } })) as typeof fetch;
+
+  const router = new _nv.WasmServiceRouter();
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), router, mockFetch);
+  try {
+    const origClaim = loaded.host.claim.bind(loaded.host);
+    let failNextLargeClaim = false;
+    loaded.host.claim = (len: number) => {
+      if (failNextLargeClaim) {
+        failNextLargeClaim = false;
+        throw new Error('simulated WASM OOM during response write');
+      }
+      return origClaim(len);
+    };
+
+    const req = makeReq({
+      method: HttpMethod.Get,
+      url: 'https://example.com/oom',
+      headers: [],
+      body: new Uint8Array(0),
+      timeoutMs: 5_000,
+      maxResponseBytes: 65_536,
+      followRedirects: true,
+    });
+    // Request encoding calls claim() synchronously; arm the OOM fault right after dispatch
+    // so it fires inside the async fulfillment handler when writing the response into WASM.
+    const pending = loaded.client.send(req);
+    failNextLargeClaim = true;
+    await assert.rejects(
+      () => pending,
+      (e: unknown) => e instanceof _nv.DirectError && e.code !== _nv.ModStatus.Ok,
+    );
+
+    // Subsequent request succeeds cleanly (no leaked asyncSinks / stuck state).
+    const ok = await loaded.client.send(req);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(Array.from(ok.body), [1, 2, 3, 4]);
   } finally {
     loaded.dispose();
   }

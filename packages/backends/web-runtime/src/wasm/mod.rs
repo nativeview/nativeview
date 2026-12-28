@@ -5,6 +5,8 @@ pub mod api;
 pub mod computed_color;
 #[cfg(target_arch = "wasm32")]
 pub mod controller;
+#[cfg(target_arch = "wasm32")]
+pub mod crash;
 pub mod device_tier;
 #[cfg(target_arch = "wasm32")]
 pub mod drag;

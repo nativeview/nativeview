@@ -162,12 +162,25 @@ pub(super) fn emit_dart_tagged_enum(
                         let fname = dart_ident(&f.name);
                         if matches!(f.ty, HybridType::Optional(_)) {
                             format!("this.{fname}")
+                        } else if dart_type_has_default(&f.ty, spec)
+                            && dart_is_const_expr(&f.ty, None, spec)
+                        {
+                            let def = dart_default_value(&f.ty, None, spec);
+                            if def == "null" {
+                                format!("this.{fname}")
+                            } else {
+                                format!("this.{fname} = {def}")
+                            }
                         } else {
                             format!("required this.{fname}")
                         }
                     })
                     .collect();
-                writeln!(out, "  const {sub}({{{}}});", params.join(", "));
+                if params.is_empty() {
+                    writeln!(out, "  const {sub}();");
+                } else {
+                    writeln!(out, "  const {sub}({{{}}});", params.join(", "));
+                }
                 if has_direct {
                     writeln!(out, "  @override");
                     writeln!(out, "  void encodeWire(WireWriter _nvW) {{");

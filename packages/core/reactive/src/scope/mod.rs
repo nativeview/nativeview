@@ -19,7 +19,7 @@ use crate::ids::{
     CallbackId, DerivedPropId, DrainHookSlotId, EffectSlotId, FieldId, InlineVec, LocalId, MemoId,
     RuntimeId, ScopeId, SlotId, StoredId, TaskSlotId, TriggerId,
 };
-use crate::runtime::with_runtime;
+use crate::runtime::{try_with_runtime, with_runtime};
 use crate::signal::Signal;
 
 pub use activity::{
@@ -478,6 +478,14 @@ pub fn current_scope_id() -> ScopeId {
 /// Returns `true` if `scope` is currently alive in the active [`crate::ReactiveRuntime`].
 #[inline]
 pub fn is_scope_alive(scope: ScopeId) -> bool { with_runtime(|rt| rt.core.borrow().scopes.is_alive(scope)) }
+
+/// Returns `Some(true)` if `scope` is alive in the currently entered [`crate::ReactiveRuntime`],
+/// `Some(false)` if it is dead or belongs to a different runtime, or `None` if no runtime is
+/// entered on the current thread (never panics).
+#[inline]
+pub fn try_is_scope_alive(scope: ScopeId) -> Option<bool> {
+    try_with_runtime(|rt| rt.core.borrow().scopes.is_alive(scope)).ok()
+}
 
 /// Returns the parent [`ScopeId`] of `scope`, if `scope` is alive and has one.
 #[inline]

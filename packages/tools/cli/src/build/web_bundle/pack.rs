@@ -64,6 +64,7 @@ pub(crate) fn pack_release_web_pwa(
         });
     }
     let mut opts = PackOptions::release(pwa_stage.to_path_buf());
+    opts.wasm_opt.debug_info = web.wasm_debug.clone();
     opts.brotli_budget_bytes = web.brotli_budget_bytes;
     opts.strict_budget = web.strict_budget;
     opts.inline_font_max_bytes = web.inline_font_max_bytes;

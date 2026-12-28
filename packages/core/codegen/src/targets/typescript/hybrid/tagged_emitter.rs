@@ -10,6 +10,10 @@ use crate::writer::CodeWriter;
 
 use super::TsImports;
 use super::bin_emitter::ts_type;
+use super::defaults::{
+    emit_ts_struct_field_wire_write, ts_input_type, ts_materialize_field_expr, ts_normalize_expr,
+    ts_type_has_default,
+};
 use super::direct::codec::{emit_ts_wire_read, emit_ts_wire_write};
 
 /// Emits a TypeScript `NvHandle` subclass with `close()` and `[Symbol.dispose]()` (EXT-4).
@@ -93,6 +97,105 @@ pub(super) fn emit_ts_tagged_enum(
     }
     writeln!(out);
 
+    writeln!(out, "export type {name}Input =");
+    for (idx, v) in te.variants.iter().enumerate() {
+        let semi = if idx + 1 == te.variants.len() { ";" } else { "" };
+        let vdef = match &v.fields {
+            HybridTaggedVariantFields::Unit => format!("{{ readonly tag: '{}' }}", v.name),
+            HybridTaggedVariantFields::Tuple(tys) => {
+                if tys.len() == 1 {
+                    format!(
+                        "{{ readonly tag: '{}'; readonly value: {} }}",
+                        v.name,
+                        ts_input_type(&tys[0], imports)
+                    )
+                } else {
+                    let parts: Vec<String> = tys
+                        .iter()
+                        .enumerate()
+                        .map(|(i, ty)| format!("readonly v{i}: {}", ts_input_type(ty, imports)))
+                        .collect();
+                    format!("{{ readonly tag: '{}'; {} }}", v.name, parts.join("; "))
+                }
+            }
+            HybridTaggedVariantFields::Struct(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| {
+                        let fname = to_camel_case(&f.name);
+                        let fty = ts_input_type(&f.ty, imports);
+                        if ts_type_has_default(&f.ty, spec) {
+                            format!("readonly {fname}?: {fty} | undefined")
+                        } else {
+                            format!("readonly {fname}: {fty}")
+                        }
+                    })
+                    .collect();
+                format!("{{ readonly tag: '{}'; {} }}", v.name, parts.join("; "))
+            }
+        };
+        writeln!(out, "  | {vdef}{semi}");
+    }
+    writeln!(out);
+
+    writeln!(out, "export function create{name}(value: {name}Input): {name} {{");
+    writeln!(out, "  switch (value.tag) {{");
+    for v in &te.variants {
+        writeln!(out, "    case '{}':", v.name);
+        match &v.fields {
+            HybridTaggedVariantFields::Unit => {
+                writeln!(out, "      return {{ tag: '{}' }};", v.name);
+            }
+            HybridTaggedVariantFields::Tuple(tys) => {
+                if tys.len() == 1 {
+                    let rhs = ts_normalize_expr("value.value", &tys[0], 0);
+                    writeln!(out, "      return {{ tag: '{}', value: {rhs} }};", v.name);
+                } else {
+                    let parts: Vec<String> = tys
+                        .iter()
+                        .enumerate()
+                        .map(|(i, ty)| {
+                            let rhs = ts_normalize_expr(&format!("value.v{i}"), ty, 0);
+                            format!("v{i}: {rhs}")
+                        })
+                        .collect();
+                    writeln!(
+                        out,
+                        "      return {{ tag: '{}', {} }};",
+                        v.name,
+                        parts.join(", ")
+                    );
+                }
+            }
+            HybridTaggedVariantFields::Struct(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| {
+                        let fname = to_camel_case(&f.name);
+                        let rhs = ts_materialize_field_expr(&format!("value.{fname}"), &f.ty, spec);
+                        format!("{fname}: {rhs}")
+                    })
+                    .collect();
+                writeln!(
+                    out,
+                    "      return {{ tag: '{}', {} }};",
+                    v.name,
+                    parts.join(", ")
+                );
+            }
+        }
+    }
+    writeln!(out, "    default: {{");
+    writeln!(out, "      const _exhaustive: never = value;");
+    writeln!(
+        out,
+        "      throw new _nv.WireCodecError('invalidEnum', `invalid {name} variant: ${{String(_exhaustive)}}`);"
+    );
+    writeln!(out, "    }}");
+    writeln!(out, "  }}");
+    writeln!(out, "}}");
+    writeln!(out);
+
     if !emit_wire {
         return;
     }
@@ -100,7 +203,7 @@ pub(super) fn emit_ts_tagged_enum(
     imports.ty("WireWriter");
     imports.ty("WireReader");
 
-    writeln!(out, "export function encode{name}Wire(w: WireWriter, value: {name}): void {{");
+    writeln!(out, "export function encode{name}Wire(w: WireWriter, value: {name}Input): void {{");
     writeln!(out, "  switch (value.tag) {{");
     for v in &te.variants {
         writeln!(out, "    case '{}': {{", v.name);
@@ -119,7 +222,14 @@ pub(super) fn emit_ts_tagged_enum(
             HybridTaggedVariantFields::Struct(fields) => {
                 for f in fields {
                     let fname = to_camel_case(&f.name);
-                    emit_ts_wire_write(out, "      ", "w", &format!("value.{fname}"), &f.ty, spec);
+                    emit_ts_struct_field_wire_write(
+                        out,
+                        "      ",
+                        "w",
+                        &format!("value.{fname}"),
+                        &f.ty,
+                        spec,
+                    );
                 }
             }
         }

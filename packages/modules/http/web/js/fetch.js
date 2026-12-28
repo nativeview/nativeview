@@ -43,6 +43,8 @@ export {
  *   status: number,
  *   headers: HttpHeader[],
  *   body: Uint8Array,
+ *   bodyChunks?: Uint8Array[],
+ *   bodyBytes?: number,
  *   finalUrl: string,
  *   protocol: number,
  *   metrics: BrowserHttpMetrics,
@@ -201,39 +203,35 @@ export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaco
 /**
  * Starts a cancellable browser `fetch()` request enforcing `NvHttpPolicy` bounds and capturing
  * `PerformanceResourceTiming` metrics.
+ *
+ * When `keepChunks` is `true`, multi-chunk `ReadableStream` bodies are returned directly in
+ * `bodyChunks` without JS-side chunk concatenation so callers writing into WASM linear memory
+ * perform only the single forced JS -> WASM copy.
  * @param {BrowserHttpRequest} req
  * @param {typeof globalThis.fetch} [fetchImpl]
  * @param {PerformanceLike | null} [perfImpl]
+ * @param {boolean} [keepChunks]
  * @returns {CancellableHttpCall}
  */
-export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = undefined) {
+/** @param {{ cancel?: () => unknown } | null | undefined} s */
+const cancelQuiet = (s) => { try { Promise.resolve(s?.cancel?.()).catch(() => {}); } catch { /* ignore */ } };
+
+export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = undefined, keepChunks = false) {
   const ac = new AbortController();
   let timedOut = false;
   let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
 
   const cancel = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    try {
-      ac.abort('cancelled');
-    } catch {
-      // ignore duplicate abort
-    }
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    try { ac.abort('cancelled'); } catch { /* ignore duplicate abort */ }
   };
 
   const promise = (async () => {
-    if (typeof fetchImpl !== 'function') {
-      throw httpStatusError(HttpStatus.Unsupported, 'globalThis.fetch is unavailable');
-    }
+    if (typeof fetchImpl !== 'function') throw httpStatusError(HttpStatus.Unsupported, 'globalThis.fetch is unavailable');
     const { targetUrl, method, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, requestWireBytes } =
       buildRequestInit(req, ac.signal);
 
-    const expire = () => {
-      timedOut = true;
-      ac.abort('timeout');
-    };
+    const expire = () => { timedOut = true; ac.abort('timeout'); };
     timer = startTimer(expire, timeoutMs);
     const idle = idleTimer(expire, readTimeoutMs);
     idle.reset();
@@ -247,53 +245,30 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
       const finalUrl = res.url || targetUrl;
 
       if (maxRedirects === 0 && res.type === 'opaqueredirect') {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
+        cancelQuiet(res.body);
         const metrics = extractResourceTimingMetrics({
-          requestUrl: targetUrl,
-          finalUrl,
-          startMs,
-          endMs: now(),
-          decodedBytes: 0,
-          requestWireBytes,
-          perf,
+          requestUrl: targetUrl, finalUrl, startMs, endMs: now(), decodedBytes: 0, requestWireBytes, perf,
         });
         return {
-          status: res.status || 302,
-          headers: [],
-          body: new Uint8Array(0),
-          finalUrl,
-          protocol: metrics.protocol,
-          metrics,
+          status: res.status || 302, headers: [], body: new Uint8Array(0),
+          bodyChunks: [], bodyBytes: 0, finalUrl, protocol: metrics.protocol, metrics,
         };
       }
 
       /** @type {Uint8Array} */
-      let outBody;
+      let outBody = new Uint8Array(0);
+      /** @type {Uint8Array[]} */
+      let outChunks = [];
+      let totalBodyBytes = 0;
       if (method === 'HEAD' || res.status === 204 || res.status === 304) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
-        outBody = new Uint8Array(0);
+        cancelQuiet(res.body);
       } else {
         const contentLength = res.headers?.get('content-length');
         if (contentLength !== null && contentLength !== undefined) {
           const declared = Number(contentLength);
           if (Number.isFinite(declared) && declared > maxResponseBytes) {
-            try {
-              await res.body?.cancel();
-            } catch {
-              // ignore
-            }
-            throw httpStatusError(
-              HttpStatus.IoError,
-              `response Content-Length (${declared}) exceeded cap (${maxResponseBytes})`,
-            );
+            cancelQuiet(res.body);
+            throw httpStatusError(HttpStatus.IoError, `response Content-Length (${declared}) exceeded cap (${maxResponseBytes})`);
           }
         }
         if (res.body && typeof res.body.getReader === 'function') {
@@ -301,46 +276,44 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
           /** @type {Uint8Array[]} */
           const chunks = [];
           let total = 0;
-          for (;;) {
-            const { done, value } = await reader.read();
-            idle.reset();
-            if (done) break;
-            if (!value || value.byteLength === 0) continue;
-            total += value.byteLength;
-            if (total > maxResponseBytes) {
-              try {
-                await reader.cancel();
-              } catch {
-                // ignore
+          let finished = false;
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              idle.reset();
+              if (done) { finished = true; break; }
+              if (!value || value.byteLength === 0) continue;
+              total += value.byteLength;
+              if (total > maxResponseBytes) {
+                throw httpStatusError(HttpStatus.IoError, `response body (${total} bytes) exceeded cap (${maxResponseBytes})`);
               }
-              throw httpStatusError(
-                HttpStatus.IoError,
-                `response body (${total} bytes) exceeded cap (${maxResponseBytes})`,
-              );
+              chunks.push(value);
             }
-            chunks.push(value);
+          } finally {
+            if (!finished) cancelQuiet(reader);
+            try { reader.releaseLock?.(); } catch { /* ignore */ }
           }
-          if (chunks.length === 0) {
-            outBody = new Uint8Array(0);
+          totalBodyBytes = total;
+          if (keepChunks) {
+            outChunks = chunks;
+            if (chunks.length === 1 && chunks[0]) outBody = chunks[0];
           } else if (chunks.length === 1) {
             outBody = chunks[0] ?? new Uint8Array(0);
-          } else {
+            outChunks = [outBody];
+          } else if (chunks.length > 1) {
             outBody = new Uint8Array(total);
             let off = 0;
-            for (const chunk of chunks) {
-              outBody.set(chunk, off);
-              off += chunk.byteLength;
-            }
+            for (const chunk of chunks) { outBody.set(chunk, off); off += chunk.byteLength; }
+            outChunks = [outBody];
           }
         } else {
           const ab = await res.arrayBuffer();
           if (ab.byteLength > maxResponseBytes) {
-            throw httpStatusError(
-              HttpStatus.IoError,
-              `response body (${ab.byteLength} bytes) exceeded cap (${maxResponseBytes})`,
-            );
+            throw httpStatusError(HttpStatus.IoError, `response body (${ab.byteLength} bytes) exceeded cap (${maxResponseBytes})`);
           }
           outBody = new Uint8Array(ab);
+          totalBodyBytes = outBody.byteLength;
+          if (totalBodyBytes > 0) outChunks = [outBody];
         }
       }
 
@@ -350,21 +323,11 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
         res.headers.forEach((value, name) => respHeaders.push({ name, value }));
       }
       const metrics = extractResourceTimingMetrics({
-        requestUrl: targetUrl,
-        finalUrl,
-        startMs,
-        endMs: now(),
-        decodedBytes: outBody.byteLength,
-        requestWireBytes,
-        perf,
+        requestUrl: targetUrl, finalUrl, startMs, endMs: now(), decodedBytes: totalBodyBytes, requestWireBytes, perf,
       });
       return {
-        status: res.status,
-        headers: respHeaders,
-        body: outBody,
-        finalUrl,
-        protocol: metrics.protocol,
-        metrics,
+        status: res.status, headers: respHeaders, body: outBody,
+        bodyChunks: outChunks, bodyBytes: totalBodyBytes, finalUrl, protocol: metrics.protocol, metrics,
       };
     } catch (err) {
       if (isHttpStatusError(err)) throw err;
@@ -373,10 +336,7 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
       throw httpStatusError(HttpStatus.IoError, err instanceof Error ? err.message : String(err));
     } finally {
       idle.stop();
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
+      if (timer !== null) { clearTimeout(timer); timer = null; }
     }
   })();
 

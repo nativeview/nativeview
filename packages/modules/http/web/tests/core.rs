@@ -92,4 +92,34 @@ fn browser_http_client_validates_v2_custom_methods_and_file_body_rejection() {
         validate_browser_request(&file_req),
         Err(NvModStatus::Unsupported)
     );
+
+    let stream_req = HttpRequest::post("https://example.com/upload", Vec::new())
+        .with_body_source(nativeview_http::HttpBodySource::Stream);
+    assert_eq!(
+        validate_browser_request(&stream_req),
+        Err(NvModStatus::InvalidArg)
+    );
+}
+
+#[test]
+fn browser_http_client_forwards_cancel_and_defaults_zero_max_response_bytes() {
+    let client = BrowserHttpClient::new();
+    client.mock_driver().push_response(Ok(HttpResponse {
+        status: 204,
+        headers: Vec::new(),
+        body: Vec::new(),
+        final_url: "https://example.com/empty".into(),
+        protocol: nativeview_http::HttpProtocol::Http2,
+        metrics: None,
+    }));
+
+    let mut req = HttpRequest::get("https://example.com/empty");
+    req.max_response_bytes = 0;
+    let id = client.send(req, Box::new(|_| {})).expect("request id");
+    client.cancel(id);
+
+    assert_eq!(client.mock_driver().cancelled_ids(), vec![id]);
+    let recorded = client.mock_driver().recorded_requests();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].max_response_bytes, MAX_RESPONSE_BYTES);
 }

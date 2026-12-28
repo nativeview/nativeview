@@ -141,6 +141,11 @@ pub struct PackOptions {
     /// Maximum raw byte size for inlining critical `.woff2` fonts into `<style data-nv-fonts>`
     /// (default 32 KiB; set `0` to disable font inlining).
     pub inline_font_max_bytes: usize,
+    /// Wrap WASM entry `default`/`initSync` exports in a host-side `WebAssembly.RuntimeError`
+    /// trap-recovery guard forwarding traps to `globalThis.__nvOnCrash`,
+    /// `document.__nvHost.onWasmTrap`, and `[data-nv-crash-fallback]` DOM fallbacks (default `true`
+    /// when a `.wasm` binary is packed).
+    pub wasm_trap_guard: bool,
 }
 
 impl PackOptions {
@@ -164,6 +169,7 @@ impl PackOptions {
             hosting_adapter: None,
             hosting_options: HostingConfigOptions::default(),
             inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
+            wasm_trap_guard: true,
         }
     }
 
@@ -191,6 +197,7 @@ impl PackOptions {
             hosting_adapter: None,
             hosting_options: HostingConfigOptions::default(),
             inline_font_max_bytes: DEFAULT_INLINE_FONT_MAX_BYTES,
+            wasm_trap_guard: true,
         }
     }
 }
@@ -257,6 +264,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     let mut wasm_split_js_map = BTreeMap::new();
     let mut wasm_split_sri_map = BTreeMap::new();
     let mut wasm_split_shared_deps = BTreeSet::new();
+    let mut wasm_source_maps = BTreeMap::new();
     let mut dictionaries = Vec::new();
 
     if let Some(ref wasm_src) = input.wasm {
@@ -276,17 +284,19 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_split_js_map = packed.wasm_split_js_map;
         wasm_split_sri_map = packed.wasm_split_sri_map;
         wasm_split_shared_deps = packed.wasm_split_shared_deps;
+        wasm_source_maps = packed.source_maps;
         dictionaries = packed.dictionaries;
     }
 
-    // 2. Flatten, rewrite WASM URLs, inject split loader (primary entry only), minify, hash,
-    //    and precompress entry + chunks.
+    // 2. Flatten, rewrite WASM URLs, inject split loader + trap guard (primary entry only),
+    //    minify, hash, and precompress entry + chunks.
     let entry_js_opts = JsBundleOptions {
         minify: opts.minify_js,
         wasm_rewrite: wasm_rewrite.clone(),
         wasm_split_chunks: wasm_split_js_map,
         wasm_split_chunk_sri: wasm_split_sri_map,
         wasm_split_shared_deps,
+        wasm_trap_guard: opts.wasm_trap_guard && input.wasm.is_some(),
     };
     let mut inlined_snippets = 0usize;
     let (entry_record, primary_inlined) = emit_js_asset(
@@ -308,6 +318,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_split_chunks: BTreeMap::new(),
         wasm_split_chunk_sri: BTreeMap::new(),
         wasm_split_shared_deps: BTreeSet::new(),
+        wasm_trap_guard: false,
     };
     let mut chunk_records = Vec::new();
     for extra_js in input.entries.iter().skip(1).chain(input.chunks.iter()) {
@@ -326,8 +337,8 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         chunk_records.push(rec);
     }
 
-    // 3. Content-hash extra static assets and web fonts.
-    let mut assets_map = BTreeMap::new();
+    // 3. Content-hash extra static assets and web fonts (preserving emitted `.wasm.map` records).
+    let mut assets_map = wasm_source_maps;
     for extra in &input.extra_assets {
         let bytes = fs::read(&extra.source_path).map_err(|e| {
             PackError::Message(format!(

@@ -45,10 +45,11 @@ fn ts_type_has_default_inner<'a>(
     }
 }
 
-/// Input-position TypeScript type allowing nested structs to omit defaulted fields.
+/// Input-position TypeScript type allowing nested structs and tagged-enum payloads to omit
+/// defaulted fields.
 pub(super) fn ts_input_type(ty: &HybridType, imports: &mut TsImports) -> String {
     match ty {
-        HybridType::Struct(name) => format!("{name}Input"),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => format!("{name}Input"),
         HybridType::Optional(inner) => format!("{} | null", ts_input_type(inner, imports)),
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("Array<{}>", ts_input_type(inner, imports))
@@ -59,10 +60,11 @@ pub(super) fn ts_input_type(ty: &HybridType, imports: &mut TsImports) -> String 
     }
 }
 
-/// Whether `ty` contains any struct (directly or inside `Option`/`Vec`/`FixedArray`/`Box`).
+/// Whether `ty` contains any struct or tagged enum whose `<Name>Input` must be normalized into a
+/// complete `<Name>` value (directly or inside `Option`/`Vec`/`FixedArray`/`Box`).
 pub(super) fn ts_type_contains_struct(ty: &HybridType) -> bool {
     match ty {
-        HybridType::Struct(_) => true,
+        HybridType::Struct(_) | HybridType::TaggedEnum(_) => true,
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
         | HybridType::Box(inner)
@@ -75,7 +77,7 @@ pub(super) fn ts_type_contains_struct(ty: &HybridType) -> bool {
 /// Normalizes a non-`undefined` `<T>Input` expression into a complete `<T>` value.
 pub(super) fn ts_normalize_expr(expr: &str, ty: &HybridType, depth: usize) -> String {
     match ty {
-        HybridType::Struct(name) => format!("create{name}({expr})"),
+        HybridType::Struct(name) | HybridType::TaggedEnum(name) => format!("create{name}({expr})"),
         HybridType::Optional(inner) if ts_type_contains_struct(inner) => format!(
             "({expr} !== null && {expr} !== void 0 ? {} : null)",
             ts_normalize_expr(expr, inner, depth + 1)
@@ -90,6 +92,34 @@ pub(super) fn ts_normalize_expr(expr: &str, ty: &HybridType, depth: usize) -> St
         }
         HybridType::Box(inner) => ts_normalize_expr(expr, inner, depth),
         _ => expr.to_string(),
+    }
+}
+
+/// Materializes one potentially-omitted input field expression `src` of type `ty` into its
+/// complete output value (shared by both struct and tagged-enum struct-variant factories).
+pub(super) fn ts_materialize_field_expr(
+    src: &str,
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+) -> String {
+    if !ts_type_has_default(ty, spec) {
+        ts_normalize_expr(src, ty, 0)
+    } else if matches!(ty, HybridType::Optional(_)) {
+        if ts_type_contains_struct(ty) {
+            ts_normalize_expr(src, ty, 0)
+        } else {
+            format!("{src} ?? null")
+        }
+    } else if let HybridType::Struct(nested) = ty {
+        format!("create{nested}({src})")
+    } else if ts_type_contains_struct(ty) {
+        format!(
+            "{src} !== void 0 ? {} : {}",
+            ts_normalize_expr(src, ty, 0),
+            ts_default_value(ty, spec, false)
+        )
+    } else {
+        format!("{src} ?? {}", ts_default_value(ty, spec, false))
     }
 }
 
@@ -133,7 +163,7 @@ pub(super) fn ts_default_value(
             .map_or_else(|| "0".to_string(), |v| format!("{name}.{}", v.name)),
         HybridType::Struct(name) => {
             if for_wire_readonly {
-                "{}".to_string()
+                "_NV_EMPTY_OBJ".to_string()
             } else {
                 format!("create{name}()")
             }
@@ -193,25 +223,7 @@ pub(super) fn emit_ts_struct_input_and_factory(
     for f in &s.fields {
         let fname = to_camel_case(&f.name);
         let src = format!("init.{fname}");
-        let rhs = if !ts_type_has_default(&f.ty, spec) {
-            ts_normalize_expr(&src, &f.ty, 0)
-        } else if matches!(f.ty, HybridType::Optional(_)) {
-            if ts_type_contains_struct(&f.ty) {
-                ts_normalize_expr(&src, &f.ty, 0)
-            } else {
-                format!("{src} ?? null")
-            }
-        } else if let HybridType::Struct(nested) = &f.ty {
-            format!("create{nested}({src})")
-        } else if ts_type_contains_struct(&f.ty) {
-            format!(
-                "{src} !== void 0 ? {} : {}",
-                ts_normalize_expr(&src, &f.ty, 0),
-                ts_default_value(&f.ty, spec, false)
-            )
-        } else {
-            format!("{src} ?? {}", ts_default_value(&f.ty, spec, false))
-        };
+        let rhs = ts_materialize_field_expr(&src, &f.ty, spec);
         writeln!(out, "    {fname}: {rhs},");
     }
     writeln!(out, "  }};");

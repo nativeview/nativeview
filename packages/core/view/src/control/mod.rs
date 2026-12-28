@@ -24,7 +24,7 @@ use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::{AnyView, View};
 
-pub use error_boundary::ErrorBoundary;
+pub use error_boundary::{ErrorBoundary, ErrorBoundaryContext, IntoResetKey, use_error_boundary};
 
 pub use keyed::ForKeyed;
 pub use lazy::{LazyCache, LazyView};

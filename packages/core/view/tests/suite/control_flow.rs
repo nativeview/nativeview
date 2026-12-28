@@ -492,3 +492,286 @@ fn error_boundary_catches_native_mount_panic() {
             .contains("native-mount-panic")
     );
 }
+
+#[test]
+fn error_boundary_try_new_context_report_stale_guard_and_reset_key() {
+    let key_h = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let should_fail_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let captured_ctx_h = Rc::new(RefCell::new(None::<ErrorBoundaryContext>));
+    let reset_counts = Rc::new(RefCell::new(Vec::<u32>::new()));
+    let mount_count = Rc::new(RefCell::new(0u32));
+
+    let kh = Rc::clone(&key_h);
+    let sf = Rc::clone(&should_fail_h);
+    let ch = Rc::clone(&captured_ctx_h);
+    let rc = Rc::clone(&reset_counts);
+    let mc = Rc::clone(&mount_count);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let route_key = Signal::new(1u32);
+        let should_fail = Signal::new(true);
+        *kh.borrow_mut() = Some(route_key);
+        *sf.borrow_mut() = Some(should_fail);
+
+        let rc_cb = nativeview_reactive::Callback::new(move |n: u32| {
+            rc.borrow_mut().push(n);
+        });
+        let ch2 = Rc::clone(&ch);
+        let mc2 = Rc::clone(&mc);
+
+        ErrorBoundary::try_new(
+            move || -> Result<AnyView, String> {
+                *mc2.borrow_mut() += 1;
+                if nativeview_reactive::untrack(|| should_fail.get()) {
+                    return Err("fallible-mount-err".to_owned());
+                }
+                *ch2.borrow_mut() = use_error_boundary();
+                let k = nativeview_reactive::untrack(|| route_key.get());
+                Ok(AnyView::new(Text(format!("ok-key-{k}"))))
+            },
+            |report, _reset| Text(format!("fb:{}:r{}", report.message, report.reset_count)),
+        )
+        .reset_key(route_key)
+        .on_reset(rc_cb)
+    });
+
+    // 1. Initial mount fails via `try_new` (Result::Err(String)) without panicking; no spurious reset.
+    surface.reconcile(FrameId(1));
+    let root_text = |s: &ReactiveSurface| {
+        let kids = s.store().children(NodeId::ROOT);
+        assert_eq!(kids.len(), 1);
+        s.store().row::<TextContent>(kids[0]).text().to_owned()
+    };
+    assert_eq!(root_text(&surface), "fb:fallible-mount-err:r0");
+    assert!(reset_counts.borrow().is_empty());
+
+    // 2. Changing `reset_key` (1 -> 2) while tripped resets cleanly and mounts healthy child!
+    surface.run_in_runtime(|| {
+        should_fail_h.borrow().expect("sf").set(false);
+        key_h.borrow().expect("key").set(2);
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(root_text(&surface), "ok-key-2");
+    assert_eq!(*reset_counts.borrow(), vec![1]);
+    let ctx_first_mount = captured_ctx_h.borrow().clone().expect("captured ErrorBoundaryContext");
+    assert!(surface.run_in_runtime(|| ctx_first_mount.is_alive()));
+
+    // 3. Changing `reset_key` (2 -> 3) while healthy MUST NOT reset or remount!
+    let mounts_before = *mount_count.borrow();
+    surface.run_in_runtime(|| key_h.borrow().expect("key").set(3));
+    surface.reconcile(FrameId(3));
+    assert_eq!(*mount_count.borrow(), mounts_before);
+    assert_eq!(*reset_counts.borrow(), vec![1]);
+
+    // 4. Async/deferred error via `ErrorBoundaryContext::report_result` trips boundary cleanly!
+    surface.run_in_runtime(|| {
+        let ok: Option<u32> = ctx_first_mount.report_result(Ok::<u32, &str>(7));
+        assert_eq!(ok, Some(7));
+        let err: Option<u32> = ctx_first_mount.report_result(Err::<u32, &str>("async-fetch-failed"));
+        assert_eq!(err, None);
+    });
+    surface.reconcile(FrameId(4));
+    assert_eq!(root_text(&surface), "fb:async-fetch-failed:r1");
+    assert!(
+        !surface.run_in_runtime(|| ctx_first_mount.is_alive()),
+        "disposed child scope must mark captured context stale"
+    );
+
+    // 5. Recover via `reset_key` (3 -> 2), then verify stale `ctx_first_mount` is a safe no-op!
+    surface.run_in_runtime(|| key_h.borrow().expect("key").set(2));
+    surface.reconcile(FrameId(5));
+    assert_eq!(root_text(&surface), "ok-key-2");
+    assert_eq!(*reset_counts.borrow(), vec![1, 2]);
+
+    surface.run_in_runtime(|| {
+        assert!(
+            !ctx_first_mount.report_message("stale-async-error"),
+            "stale context from disposed child scope must be ignored"
+        );
+    });
+    surface.reconcile(FrameId(6));
+    assert_eq!(root_text(&surface), "ok-key-2");
+}
+
+#[test]
+fn error_boundary_reset_key_infers_signal_local_memo_closure_and_static_without_turbofish() {
+    let local_h = Rc::new(RefCell::new(None::<nativeview_reactive::LocalSignal<String>>));
+    let memo_src_h = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let closure_src_h = Rc::new(RefCell::new(None::<Signal<u32>>));
+    let fail_local_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let fail_memo_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let fail_closure_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+
+    let lh = Rc::clone(&local_h);
+    let msh = Rc::clone(&memo_src_h);
+    let csh = Rc::clone(&closure_src_h);
+    let flh = Rc::clone(&fail_local_h);
+    let fmh = Rc::clone(&fail_memo_h);
+    let fch = Rc::clone(&fail_closure_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let local_key = nativeview_reactive::LocalSignal::new("a".to_owned());
+        let memo_src = Signal::new(1u32);
+        let memo_key = nativeview_reactive::Memo::new(move || memo_src.get() * 10);
+        let closure_src = Signal::new(100u32);
+
+        let fail_local = Signal::new(true);
+        let fail_memo = Signal::new(true);
+        let fail_closure = Signal::new(true);
+
+        *lh.borrow_mut() = Some(local_key);
+        *msh.borrow_mut() = Some(memo_src);
+        *csh.borrow_mut() = Some(closure_src);
+        *flh.borrow_mut() = Some(fail_local);
+        *fmh.borrow_mut() = Some(fail_memo);
+        *fch.borrow_mut() = Some(fail_closure);
+
+        let b_local = ErrorBoundary::try_new(
+            move || -> Result<AnyView, &'static str> {
+                if nativeview_reactive::untrack(|| fail_local.get()) {
+                    return Err("local-err");
+                }
+                Ok(AnyView::new(Text("local-ok")))
+            },
+            |r, _| Text(format!("local-fb:{}", r.message)),
+        )
+        .reset_key(local_key);
+
+        let b_memo = ErrorBoundary::try_new(
+            move || -> Result<AnyView, &'static str> {
+                if nativeview_reactive::untrack(|| fail_memo.get()) {
+                    return Err("memo-err");
+                }
+                Ok(AnyView::new(Text("memo-ok")))
+            },
+            |r, _| Text(format!("memo-fb:{}", r.message)),
+        )
+        .reset_key(memo_key);
+
+        let b_closure = ErrorBoundary::try_new(
+            move || -> Result<AnyView, &'static str> {
+                if nativeview_reactive::untrack(|| fail_closure.get()) {
+                    return Err("closure-err");
+                }
+                Ok(AnyView::new(Text("closure-ok")))
+            },
+            |r, _| Text(format!("closure-fb:{}", r.message)),
+        )
+        .reset_key(move || closure_src.get());
+
+        // Static key values compile cleanly without turbofish too.
+        let b_static_int = ErrorBoundary::new(|| Text("static-int"), |_, _| Text("fb"))
+            .reset_key(42u32);
+        let b_static_str = ErrorBoundary::new(|| Text("static-str"), |_, _| Text("fb"))
+            .reset_key("route-a");
+        let b_static_owned = ErrorBoundary::new(|| Text("static-owned"), |_, _| Text("fb"))
+            .reset_key(String::from("route-b"));
+
+        (b_local, b_memo, b_closure, b_static_int, b_static_str, b_static_owned)
+    });
+
+    let texts = |s: &ReactiveSurface| -> Vec<String> {
+        s.store()
+            .children(NodeId::ROOT)
+            .iter()
+            .map(|&n| s.store().row::<TextContent>(n).text().to_owned())
+            .collect()
+    };
+
+    surface.reconcile(FrameId(1));
+    assert_eq!(
+        texts(&surface),
+        vec![
+            "local-fb:local-err",
+            "memo-fb:memo-err",
+            "closure-fb:closure-err",
+            "static-int",
+            "static-str",
+            "static-owned",
+        ]
+    );
+
+    surface.run_in_runtime(|| {
+        fail_local_h.borrow().expect("fl").set(false);
+        fail_memo_h.borrow().expect("fm").set(false);
+        fail_closure_h.borrow().expect("fc").set(false);
+        local_h.borrow().expect("lk").set("b".to_owned());
+        memo_src_h.borrow().expect("ms").set(2);
+        closure_src_h.borrow().expect("cs").set(101);
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        texts(&surface),
+        vec![
+            "local-ok",
+            "memo-ok",
+            "closure-ok",
+            "static-int",
+            "static-str",
+            "static-owned",
+        ]
+    );
+}
+
+#[test]
+fn use_error_boundary_escalates_from_tripped_fallback_and_is_safe_outside_or_across_runtimes() {
+    // 1. Outside any entered ReactiveRuntime, `use_error_boundary()` returns None without panicking.
+    assert!(use_error_boundary().is_none());
+
+    let fallback_ctx_h = Rc::new(RefCell::new(None::<ErrorBoundaryContext>));
+    let fch = Rc::clone(&fallback_ctx_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let fch2 = Rc::clone(&fch);
+        ErrorBoundary::new(
+            move || {
+                let fch3 = Rc::clone(&fch2);
+                ErrorBoundary::try_new(
+                    || -> Result<AnyView, &'static str> { Err("inner-boom") },
+                    move |inner_rep, _reset| {
+                        // Inside inner fallback: inner boundary is tripped, so `use_error_boundary()`
+                        // MUST resolve to the enclosing untripped outer ErrorBoundary!
+                        *fch3.borrow_mut() = use_error_boundary();
+                        Text(format!("inner-fb:{}", inner_rep.message))
+                    },
+                )
+            },
+            |outer_rep, _reset| Text(format!("outer-fb:{}", outer_rep.message)),
+        )
+    });
+
+    let root_text = |s: &ReactiveSurface| {
+        let kids = s.store().children(NodeId::ROOT);
+        assert_eq!(kids.len(), 1);
+        s.store().row::<TextContent>(kids[0]).text().to_owned()
+    };
+
+    surface.reconcile(FrameId(1));
+    assert_eq!(root_text(&surface), "inner-fb:inner-boom");
+
+    let outer_ctx = fallback_ctx_h
+        .borrow()
+        .clone()
+        .expect("fallback inside nested ErrorBoundary must resolve outer boundary");
+
+    // 2. Outside any runtime: `is_alive()` and `report_message()` must return false (never panic!).
+    assert!(!outer_ctx.is_alive());
+    assert!(!outer_ctx.report_message("outside-runtime-ignored"));
+
+    // 3. Inside a DIFFERENT surface's runtime: must return false (never cross-talk or false-positive!).
+    let other_surface = ReactiveSurface::new(SurfaceId::new(99, 1), || Text("other"));
+    other_surface.run_in_runtime(|| {
+        assert!(!outer_ctx.is_alive());
+        assert!(!outer_ctx.report_message("wrong-runtime-ignored"));
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(root_text(&surface), "inner-fb:inner-boom");
+
+    // 4. Inside the owning surface's runtime: escalates cleanly to the enclosing outer boundary!
+    surface.run_in_runtime(|| {
+        assert!(outer_ctx.is_alive());
+        assert!(outer_ctx.report_message("fallback-async-boom"));
+    });
+    surface.reconcile(FrameId(3));
+    assert_eq!(root_text(&surface), "outer-fb:fallback-async-boom");
+}

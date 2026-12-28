@@ -1,21 +1,221 @@
-//! Fault-isolating [`ErrorBoundary`] view combinator.
+//! Fault-isolating [`ErrorBoundary`] view combinator and [`ErrorBoundaryContext`] handle.
 
+use core::fmt::Display;
 use core::panic::Location;
 
 use nativeview_reactive::{
-    catch_boundary_panic, create_child_scope_at, create_effect_with_payload_in_scope,
-    current_scope_id, in_scope, provide_context_in_scope, untrack, Callback, CapturedError,
-    ChildPlace, ErrorBoundaryReset, ErrorContext, ScopeId, UiError, UiErrorReport,
+    catch_boundary_panic, create_child_scope_at, create_effect_in_scope,
+    create_effect_with_payload_in_scope, current_scope_id, find_absorbable_error_context, in_scope,
+    provide_context_in_scope, try_is_scope_alive, untrack, Callback, CapturedError, ChildPlace,
+    CopyProp, ErrorBoundaryReset, ErrorContext, FieldSignal, FlatStateOwned, LocalSignal, Memo,
+    ReadSignal, ScopeId, SharedAtomHandle, SharedSignalHandle, Signal, UiError, UiErrorReport,
 };
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::prop::{IntoProp, Prop};
 use crate::view::{AnyView, View};
 
 type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
+type ResetKeyWatcher = Box<dyn FnMut() -> bool>;
 
-/// Fault-isolating boundary capturing errors from `mount()`, `flush()`, and `dispatch_events()`
-/// identically on native (`catch_unwind` + `Result`/`throw_error`) and `wasm32`
-/// (`Result`/`throw_error`).
+/// Reactive key source accepted by [`ErrorBoundary::reset_key`] with unambiguous type inference.
+pub trait IntoResetKey {
+    /// Comparable key type observed for boundary resets.
+    type Key: PartialEq + Clone + 'static;
+
+    /// Converts this reactive source into a [`Prop<Self::Key>`].
+    fn into_reset_key(self) -> Prop<Self::Key>;
+}
+
+impl<K: PartialEq + Clone + 'static> IntoResetKey for Prop<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self
+    }
+}
+
+impl<K: FlatStateOwned + PartialEq + Clone + 'static> IntoResetKey for Signal<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: PartialEq + Clone + 'static> IntoResetKey for LocalSignal<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: PartialEq + Clone + 'static> IntoResetKey for ReadSignal<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: PartialEq + Clone + 'static> IntoResetKey for Memo<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: FlatStateOwned + PartialEq + Clone + 'static> IntoResetKey for FieldSignal<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: Copy + PartialEq + 'static> IntoResetKey for CopyProp<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: Copy + Send + Sync + PartialEq + 'static> IntoResetKey for SharedAtomHandle<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: Send + Sync + PartialEq + Clone + 'static> IntoResetKey for SharedSignalHandle<K> {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+impl<K: PartialEq + Clone + 'static, F: Fn() -> K + 'static> IntoResetKey for F {
+    type Key = K;
+    #[inline]
+    fn into_reset_key(self) -> Prop<K> {
+        self.into_prop()
+    }
+}
+
+macro_rules! impl_static_reset_key {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl IntoResetKey for $ty {
+                type Key = $ty;
+                #[inline]
+                fn into_reset_key(self) -> Prop<$ty> {
+                    Prop::Static(self)
+                }
+            }
+        )+
+    };
+}
+
+impl_static_reset_key!(
+    bool,
+    char,
+    u8,
+    u16,
+    u32,
+    u64,
+    u128,
+    usize,
+    i8,
+    i16,
+    i32,
+    i64,
+    i128,
+    isize,
+    &'static str,
+    String,
+);
+
+/// Cloneable handle to the nearest enclosing [`ErrorBoundary`], safe to capture inside async
+/// tasks, event handlers, and deferred callbacks on both native and `wasm32` (`panic = "abort"`).
+///
+/// Tracks the `origin_scope` from which it was obtained: if that child scope has already been
+/// disposed (for example after the boundary reset or unmounted), reporting an error is a safe
+/// no-op so stale async completions never trip a newly recovered subtree.
+#[derive(Clone)]
+pub struct ErrorBoundaryContext {
+    context: ErrorContext,
+    origin_scope: ScopeId,
+}
+
+impl ErrorBoundaryContext {
+    /// Returns `true` while the child scope that captured this handle is alive in the currently
+    /// entered [`nativeview_reactive::ReactiveRuntime`].
+    ///
+    /// Returns `false` (never panics) when called outside any entered runtime or inside a
+    /// different surface's runtime.
+    #[inline]
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        try_is_scope_alive(self.origin_scope) == Some(true)
+    }
+
+    /// Propagates `error` into the enclosing [`ErrorBoundary`] without panicking.
+    ///
+    /// Returns `true` if delivered, or `false` if the originating child scope was already disposed,
+    /// no reactive runtime is entered, or a different surface's runtime is entered.
+    pub fn report_error(&self, error: impl Into<CapturedError>) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        self.context.record_error(error.into());
+        true
+    }
+
+    /// Convenience helper reporting a [`UiError`] with caller `file:line:col` location.
+    #[track_caller]
+    #[inline]
+    pub fn report_message(&self, message: impl Into<String>) -> bool {
+        self.report_error(UiError::new(message))
+    }
+
+    /// Unwraps `Ok(v)` into `Some(v)`, or reports `Err(err)` into the enclosing [`ErrorBoundary`]
+    /// and returns `None` (works identically on native and `wasm32` `panic = "abort"`).
+    #[track_caller]
+    pub fn report_result<T, E: Display>(&self, result: Result<T, E>) -> Option<T> {
+        match result {
+            Ok(v) => Some(v),
+            Err(err) => {
+                let _ = self.report_error(UiError::new(err.to_string()));
+                None
+            }
+        }
+    }
+}
+
+/// Captures an [`ErrorBoundaryContext`] targeting the nearest enclosing [`ErrorBoundary`] that can
+/// currently absorb errors, or `None` if called outside any [`ErrorBoundary`] or outside an
+/// active reactive runtime.
+///
+/// When called inside an already-tripped boundary's fallback UI, this escalates past the tripped
+/// inner boundary to the enclosing untripped [`ErrorBoundary`], matching `throw_error`.
+#[must_use]
+pub fn use_error_boundary() -> Option<ErrorBoundaryContext> {
+    let context = find_absorbable_error_context()?;
+    Some(ErrorBoundaryContext {
+        context,
+        origin_scope: current_scope_id(),
+    })
+}
+
+/// Fault-isolating boundary capturing errors from `mount()`, `flush()`, `dispatch_events()`, and
+/// async [`ErrorBoundaryContext`] reports identically on native (`catch_unwind` +
+/// `Result`/`throw_error`/`report_error`) and `wasm32` (`panic = "abort"`, via
+/// `Result`/`throw_error`/`report_error`).
 ///
 /// Ordering guarantee: invokes `on_error(&report)` **before** disposing `child_scope`, clears its
 /// `RegionId`, and mounts `fallback(report, reset)` inside the same `Transaction`.
@@ -24,6 +224,7 @@ pub struct ErrorBoundary {
     fallback: Box<dyn Fn(UiErrorReport, ErrorBoundaryReset) -> AnyView>,
     on_error: Option<OnErrorFn>,
     on_reset: Option<Callback<u32>>,
+    reset_watcher: Option<ResetKeyWatcher>,
     place: &'static Location<'static>,
 }
 
@@ -43,7 +244,42 @@ impl ErrorBoundary {
             fallback: Box::new(move |report, reset| AnyView::passed_on(fallback(report, reset))),
             on_error: None,
             on_reset: None,
+            reset_watcher: None,
             place: Location::caller(),
+        }
+    }
+
+    /// Creates a fallible [`ErrorBoundary`] whose `children` closure returns `Result<V, E>`.
+    ///
+    /// Returning `Err(err)` transitions cleanly to `fallback` without unwinding or panicking —
+    /// guaranteeing identical fault isolation under `wasm32` `panic = "abort"` and native targets.
+    #[track_caller]
+    pub fn try_new<V, E, FV>(
+        children: impl Fn() -> Result<V, E> + 'static,
+        fallback: impl Fn(UiErrorReport, ErrorBoundaryReset) -> FV + 'static,
+    ) -> Self
+    where
+        V: View + 'static,
+        E: Display + 'static,
+        FV: View + 'static,
+    {
+        let place = Location::caller();
+        Self {
+            children: Box::new(move || match children() {
+                Ok(v) => AnyView::passed_on(v),
+                Err(err) => {
+                    let loc = Some(format!("{}:{}:{}", place.file(), place.line(), place.column()));
+                    AnyView::passed_on(Err::<(), UiError>(UiError::with_location(
+                        err.to_string(),
+                        loc,
+                    )))
+                }
+            }),
+            fallback: Box::new(move |report, reset| AnyView::passed_on(fallback(report, reset))),
+            on_error: None,
+            on_reset: None,
+            reset_watcher: None,
+            place,
         }
     }
 
@@ -60,6 +296,29 @@ impl ErrorBoundary {
         self.on_reset = Some(cb);
         self
     }
+
+    /// Automatically resets this boundary whenever `key` changes (`PartialEq`) while tripped.
+    ///
+    /// Changing `key` while the boundary is healthy updates the tracked key without remounting
+    /// children; changing `key` after a fault cleanly resets and remounts `children`.
+    pub fn reset_key<K: IntoResetKey>(mut self, key: K) -> Self {
+        let prop = key.into_reset_key();
+        let mut prev: Option<K::Key> = None;
+        self.reset_watcher = Some(Box::new(move || {
+            prop.with(|next| match &prev {
+                None => {
+                    prev = Some(next.clone());
+                    false
+                }
+                Some(old) if old == next => false,
+                Some(_) => {
+                    prev = Some(next.clone());
+                    true
+                }
+            })
+        }));
+        self
+    }
 }
 
 impl View for ErrorBoundary {
@@ -74,6 +333,18 @@ impl View for ErrorBoundary {
         let error_ctx = ErrorContext::new_in_scope(boundary_scope);
         provide_context_in_scope(boundary_scope, error_ctx.clone());
         let reset_handle = ErrorBoundaryReset::new(error_ctx.clone(), self.on_reset);
+
+        if let Some(watch_key) = self.reset_watcher {
+            let watch_key = core::cell::RefCell::new(watch_key);
+            let error_ctx_for_key = error_ctx.clone();
+            let reset_for_key = reset_handle.clone();
+            create_effect_in_scope(boundary_scope, move || {
+                let changed = (watch_key.borrow_mut())();
+                if changed && error_ctx_for_key.is_tripped_untracked() {
+                    untrack(|| reset_for_key.reset());
+                }
+            });
+        }
 
         let children_fn = self.children;
         let fallback_fn = self.fallback;

@@ -72,6 +72,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub mod crash;
 pub mod host;
 #[cfg(feature = "multi-window")]
 pub mod multi_window;
@@ -150,6 +151,12 @@ pub use wasm_snapshot::{
 };
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use wasm_ssr::SsrRenderResult;
+pub use crash::{
+    crash_report_from_panic_info, install_panic_reporter, record_crash, report_wasm_trap,
+    CrashKind, CrashReport, CrashReporterGuard,
+};
+#[cfg(target_arch = "wasm32")]
+pub use wasm::crash::{install_crash_reporter, BrowserCrashReporterGuard};
 #[cfg(target_arch = "wasm32")]
 pub use wasm::device_tier::{browser_device_tier, browser_media_env};
 #[cfg(target_arch = "wasm32")]

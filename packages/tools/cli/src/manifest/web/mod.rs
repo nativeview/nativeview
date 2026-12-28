@@ -9,6 +9,7 @@ use nativeview_web_delivery::font::{
     DEFAULT_FONT_STYLE, DEFAULT_FONT_WEIGHT, DEFAULT_INLINE_FONT_MAX_BYTES, FontDisplay,
 };
 use nativeview_web_pack::hosting::HostingAdapter;
+use nativeview_web_pack::wasm_opt::WasmDebugInfo;
 use serde::Deserialize;
 
 use super::validate::{validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner};
@@ -166,6 +167,9 @@ pub struct WebSection {
     pub preconnect: Vec<String>,
     /// Optional browser extension (Manifest V3) configuration.
     pub extension: Option<WebExtensionSection>,
+    /// Controls DWARF preservation and optional `.wasm.map` emission during `wasm-opt`
+    /// (`"strip"` default, `"dwarf"`, or `"source-map"` with optional `source_map_url`).
+    pub wasm_debug: WasmDebugInfo,
 }
 
 impl WebSection {
@@ -197,6 +201,7 @@ impl Default for WebSection {
             fonts: Vec::new(),
             preconnect: Vec::new(),
             extension: None,
+            wasm_debug: WasmDebugInfo::Strip,
         }
     }
 }
@@ -256,6 +261,8 @@ pub(super) struct RawWebSection {
     #[serde(default)]
     preconnect: Vec<String>,
     extension: Option<RawWebExtensionSection>,
+    wasm_debug: Option<String>,
+    source_map_url: Option<String>,
 }
 
 impl Default for RawWebSection {
@@ -274,6 +281,8 @@ impl Default for RawWebSection {
             fonts: Vec::new(),
             preconnect: Vec::new(),
             extension: None,
+            wasm_debug: None,
+            source_map_url: None,
         }
     }
 }
@@ -420,6 +429,45 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         }
     }
 
+    let wasm_debug = match raw.wasm_debug.as_deref() {
+        Some(v) => {
+            let trimmed = v.trim();
+            if trimmed.eq_ignore_ascii_case("strip") || trimmed.eq_ignore_ascii_case("dwarf") {
+                WasmDebugInfo::parse(trimmed, raw.source_map_url).map_err(|reason| {
+                    ManifestError::InvalidField {
+                        field: "web.source_map_url",
+                        reason,
+                    }
+                })?
+            } else if trimmed.eq_ignore_ascii_case("source-map")
+                || trimmed.eq_ignore_ascii_case("sourcemap")
+            {
+                WasmDebugInfo::parse(trimmed, raw.source_map_url).map_err(|reason| {
+                    ManifestError::InvalidField {
+                        field: "web.source_map_url",
+                        reason,
+                    }
+                })?
+            } else {
+                WasmDebugInfo::parse(trimmed, raw.source_map_url).map_err(|reason| {
+                    ManifestError::InvalidField {
+                        field: "web.wasm_debug",
+                        reason,
+                    }
+                })?
+            }
+        }
+        None if raw.source_map_url.is_some() => WasmDebugInfo::parse(
+            "source-map",
+            raw.source_map_url,
+        )
+        .map_err(|reason| ManifestError::InvalidField {
+            field: "web.source_map_url",
+            reason,
+        })?,
+        None => WasmDebugInfo::Strip,
+    };
+
     Ok(WebSection {
         root,
         index,
@@ -434,5 +482,6 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         fonts,
         preconnect,
         extension,
+        wasm_debug,
     })
 }

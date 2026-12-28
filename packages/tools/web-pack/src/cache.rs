@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use nativeview_hash::xxh64;
 use serde::{Deserialize, Serialize};
 
-use crate::wasm_opt::{WASM_OPT_FEATURE_FLAGS, WASM_OPT_PASSES, WasmOptOptions};
+use crate::wasm_opt::{WASM_OPT_FEATURE_FLAGS, WASM_OPT_PASSES, WasmDebugInfo, WasmOptOptions};
 
 const CACHE_SEED_LO: u64 = 0x4E56_5743_4143_4845; // "NVWCACHE"
 const CACHE_SEED_HI: u64 = 0x5750_5354_4550_4B32; // "WPSTEPK2"
@@ -52,6 +52,8 @@ impl CacheStats {
 pub struct CachedWasmOptMeta {
     pub sorted_funcs: Option<usize>,
     pub wasm_opt_applied: bool,
+    #[serde(default)]
+    pub has_source_map: bool,
 }
 
 /// Computes a deterministic 32-hex `xxh64`-derived step cache key over
@@ -88,8 +90,19 @@ pub fn wasm_opt_fingerprint(opts: &WasmOptOptions) -> String {
         "disabled".to_owned()
     };
 
+    let debug_tag = match &opts.debug_info {
+        WasmDebugInfo::Strip => "strip".to_owned(),
+        WasmDebugInfo::Dwarf => "dwarf".to_owned(),
+        WasmDebugInfo::SourceMap {
+            source_map_url: None,
+        } => "sourcemap:none".to_owned(),
+        WasmDebugInfo::SourceMap {
+            source_map_url: Some(url),
+        } => format!("sourcemap:some:{url}"),
+    };
+
     format!(
-        "v3|sort={}|opt={}:{opt_ver}|features={}|passes={}|extra={}",
+        "v4|sort={}|opt={}:{opt_ver}|debug={debug_tag}|features={}|passes={}|extra={}",
         opts.sort_funcs,
         opts.run_wasm_opt,
         WASM_OPT_FEATURE_FLAGS.join(","),
@@ -166,6 +179,34 @@ impl BuildCache {
         Ok(())
     }
 
+    /// Reads a cached optimized `.wasm` binary, optional `.wasm.map` bytes, and its [`CachedWasmOptMeta`].
+    pub fn get_wasm_opt_with_map(
+        &self,
+        key: &str,
+    ) -> Option<(Vec<u8>, Option<Vec<u8>>, CachedWasmOptMeta)> {
+        let (wasm, meta) = self.get_wasm_opt(key)?;
+        let map = if meta.has_source_map {
+            Some(self.get("wasm-opt", &format!("{key}.wasm.map"))?)
+        } else {
+            None
+        };
+        Some((wasm, map, meta))
+    }
+
+    /// Atomically stores an optimized `.wasm` binary, optional `.wasm.map`, and [`CachedWasmOptMeta`].
+    pub fn put_wasm_opt_with_map(
+        &self,
+        key: &str,
+        wasm_bytes: &[u8],
+        source_map_bytes: Option<&[u8]>,
+        meta: &CachedWasmOptMeta,
+    ) -> io::Result<()> {
+        if let Some(map) = source_map_bytes {
+            self.put("wasm-opt", &format!("{key}.wasm.map"), map)?;
+        }
+        self.put_wasm_opt(key, wasm_bytes, meta)
+    }
+
     fn entry_path(&self, namespace: &str, key: &str) -> PathBuf {
         self.root.join(namespace).join(key)
     }
@@ -227,6 +268,7 @@ mod tests {
         let meta = CachedWasmOptMeta {
             sorted_funcs: Some(42),
             wasm_opt_applied: true,
+            has_source_map: false,
         };
         cache
             .put_wasm_opt("k1", b"\0asm\x01\0\0\0", &meta)

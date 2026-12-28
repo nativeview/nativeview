@@ -6,8 +6,8 @@ import {
   decodeHttpRequestWire,
   decodeResumeTransferRequestWire,
   decodeUploadRequestWire,
+  encodeHttpHeaderWire,
   encodeHttpResponseHeadWire,
-  encodeHttpResponseWire,
   encodeHttpTransactionMetricsWire,
   encodeTransferInfoWire,
   encodeTransferProgressWire,
@@ -147,29 +147,57 @@ export async function loadHttpWasm(
         } catch {
           return _nv.ModStatus.Codec;
         }
-        const call = sendBrowserHttp(toBrowserRequest(req), fetchImpl, options.perfImpl);
+        const call = sendBrowserHttp(toBrowserRequest(req), fetchImpl, options.perfImpl, true);
         activeFetches.set(requestId, { sessionId: req.sessionId, cancel: call.cancel });
         void call.promise.then(
           (resp) => {
             activeFetches.delete(requestId);
             if (disposed) return;
-            const w = new _nv.WireWriter();
-            encodeHttpResponseWire(w, {
-              status: resp.status,
-              headers: resp.headers,
-              body: resp.body,
-              finalUrl: resp.finalUrl,
-              protocol: resp.protocol as HttpProtocol,
-              metrics: toWireMetrics(resp.metrics),
-            });
-            withWasmBytes(w.asView(), (ptr, len) =>
-              wasmExports.nv_http_wasm_complete(requestId, 0, ptr, len),
-            );
+            try {
+              const chunks = resp.bodyChunks ?? (resp.body.byteLength > 0 ? [resp.body] : []);
+              const bodyLen = resp.bodyBytes ?? resp.body.byteLength;
+              if (bodyLen > _nv.WIRE_DEFAULT_MAX_BYTES) {
+                wasmExports.nv_http_wasm_complete(requestId, _nv.ModStatus.IoError, 0, 0);
+                return;
+              }
+              // Write head + raw ReadableStream chunks + tail straight into WASM linear memory
+              // (1 copy per chunk; zero JS concat buffer and zero WireWriter body copy).
+              const headW = new _nv.WireWriter();
+              headW.putU16(resp.status);
+              headW.putLen(resp.headers.length);
+              for (const h of resp.headers) encodeHttpHeaderWire(headW, h);
+              headW.putLen(bodyLen);
+              const headView = headW.asView();
+
+              const tailW = new _nv.WireWriter();
+              tailW.putStr(resp.finalUrl);
+              tailW.putU8(resp.protocol as HttpProtocol);
+              tailW.putBool(true);
+              encodeHttpTransactionMetricsWire(tailW, toWireMetrics(resp.metrics));
+              const tailView = tailW.asView();
+
+              const totalLen = headView.byteLength + bodyLen + tailView.byteLength;
+              const mark = host.mark();
+              try {
+                const ptr = host.claim(totalLen);
+                const mem = host.bytesView();
+                mem.set(headView, ptr);
+                let off = ptr + headView.byteLength;
+                for (const chunk of chunks) {
+                  if (chunk.byteLength > 0) { mem.set(chunk, off); off += chunk.byteLength; }
+                }
+                mem.set(tailView, off);
+                wasmExports.nv_http_wasm_complete(requestId, 0, ptr, totalLen);
+              } finally {
+                host.release(mark);
+              }
+            } catch (err) {
+              wasmExports.nv_http_wasm_complete(requestId, statusCodeFromError(err), 0, 0);
+            }
           },
           (err) => {
             activeFetches.delete(requestId);
-            if (disposed) return;
-            wasmExports.nv_http_wasm_complete(requestId, statusCodeFromError(err), 0, 0);
+            if (!disposed) wasmExports.nv_http_wasm_complete(requestId, statusCodeFromError(err), 0, 0);
           },
         );
         return 0;
@@ -489,95 +517,54 @@ export async function loadHttpWasm(
     cleanup();
     const unreg = unregister;
     unregister = null;
-    if (unreg) unreg();
-    else client.dispose();
+    if (unreg) unreg(); else client.dispose();
   };
 
-  if (router) {
-    unregister = router.register(HttpClient.SERVICE_ID, createHttpRouterHandler(client, host, cleanup));
-  }
-
+  if (router) unregister = router.register(HttpClient.SERVICE_ID, createHttpRouterHandler(client, host, cleanup));
   return { client, host, transfers, dispose };
 }
 
-interface NodeFsLike {
-  existsSync?(path: string | URL): boolean;
-  readFileSync?(path: string | URL): Uint8Array;
-}
-
-interface NodeProcessLike {
-  env?: Record<string, string | undefined>;
-  getBuiltinModule?(id: string): NodeFsLike | undefined;
-}
+interface NodeFsLike { existsSync?(path: string | URL): boolean; readFileSync?(path: string | URL): Uint8Array; }
+interface NodeProcessLike { env?: Record<string, string | undefined>; getBuiltinModule?(id: string): NodeFsLike | undefined; }
 
 let _lazyHttpSource: _nv.WasmModuleSource | null = null;
 let _lazyHttpLoad: Promise<LoadedHttpModule> | null = null;
 
 /** Overrides the default WASM source used for lazy auto-loading by `new HttpClient()`. */
-export function setDefaultHttpWasmSource(source: _nv.WasmModuleSource): void {
-  _lazyHttpSource = source;
-  _lazyHttpLoad = null;
-}
+export function setDefaultHttpWasmSource(source: _nv.WasmModuleSource): void { _lazyHttpSource = source; _lazyHttpLoad = null; }
 
 function resolveDefaultHttpWasmSource(): _nv.WasmModuleSource | null {
   if (_lazyHttpSource) return _lazyHttpSource;
   const proc = (globalThis as { process?: NodeProcessLike }).process;
   const fs = proc?.getBuiltinModule?.('node:fs');
   if (fs?.readFileSync) {
-    const candidates: Array<string | URL> = [];
-    const envPath = proc?.env?.NV_HTTP_WASM;
-    if (envPath) candidates.push(envPath);
     const parentDir = new URL('../', import.meta.url);
-    const pkgRootDir = new URL('../', parentDir);
-    candidates.push(new URL('wasm/nativeview_http.wasm', parentDir));
-    candidates.push(new URL('wasm/nativeview_http.wasm', pkgRootDir));
-    for (const candidate of candidates) {
-      try {
-        if (fs.existsSync && !fs.existsSync(candidate)) continue;
-        return fs.readFileSync(candidate);
-      } catch {
-        // Try next candidate path.
-      }
+    const candidates: Array<string | URL> = [
+      ...(proc?.env?.NV_HTTP_WASM ? [proc.env.NV_HTTP_WASM] : []),
+      new URL('wasm/nativeview_http.wasm', parentDir),
+      new URL('wasm/nativeview_http.wasm', new URL('../', parentDir)),
+    ];
+    for (const c of candidates) {
+      try { if (!fs.existsSync || fs.existsSync(c)) return fs.readFileSync(c); } catch { /* try next */ }
     }
     return null;
   }
-  if (typeof fetch === 'function') {
-    return fetch(new URL('../wasm/nativeview_http.wasm', import.meta.url));
-  }
-  return null;
+  return typeof fetch === 'function' ? fetch(new URL('../wasm/nativeview_http.wasm', import.meta.url)) : null;
 }
 
 function ensureLazyHttpRegistered(): void {
-  if (
-    _nv.tryAutoLoadNativeModule('nativeview_http', {
-      envVar: 'NV_HTTP_LIB',
-      moduleUrl: import.meta.url,
-      reregisterSymbol: 'nv_mod_http_reregister_runtime',
-      unregisterSymbol: 'nv_mod_http_unregister_runtime',
-    })
-  ) {
-    return;
-  }
+  if (_nv.tryAutoLoadNativeModule('nativeview_http', {
+    envVar: 'NV_HTTP_LIB', moduleUrl: import.meta.url,
+    reregisterSymbol: 'nv_mod_http_reregister_runtime', unregisterSymbol: 'nv_mod_http_unregister_runtime',
+  })) return;
   const router = _nv.getDefaultWasmRouter();
   if (router.has(HttpClient.SERVICE_ID)) return;
   router.register(HttpClient.SERVICE_ID, {
-    async invokeAsync(
-      methodId: number,
-      request: Uint8Array,
-      options?: _nv.DirectCallOptions,
-    ): Promise<Uint8Array> {
+    async invokeAsync(methodId: number, request: Uint8Array, options?: _nv.DirectCallOptions): Promise<Uint8Array> {
       if (!_lazyHttpLoad) {
         const source = resolveDefaultHttpWasmSource();
-        if (!source) {
-          throw new _nv.DirectError(
-            _nv.ModStatus.Unsupported,
-            'Http is not available: nativeview_http.wasm could not be located (set NV_HTTP_WASM or call loadHttpWasm).',
-          );
-        }
-        _lazyHttpLoad = loadHttpWasm(source, router).catch((err) => {
-          _lazyHttpLoad = null;
-          throw err;
-        });
+        if (!source) throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'Http is not available: nativeview_http.wasm could not be located (set NV_HTTP_WASM or call loadHttpWasm).');
+        _lazyHttpLoad = loadHttpWasm(source, router).catch((err) => { _lazyHttpLoad = null; throw err; });
       }
       await _lazyHttpLoad;
       return router.invokeAsync(HttpClient.SERVICE_ID, methodId, request, options);
@@ -585,7 +572,4 @@ function ensureLazyHttpRegistered(): void {
   });
 }
 
-_nv.NvServiceRegistry.registerDefaultModuleLoader(
-  HttpClient.SERVICE_ID,
-  ensureLazyHttpRegistered,
-);
+_nv.NvServiceRegistry.registerDefaultModuleLoader(HttpClient.SERVICE_ID, ensureLazyHttpRegistered);
