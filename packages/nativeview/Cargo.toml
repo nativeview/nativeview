@@ -52,7 +52,13 @@ devtools = [
 
 # Records where everything on screen was written, which DevTools show and `nv dev` turns on by itself.
 # Development builds only: every style gets larger and slower to apply.
-origins = ["devtools", "nativeview-app?/origins", "nativeview-view?/origins"]
+origins = [
+    "devtools",
+    "nativeview-app?/origins",
+    "nativeview-view?/origins",
+    "nativeview-primitives?/origins",
+    "nativeview-ui?/origins",
+]
 
 # Browser JS/DOM integration (`wasm-bindgen` / `web-sys` / `js-sys`) forwarded to enabled framework
 # crates on `wasm32`. Disable (`default-features = false, features = ["ui", "router", ...]`) for
