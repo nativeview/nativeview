@@ -54,10 +54,11 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
     assert!(manifest.app.splash.is_some());
     assert_eq!(manifest.android.resolved_abis(), vec!["arm64-v8a", "x86_64"]);
 
-    // 1. Apple macOS & iOS Info.plist: CFBundleURLSchemes = ["nv"] + camera/mic descriptions.
+    // 1. Apple macOS & iOS Info.plist: CFBundleURLSchemes = ["nv"], export compliance, + camera/mic descriptions.
     let mac_plist = manifest.emit_macos_info_plist(&info, None);
     assert!(mac_plist.contains("<key>CFBundleURLSchemes</key>"));
     assert!(mac_plist.contains("<string>nv</string>"));
+    assert!(mac_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>\n  <false/>"));
     assert!(mac_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(mac_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
     assert!(mac_plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
@@ -65,6 +66,7 @@ fn companion_manifest_loads_and_emits_all_5_os_deep_links_and_permissions() {
     let ios_plist = manifest.emit_ios_info_plist(&info);
     assert!(ios_plist.contains("<key>CFBundleURLSchemes</key>"));
     assert!(ios_plist.contains("<string>nv</string>"));
+    assert!(ios_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>\n  <false/>"));
     assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
 

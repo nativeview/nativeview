@@ -91,8 +91,9 @@ use std::path::Path;
 #[cfg(test)]
 use validate::validate_android_package_id;
 pub(crate) use validate::{
-    is_java_or_kotlin_keyword, merge_url_schemes, sanitize_android_package_id, to_pascal_case,
-    validate_android_abi, validate_app_id, validate_apple_app_store_id, validate_apple_team_id,
+    is_java_or_kotlin_keyword, merge_url_schemes, resolve_apple_export_compliance,
+    sanitize_android_package_id, to_pascal_case, validate_android_abi, validate_app_id,
+    validate_apple_app_store_id, validate_apple_team_id,
     validate_associated_domain, validate_artwork_path, validate_cargo_profile, validate_hex_rgb,
     validate_host_module_name, validate_non_empty_label, validate_rel_asset_path,
     validate_rel_path_inner, validate_sha256_cert_fingerprint, validate_shell_choice,

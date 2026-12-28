@@ -34,6 +34,16 @@ fn push_plist_int(out: &mut String, indent: &str, key: &str, val: u32) {
     out.push_str(&format!("{indent}<key>{}</key>\n{indent}<integer>{val}</integer>\n", xml_escape(key)));
 }
 
+fn push_export_compliance_keys(out: &mut String, apple: &crate::manifest::AppleSection) {
+    push_plist_bool(out, "  ", "ITSAppUsesNonExemptEncryption", apple.uses_non_exempt_encryption);
+    if apple.uses_non_exempt_encryption
+        && let Some(code) =
+            apple.export_compliance_code.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        push_plist_str(out, "  ", "ITSEncryptionExportComplianceCode", code);
+    }
+}
+
 fn push_url_types(out: &mut String, bundle_id: &str, schemes: &[String]) {
     if schemes.is_empty() {
         return;
@@ -88,6 +98,7 @@ pub(super) fn emit_macos_info_plist(
     if auto_install_from_dmg {
         push_plist_bool(&mut out, "  ", APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, true);
     }
+    push_export_compliance_keys(&mut out, &manifest.apple);
     if let Some(w) = manifest.app.width {
         push_plist_int(&mut out, "  ", "NvWindowWidth", w);
     }
@@ -162,6 +173,7 @@ pub(super) fn emit_ios_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    push_export_compliance_keys(&mut out, &manifest.apple);
     if let Some(splash) = &manifest.app.splash {
         out.push_str("  <key>UILaunchScreen</key>\n  <dict>\n");
         push_plist_str(&mut out, "    ", "UIColorName", IOS_SPLASH_COLOR_NAME);
@@ -282,6 +294,7 @@ pub(super) fn emit_ios_app_clip_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    push_export_compliance_keys(&mut out, &manifest.apple);
     out.push_str("  <key>NSAppClip</key>\n  <dict>\n");
     push_plist_bool(
         &mut out,

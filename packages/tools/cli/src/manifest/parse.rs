@@ -124,6 +124,8 @@ struct RawAppleSection {
     usage_descriptions: BTreeMap<String, String>,
     #[serde(default)]
     entitlements: BTreeMap<String, EntitlementValue>,
+    uses_non_exempt_encryption: Option<bool>,
+    export_compliance_code: Option<String>,
     dmg: Option<RawAppleDmgSection>,
     #[serde(default)]
     app_clip: Option<RawAppleAppClipSection>,
@@ -445,6 +447,10 @@ impl NvManifest {
             }
             None => None,
         };
+        let (uses_non_exempt_encryption, export_compliance_code) = resolve_apple_export_compliance(
+            raw.apple.uses_non_exempt_encryption,
+            raw.apple.export_compliance_code.as_deref(),
+        )?;
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
                 Some(v) => emit::validate_apple_version("apple.min_macos", v)?,
@@ -461,6 +467,8 @@ impl NvManifest {
             associated_domains,
             usage_descriptions,
             entitlements,
+            uses_non_exempt_encryption,
+            export_compliance_code,
             dmg,
             app_clip,
         };

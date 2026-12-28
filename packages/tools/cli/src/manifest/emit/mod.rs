@@ -3,6 +3,8 @@
 mod android;
 mod apple;
 mod web;
+#[cfg(test)]
+mod export_compliance_tests;
 
 pub(crate) use apple::validate_apple_version;
 

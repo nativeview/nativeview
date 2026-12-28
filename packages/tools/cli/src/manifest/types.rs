@@ -268,6 +268,16 @@ pub struct AppleSection {
     pub usage_descriptions: BTreeMap<String, String>,
     /// Key-value entries emitted to the Apple `.entitlements` plist.
     pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// App Store export compliance declaration (`ITSAppUsesNonExemptEncryption`).
+    ///
+    /// Defaults to `false` so automated TestFlight and App Store Connect uploads clear the
+    /// export compliance prompt without manual intervention. Set to `true` (optionally with
+    /// `export_compliance_code`) only if the app implements or bundles non-exempt encryption.
+    pub uses_non_exempt_encryption: bool,
+    /// Optional App Store Connect export compliance code (`ITSEncryptionExportComplianceCode`),
+    /// used alongside `uses_non_exempt_encryption = true` to bypass manual compliance prompts
+    /// after registering encryption documentation with Apple.
+    pub export_compliance_code: Option<String>,
     /// Optional `[apple.dmg]` disk-image packaging configuration.
     pub dmg: Option<AppleDmgSection>,
     /// Optional iOS App Clip target configuration (`[apple.app_clip]`).
@@ -286,6 +296,8 @@ impl Default for AppleSection {
             associated_domains: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),
+            uses_non_exempt_encryption: false,
+            export_compliance_code: None,
             dmg: None,
             app_clip: None,
         }

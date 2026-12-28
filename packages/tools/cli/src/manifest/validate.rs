@@ -108,6 +108,33 @@ pub(crate) fn validate_apple_app_store_id(
     Ok(trimmed)
 }
 
+pub(crate) fn resolve_apple_export_compliance(
+    uses_non_exempt: Option<bool>,
+    raw_code: Option<&str>,
+) -> Result<(bool, Option<String>), ManifestError> {
+    let code = raw_code
+        .map(|value| {
+            let trimmed = validate_non_empty_label("apple.export_compliance_code", value)?;
+            if trimmed.chars().any(char::is_whitespace) {
+                return Err(ManifestError::InvalidField {
+                    field: "apple.export_compliance_code",
+                    reason: format!(
+                        "invalid Apple export compliance code '{value}' (must not contain whitespace)"
+                    ),
+                });
+            }
+            Ok(trimmed)
+        })
+        .transpose()?;
+    if code.is_some() && uses_non_exempt == Some(false) {
+        return Err(ManifestError::InvalidField {
+            field: "apple.export_compliance_code",
+            reason: "cannot be set when `apple.uses_non_exempt_encryption = false` (ITSEncryptionExportComplianceCode only applies when ITSAppUsesNonExemptEncryption is true)".to_owned(),
+        });
+    }
+    Ok((uses_non_exempt.unwrap_or(code.is_some()), code))
+}
+
 /// Validates a colon-separated SHA-256 certificate fingerprint (32 pairs of hex digits) and
 /// returns its canonical uppercase form.
 pub(crate) fn validate_sha256_cert_fingerprint(

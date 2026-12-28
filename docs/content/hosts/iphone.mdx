@@ -104,6 +104,14 @@ During CLI builds, `nv` invokes `xcodebuild -allowProvisioningUpdates NV_SKIP_CA
 
 3. In Xcode, select **Any iOS Device (arm64)** as the destination, run **Product → Archive**, and upload to TestFlight or App Store Connect from the Organizer window. Because your Rust code is embedded as a properly signed `Frameworks/NvApp.framework` with a valid `Info.plist`, it passes Apple's App Store validation checks.
 
+By default, generated iOS, iOS App Clip, and macOS Info.plist files set `ITSAppUsesNonExemptEncryption` to `false` so TestFlight and App Store Connect builds clear the export compliance prompt automatically. If your app implements or bundles non-exempt encryption, opt in under `[apple]` in `nativeview.toml` (and add the code Apple issues after review to skip prompts on subsequent uploads):
+
+```toml title="nativeview.toml"
+[apple]
+uses_non_exempt_encryption = true
+export_compliance_code = "12345678-abcd-1234-abcd-1234567890ab"
+```
+
 ## Troubleshooting
 
 - **Developer Mode disabled**: `cargo nv run -t ios` checks `developerModeStatus` and stops with a reminder to enable **Settings → Privacy & Security → Developer Mode** on the iPhone.
