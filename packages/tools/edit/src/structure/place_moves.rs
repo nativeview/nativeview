@@ -83,8 +83,8 @@ pub fn compute_place_moves(
             (new_line, new_s, new_e),
         ) in paired
         {
-            let old_in_str = old_idx_in_span > 0 && is_strictly_inside(&old_ml, old_s);
-            let new_in_str = new_idx_in_span > 0 && is_strictly_inside(&new_ml, new_s);
+            let old_in_str = old_idx_in_span > 0 && super::is_strictly_inside(&old_ml, old_s);
+            let new_in_str = new_idx_in_span > 0 && super::is_strictly_inside(&new_ml, new_s);
             let in_str = old_in_str && new_in_str;
             let old_cs = if old_in_str || old_idx_in_span == 0 {
                 old_s
@@ -190,12 +190,6 @@ fn multiline_string_spans(src: &str) -> Vec<ByteSpan> {
     spans
 }
 
-#[inline]
-fn is_strictly_inside(spans: &[ByteSpan], offset: usize) -> bool {
-    let idx = spans.partition_point(|s| s.start < offset);
-    idx > 0 && offset < spans[idx - 1].end
-}
-
 fn split_span_lines(text: &str, idx: &LineIndex, span: ByteSpan) -> Vec<(u32, usize, usize)> {
     let mut line = idx.position(text, span.start).0;
     let mut out = Vec::new();
@@ -232,7 +226,7 @@ fn pair_lines(
     new_ml: &[ByteSpan],
 ) -> Vec<PairedLine> {
     fn line_key<'a>(text: &'a str, ml: &[ByteSpan], k: usize, s: usize, e: usize) -> &'a str {
-        if k == 0 || (k > 0 && is_strictly_inside(ml, s)) {
+        if k == 0 || (k > 0 && super::is_strictly_inside(ml, s)) {
             &text[s..e]
         } else {
             &text[skip_horiz_ws(text, s, e)..e]

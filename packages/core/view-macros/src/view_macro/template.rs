@@ -21,13 +21,81 @@ use quote::{format_ident, quote, quote_spanned};
 
 use super::{FlatTokens, HoistCtx, lower_node};
 
+/// Shared static text and style-thunk table accumulator used by both release [`TemplateBuilder`]
+/// and dev-mode `LiveBuilder`.
+#[derive(Default)]
+pub(super) struct TemplatePool {
+    pub(super) texts: Vec<TokenStream>,
+    pub(super) styles: Vec<TokenStream>,
+}
+
+impl TemplatePool {
+    pub(super) fn push_text(&mut self, lit: syn::LitStr) -> syn::Result<u16> {
+        let idx = u16::try_from(self.texts.len())
+            .map_err(|_| syn::Error::new(lit.span(), "view! template exceeds u16::MAX texts"))?;
+        self.texts.push(quote! { #lit });
+        Ok(idx)
+    }
+
+    pub(super) fn push_style(&mut self, view: &TokenStream, lit: syn::LitStr) -> syn::Result<u16> {
+        let idx = u16::try_from(self.styles.len())
+            .ok()
+            .filter(|&i| i < u16::MAX)
+            .ok_or_else(|| {
+                syn::Error::new(lit.span(), "view! template exceeds u16::MAX - 1 styles")
+            })?;
+        self.styles.push(quote! {
+            || #view::__macro_support::style::IntoStyleSpec::into_style_spec(
+                #view::__macro_support::style::tw!(#lit)
+            )
+        });
+        Ok(idx)
+    }
+
+    pub(super) fn push_style_span(
+        &mut self,
+        flat: &FlatTokens,
+        class_span: Option<ByteSpan>,
+    ) -> syn::Result<TokenStream> {
+        let view = &flat.view_root;
+        if let Some(cs) = class_span
+            && let Ok(lit) = syn::parse2::<syn::LitStr>(flat.slice_tokens(cs))
+        {
+            let s_idx = self.push_style(view, lit)?;
+            return Ok(quote! { #s_idx });
+        }
+        Ok(quote! { #view::__macro_support::NO_STYLE })
+    }
+}
+
+/// Decodes a static string literal at `text_span` into a `syn::LitStr` carrying the source span.
+pub(super) fn text_lit_from_span(
+    flat: &FlatTokens,
+    lex: &Lex<'_>,
+    text_span: ByteSpan,
+    fallback_span: ByteSpan,
+) -> syn::LitStr {
+    if text_span.is_empty() {
+        return syn::LitStr::new("", flat.first_span(fallback_span));
+    }
+    let span = flat.first_span(text_span);
+    let tok = lex.tokens.partition_point(|t| t.start < text_span.start);
+    if tok < lex.len()
+        && lex.is_string_lit(tok)
+        && let Ok(StringAnalysis::Static(s)) =
+            analyze_string_literal(lex.text(tok), lex.kind(tok) == Tok::RawStr)
+    {
+        return syn::LitStr::new(&s, span);
+    }
+    syn::LitStr::new("", span)
+}
+
 /// Accumulator building one `const StaticTemplate` + its eagerly-evaluated dynamic slot expressions.
 struct TemplateBuilder<'a> {
     flat: &'a FlatTokens,
     lex: Lex<'a>,
     ops: Vec<TokenStream>,
-    texts: Vec<TokenStream>,
-    styles: Vec<TokenStream>,
+    pool: TemplatePool,
     places: Vec<TokenStream>,
     slots: Vec<TokenStream>,
     has_static_op: bool,
@@ -39,8 +107,7 @@ impl<'a> TemplateBuilder<'a> {
             flat,
             lex,
             ops: Vec::new(),
-            texts: Vec::new(),
-            styles: Vec::new(),
+            pool: TemplatePool::default(),
             places: Vec::new(),
             slots: Vec::new(),
             has_static_op: false,
@@ -66,44 +133,6 @@ impl<'a> TemplateBuilder<'a> {
         Ok(())
     }
 
-    fn push_text(&mut self, lit: syn::LitStr) -> syn::Result<u16> {
-        let idx = u16::try_from(self.texts.len()).map_err(|_| {
-            syn::Error::new(lit.span(), "view! static template exceeds u16::MAX texts")
-        })?;
-        self.texts.push(quote! { #lit });
-        Ok(idx)
-    }
-
-    fn push_style(&mut self, lit: syn::LitStr) -> syn::Result<u16> {
-        let view = &self.flat.view_root;
-        let idx = u16::try_from(self.styles.len())
-            .ok()
-            .filter(|&i| i < u16::MAX)
-            .ok_or_else(|| {
-                syn::Error::new(
-                    lit.span(),
-                    "view! static template exceeds u16::MAX - 1 styles",
-                )
-            })?;
-        self.styles.push(quote! {
-            || #view::__macro_support::style::IntoStyleSpec::into_style_spec(
-                #view::__macro_support::style::tw!(#lit)
-            )
-        });
-        Ok(idx)
-    }
-
-    fn push_style_span(&mut self, class_span: Option<ByteSpan>) -> syn::Result<TokenStream> {
-        let view = &self.flat.view_root;
-        if let Some(cs) = class_span
-            && let Ok(lit) = syn::parse2::<syn::LitStr>(self.flat.slice_tokens(cs))
-        {
-            let s_idx = self.push_style(lit)?;
-            return Ok(quote! { #s_idx });
-        }
-        Ok(quote! { #view::__macro_support::NO_STYLE })
-    }
-
     fn push_slot(&mut self, expr: TokenStream, span: ByteSpan) -> syn::Result<()> {
         let view = &self.flat.view_root;
         let idx = u16::try_from(self.slots.len()).map_err(|_| {
@@ -116,25 +145,6 @@ impl<'a> TemplateBuilder<'a> {
         self.ops
             .push(quote! { #view::__macro_support::StaticOp::Slot(#idx) });
         Ok(())
-    }
-
-    fn text_lit_from_span(&self, text_span: ByteSpan, fallback_span: ByteSpan) -> syn::LitStr {
-        if text_span.is_empty() {
-            return syn::LitStr::new("", self.flat.first_span(fallback_span));
-        }
-        let span = self.flat.first_span(text_span);
-        let tok = self
-            .lex
-            .tokens
-            .partition_point(|t| t.start < text_span.start);
-        if tok < self.lex.len()
-            && self.lex.is_string_lit(tok)
-            && let Ok(StringAnalysis::Static(s)) =
-                analyze_string_literal(self.lex.text(tok), self.lex.kind(tok) == Tok::RawStr)
-        {
-            return syn::LitStr::new(&s, span);
-        }
-        syn::LitStr::new("", span)
     }
 
     fn visit_node(&mut self, node: &ViewNode, hoist: Option<&mut HoistCtx>) -> syn::Result<()> {
@@ -154,13 +164,13 @@ impl<'a> TemplateBuilder<'a> {
                         if let StringAnalysis::Static(ref s) = lit.analysis {
                             syn::LitStr::new(s, self.flat.first_span(lit.span))
                         } else {
-                            self.text_lit_from_span(text_span, place_span)
+                            text_lit_from_span(self.flat, &self.lex, text_span, place_span)
                         }
                     }
-                    _ => self.text_lit_from_span(text_span, place_span),
+                    _ => text_lit_from_span(self.flat, &self.lex, text_span, place_span),
                 };
-                let t_idx = self.push_text(text_lit)?;
-                let s_expr = self.push_style_span(class_span)?;
+                let t_idx = self.pool.push_text(text_lit)?;
+                let s_expr = self.pool.push_style_span(self.flat, class_span)?;
                 self.place(place_span)?;
                 self.ops
                     .push(quote! { #view::__macro_support::StaticOp::Text(#t_idx, #s_expr) });
@@ -172,7 +182,7 @@ impl<'a> TemplateBuilder<'a> {
                     ViewNode::Element(el) => el.tag_span,
                     _ => node.span(),
                 };
-                let s_expr = self.push_style_span(class_span)?;
+                let s_expr = self.pool.push_style_span(self.flat, class_span)?;
                 self.place(place_span)?;
                 self.ops
                     .push(quote! { #view::__macro_support::StaticOp::Leaf(#s_expr) });
@@ -183,7 +193,7 @@ impl<'a> TemplateBuilder<'a> {
                 let ViewNode::Element(el) = node else {
                     unreachable!("StaticNode only classifies ElementNode");
                 };
-                let s_expr = self.push_style_span(class_span)?;
+                let s_expr = self.pool.push_style_span(self.flat, class_span)?;
                 let children = el
                     .children
                     .as_ref()
@@ -219,8 +229,8 @@ impl<'a> TemplateBuilder<'a> {
     fn finish(self) -> TokenStream {
         let view = &self.flat.view_root;
         let ops = self.ops;
-        let texts = self.texts;
-        let styles = self.styles;
+        let texts = self.pool.texts;
+        let styles = self.pool.styles;
         let places = self.flat.records.then(|| {
             let places = self.places;
             quote! { places: &[#(#places),*], }

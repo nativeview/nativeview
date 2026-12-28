@@ -310,9 +310,7 @@ pub(crate) fn line_indent(src: &str, offset: usize) -> &str {
 }
 
 /// Line ending style used in `src` (`"\r\n"` or `"\n"`).
-pub(crate) fn detect_newline(src: &str) -> &'static str {
-    if src.contains("\r\n") { "\r\n" } else { "\n" }
-}
+pub(crate) use crate::structure::detect_newline;
 
 /// Generated enum name for `recipe! { struct <recipe_name> { variants: { <axis>: { ... } } } }`.
 pub(crate) fn generated_enum_name(recipe_name: &str, axis_name: &str) -> String {

@@ -11,16 +11,14 @@
 //!   and bypassing `StaticTemplate` for dynamic-only/`#[cfg]` blocks); Slice 4B unifies `origins`
 //!   mode onto [`walk_template_block`].
 
-mod xxh64;
-
 use core::fmt;
+
+use nativeview_hash::Xxh64Hasher;
+pub use nativeview_hash::xxh64 as xxh64_oneshot;
 
 use crate::ast::{ElementNode, ExprSpan, ViewArg, ViewBlock, ViewNode};
 use crate::interp::{StringAnalysis, analyze_string_literal};
 use crate::lexer::{ByteSpan, Lex, Tok};
-
-use xxh64::Xxh64;
-pub use xxh64::xxh64_oneshot;
 
 /// Syntactic template classification of one [`ViewNode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,15 +319,15 @@ pub fn walk_template_block(
         ops: Vec::new(),
         static_count: 0,
         slot_count: 0,
-        hasher: Xxh64::new(0),
+        hasher: Xxh64Hasher::new(0),
     };
     state.hasher.update(b"nv.template.plan.v1");
     for child in &block.children {
         state.visit(child)?;
     }
     state.hasher.update_u32(state.ops.len() as u32);
-    state.hasher.update_u16(state.static_count);
-    state.hasher.update_u16(state.slot_count);
+    state.hash_u16(state.static_count);
+    state.hash_u16(state.slot_count);
     Ok(TemplatePlan {
         ops: state.ops,
         static_count: state.static_count,
@@ -343,10 +341,14 @@ struct WalkState<'a> {
     ops: Vec<PlanOp>,
     static_count: u16,
     slot_count: u16,
-    hasher: Xxh64,
+    hasher: Xxh64Hasher,
 }
 
 impl WalkState<'_> {
+    #[inline]
+    fn hash_u16(&mut self, v: u16) {
+        self.hasher.update(&v.to_le_bytes());
+    }
     fn alloc_static_idx(&mut self) -> Result<u16, TemplatePlanError> {
         let idx = self.static_count;
         self.static_count = self
@@ -387,7 +389,7 @@ impl WalkState<'_> {
                 let static_idx = self.alloc_static_idx()?;
                 let text = unescaped_static_string(text_span, self.lex);
                 self.hasher.update(&[5]);
-                self.hasher.update_u16(static_idx);
+                self.hash_u16(static_idx);
                 self.hasher.update_u32(text.len() as u32);
                 self.hasher.update(text.as_bytes());
                 self.hash_opt_str(class_span);
@@ -401,7 +403,7 @@ impl WalkState<'_> {
             NodeClass::StaticLeaf { class_span } => {
                 let static_idx = self.alloc_static_idx()?;
                 self.hasher.update(&[4]);
-                self.hasher.update_u16(static_idx);
+                self.hash_u16(static_idx);
                 self.hash_opt_str(class_span);
                 self.ops.push(PlanOp::Leaf {
                     static_idx,
@@ -420,7 +422,7 @@ impl WalkState<'_> {
                 let static_idx = self.alloc_static_idx()?;
                 if children.is_empty() {
                     self.hasher.update(&[4]);
-                    self.hasher.update_u16(static_idx);
+                    self.hash_u16(static_idx);
                     self.hash_opt_str(class_span);
                     self.ops.push(PlanOp::Leaf {
                         static_idx,
@@ -429,7 +431,7 @@ impl WalkState<'_> {
                     });
                 } else {
                     self.hasher.update(&[1]);
-                    self.hasher.update_u16(static_idx);
+                    self.hash_u16(static_idx);
                     self.hash_opt_str(class_span);
                     self.ops.push(PlanOp::OpenNode {
                         static_idx,
@@ -453,7 +455,7 @@ impl WalkState<'_> {
                 };
                 let slot_idx = self.alloc_slot_idx()?;
                 self.hasher.update(&[2]);
-                self.hasher.update_u16(slot_idx);
+                self.hash_u16(slot_idx);
                 self.hash_opt_str(class_span);
                 self.ops.push(PlanOp::OpenSlotNode {
                     slot_idx,
@@ -469,7 +471,7 @@ impl WalkState<'_> {
             NodeClass::DynamicSlot => {
                 let slot_idx = self.alloc_slot_idx()?;
                 self.hasher.update(&[6]);
-                self.hasher.update_u16(slot_idx);
+                self.hash_u16(slot_idx);
                 self.ops.push(PlanOp::Slot { slot_idx, span });
             }
         }

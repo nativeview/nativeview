@@ -428,35 +428,8 @@ fn is_use_item_at(lex: &Lex<'_>, tok: usize, end: usize) -> bool {
 
 fn is_mutable_private_use(lex: &Lex<'_>, scope_start: usize, tok: usize, end: usize) -> bool {
     is_use_item_at(lex, tok, end)
-        && !is_pub_preceding(lex, scope_start, tok)
+        && !crate::structure::is_pub_preceding(lex, scope_start, tok)
         && !has_preceding_attr(lex, scope_start, tok)
-}
-
-fn is_pub_preceding(lex: &Lex<'_>, scope_start: usize, use_tok: usize) -> bool {
-    if use_tok <= scope_start {
-        return false;
-    }
-    if lex.is_ident(use_tok - 1, "pub") {
-        return true;
-    }
-    if lex.is_punct(use_tok - 1, b')') {
-        let mut depth = 1usize;
-        let mut cur = use_tok - 1;
-        while cur > scope_start {
-            cur -= 1;
-            match lex.punct_byte(cur) {
-                Some(b')') => depth += 1,
-                Some(b'(') => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return cur > scope_start && lex.is_ident(cur - 1, "pub");
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    false
 }
 
 fn has_preceding_attr(lex: &Lex<'_>, scope_start: usize, mut tok: usize) -> bool {

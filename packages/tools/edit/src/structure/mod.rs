@@ -16,6 +16,9 @@ pub(crate) mod template;
 mod tree;
 mod wrap;
 
+pub(crate) use format::{detect_newline, is_strictly_inside, line_start};
+pub(crate) use tree::{decode_single_string_token, is_pub_preceding, normalize_tokens_in_span};
+
 use std::collections::HashMap;
 use std::path::Path;
 

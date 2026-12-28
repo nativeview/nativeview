@@ -3,8 +3,7 @@
 
 use nativeview_style_live::{Expr, TemplateOp, class_program, value_program};
 use nativeview_view_syntax::{
-    ByteSpan, ElementNode, Lex, StringAnalysis, Tok, ViewArg, ViewNode, analyze_string_literal,
-    unescape_rust_string,
+    ByteSpan, ElementNode, StringAnalysis, ViewArg, ViewNode, unescape_rust_string,
 };
 
 use crate::change::display_position;
@@ -77,8 +76,11 @@ impl TemplateBuilder<'_, '_> {
                             if text_val.is_some() {
                                 return Err(StructDiffErr::Fallback);
                             }
-                            let static_s = static_string_value(&self.ctx.now.lex, value.span)
-                                .ok_or(StructDiffErr::Fallback)?;
+                            let static_s = crate::structure::decode_single_string_token(
+                                &self.ctx.now.lex,
+                                value.span,
+                            )
+                            .ok_or(StructDiffErr::Fallback)?;
                             text_val = Some(static_s);
                         }
                         ViewArg::Named { name, value, .. } => {
@@ -302,21 +304,6 @@ pub(super) fn slice_has_is_group(props: &[(String, Expr)], start: u16, len: u16)
     props
         .get(s..e)
         .is_some_and(|sl| sl.iter().any(|(k, _)| k == "is_group"))
-}
-
-fn static_string_value(lex: &Lex<'_>, span: ByteSpan) -> Option<String> {
-    let tok = lex.tokens.partition_point(|t| t.start < span.start);
-    if tok >= lex.len() || !lex.is_string_lit(tok) {
-        return None;
-    }
-    let t = lex.tokens[tok];
-    if t.start != span.start || t.end != span.end {
-        return None;
-    }
-    match analyze_string_literal(lex.text(tok), t.kind == Tok::RawStr) {
-        Ok(StringAnalysis::Static(s)) => Some(s),
-        _ => None,
-    }
 }
 
 fn is_literal_component_prop(expr: &Expr) -> bool {

@@ -9822,6 +9822,7 @@ name = "nativeview-view-syntax"
 version = "0.2.0"
 dependencies = [
  "criterion",
+ "nativeview-hash",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]

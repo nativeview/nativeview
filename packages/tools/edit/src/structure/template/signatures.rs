@@ -228,18 +228,4 @@ pub(super) fn element_header_end(el: &ElementNode) -> usize {
     el.args_span.unwrap_or(el.tag_span).end
 }
 
-pub(super) fn normalize_range(lex: &Lex<'_>, span: ByteSpan) -> String {
-    let start_tok = lex.tokens.partition_point(|t| t.start < span.start);
-    let end_tok = lex.tokens.partition_point(|t| t.start < span.end);
-    let mut out = String::new();
-    for idx in start_tok..end_tok {
-        if lex.tokens[idx].end > span.end {
-            break;
-        }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(lex.text(idx));
-    }
-    out
-}
+pub(super) use crate::structure::normalize_tokens_in_span as normalize_range;

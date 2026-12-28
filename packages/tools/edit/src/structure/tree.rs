@@ -413,7 +413,7 @@ fn format_tag(lex: &Lex<'_>, el: &ElementNode) -> String {
     out
 }
 
-fn decode_single_string_token(lex: &Lex<'_>, span: ByteSpan) -> Option<String> {
+pub(crate) fn decode_single_string_token(lex: &Lex<'_>, span: ByteSpan) -> Option<String> {
     let tok = lex.tokens.partition_point(|t| t.start < span.start);
     if tok >= lex.len() || !lex.is_string_lit(tok) {
         return None;
@@ -454,7 +454,7 @@ fn extract_static_text(el: &ElementNode, lex: &Lex<'_>) -> Option<String> {
     decode_single_string_token(lex, first_pos.value().span)
 }
 
-fn normalize_tokens_in_span(lex: &Lex<'_>, span: ByteSpan) -> String {
+pub(crate) fn normalize_tokens_in_span(lex: &Lex<'_>, span: ByteSpan) -> String {
     let start_tok = lex.tokens.partition_point(|t| t.start < span.start);
     let end_tok = lex.tokens.partition_point(|t| t.start < span.end);
     let mut out = String::new();
@@ -468,6 +468,35 @@ fn normalize_tokens_in_span(lex: &Lex<'_>, span: ByteSpan) -> String {
         out.push_str(lex.text(idx));
     }
     out
+}
+
+/// Returns `true` when `use_tok` is immediately preceded (within `scope_start..use_tok`) by
+/// `pub` or `pub(...)`.
+pub(crate) fn is_pub_preceding(lex: &Lex<'_>, scope_start: usize, use_tok: usize) -> bool {
+    if use_tok <= scope_start {
+        return false;
+    }
+    if lex.is_ident(use_tok - 1, "pub") {
+        return true;
+    }
+    if lex.is_punct(use_tok - 1, b')') {
+        let mut depth = 1usize;
+        let mut cur = use_tok - 1;
+        while cur > scope_start {
+            cur -= 1;
+            match lex.punct_byte(cur) {
+                Some(b')') => depth += 1,
+                Some(b'(') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return cur > scope_start && lex.is_ident(cur - 1, "pub");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// Finds the innermost enclosing Rust `fn <name>` whose `{ ... }` body contains token `target_tok`.

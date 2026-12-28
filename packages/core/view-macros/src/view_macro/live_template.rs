@@ -9,13 +9,14 @@
 #[cfg(debug_assertions)]
 use nativeview_view_syntax::PlanOp;
 use nativeview_view_syntax::{
-    ByteSpan, ElementNode, Lex, LexTables, NodeClass, StringAnalysis, Tok, ViewBlock, ViewNode,
-    analyze_string_literal, classify_node, walk_template_block,
+    ByteSpan, ElementNode, Lex, LexTables, NodeClass, StringAnalysis, ViewBlock, ViewNode,
+    classify_node, walk_template_block,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 
 use super::args::{self, is_static_named_arg, split_args};
+use super::template::{TemplatePool, text_lit_from_span};
 use super::{FlatTokens, HoistCtx, at_span, lower_node};
 
 enum ChildSlot {
@@ -37,8 +38,7 @@ struct LiveBuilder<'a> {
     flat: &'a FlatTokens,
     lex: Lex<'a>,
     ops: Vec<TokenStream>,
-    texts: Vec<TokenStream>,
-    styles: Vec<TokenStream>,
+    pool: TemplatePool,
     places: Vec<TokenStream>,
     slot_places: Vec<TokenStream>,
     child_slots: Vec<ChildSlot>,
@@ -53,8 +53,7 @@ impl<'a> LiveBuilder<'a> {
             flat,
             lex,
             ops: Vec::new(),
-            texts: Vec::new(),
-            styles: Vec::new(),
+            pool: TemplatePool::default(),
             places: Vec::new(),
             slot_places: Vec::new(),
             child_slots: Vec::new(),
@@ -105,63 +104,6 @@ impl<'a> LiveBuilder<'a> {
         Ok(idx)
     }
 
-    fn push_text(&mut self, lit: syn::LitStr) -> syn::Result<u16> {
-        let idx = u16::try_from(self.texts.len()).map_err(|_| {
-            syn::Error::new(lit.span(), "view! live template exceeds u16::MAX texts")
-        })?;
-        self.texts.push(quote! { #lit });
-        Ok(idx)
-    }
-
-    fn push_style(&mut self, lit: syn::LitStr) -> syn::Result<u16> {
-        let view = &self.flat.view_root;
-        let idx = u16::try_from(self.styles.len())
-            .ok()
-            .filter(|&i| i < u16::MAX)
-            .ok_or_else(|| {
-                syn::Error::new(
-                    lit.span(),
-                    "view! live template exceeds u16::MAX - 1 styles",
-                )
-            })?;
-        self.styles.push(quote! {
-            || #view::__macro_support::style::IntoStyleSpec::into_style_spec(
-                #view::__macro_support::style::tw!(#lit)
-            )
-        });
-        Ok(idx)
-    }
-
-    fn push_style_span(&mut self, class_span: Option<ByteSpan>) -> syn::Result<TokenStream> {
-        let view = &self.flat.view_root;
-        if let Some(cs) = class_span
-            && let Ok(lit) = syn::parse2::<syn::LitStr>(self.flat.slice_tokens(cs))
-        {
-            let s_idx = self.push_style(lit)?;
-            return Ok(quote! { #s_idx });
-        }
-        Ok(quote! { #view::__macro_support::NO_STYLE })
-    }
-
-    fn text_lit_from_span(&self, text_span: ByteSpan, fallback_span: ByteSpan) -> syn::LitStr {
-        if text_span.is_empty() {
-            return syn::LitStr::new("", self.flat.first_span(fallback_span));
-        }
-        let span = self.flat.first_span(text_span);
-        let tok = self
-            .lex
-            .tokens
-            .partition_point(|t| t.start < text_span.start);
-        if tok < self.lex.len()
-            && self.lex.is_string_lit(tok)
-            && let Ok(StringAnalysis::Static(s)) =
-                analyze_string_literal(self.lex.text(tok), self.lex.kind(tok) == Tok::RawStr)
-        {
-            return syn::LitStr::new(&s, span);
-        }
-        syn::LitStr::new("", span)
-    }
-
     fn lower_open_node_shell(&self, el: &ElementNode) -> syn::Result<(TokenStream, bool)> {
         let view = &self.flat.view_root;
         let (pos_args, named_args) = split_args(el.args.as_deref(), self.flat)?;
@@ -196,13 +138,13 @@ impl<'a> LiveBuilder<'a> {
                         if let StringAnalysis::Static(ref s) = lit.analysis {
                             syn::LitStr::new(s, self.flat.first_span(lit.span))
                         } else {
-                            self.text_lit_from_span(text_span, place_span)
+                            text_lit_from_span(self.flat, &self.lex, text_span, place_span)
                         }
                     }
-                    _ => self.text_lit_from_span(text_span, place_span),
+                    _ => text_lit_from_span(self.flat, &self.lex, text_span, place_span),
                 };
-                let text_idx = self.push_text(text_lit)?;
-                let style_idx = self.push_style_span(class_span)?;
+                let text_idx = self.pool.push_text(text_lit)?;
+                let style_idx = self.pool.push_style_span(self.flat, class_span)?;
                 let place_idx = self.push_place(place_span)?;
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::Text {
@@ -220,7 +162,7 @@ impl<'a> LiveBuilder<'a> {
                     ViewNode::Element(el) => el.tag_span,
                     _ => node.span(),
                 };
-                let style_idx = self.push_style_span(class_span)?;
+                let style_idx = self.pool.push_style_span(self.flat, class_span)?;
                 let place_idx = self.push_place(place_span)?;
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::Leaf {
@@ -236,7 +178,7 @@ impl<'a> LiveBuilder<'a> {
                     unreachable!("StaticNode only classifies ElementNode");
                 };
                 let static_idx = self.alloc_static_idx(node.span())?;
-                let style_idx = self.push_style_span(class_span)?;
+                let style_idx = self.pool.push_style_span(self.flat, class_span)?;
                 let place_idx = self.push_place(el.tag_span)?;
                 let children = el
                     .children
@@ -377,8 +319,8 @@ pub(crate) fn lower_live_block(
     let static_count = plan.static_count;
     let slot_count = plan.slot_count;
     let ops = builder.ops;
-    let texts = builder.texts;
-    let styles = builder.styles;
+    let texts = builder.pool.texts;
+    let styles = builder.pool.styles;
     let places = builder.places;
     let slot_places = builder.slot_places;
 

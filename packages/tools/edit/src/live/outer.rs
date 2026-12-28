@@ -107,7 +107,7 @@ pub(crate) fn outer_items<'a>(
             && in_mod_scope
             && lex.is_ident(tok, "use")
             && !(tok + 1 < lex.len() && lex.is_punct(tok + 1, b'<'))
-            && !is_pub_preceding(lex, tok)
+            && !crate::structure::is_pub_preceding(lex, 0, tok)
             && let Some(semi) = find_use_semi(lex, tok + 1)
         {
             let span = ByteSpan::new(lex.tokens[tok].start, lex.tokens[semi].end);
@@ -153,33 +153,6 @@ pub(crate) fn outer_items<'a>(
         view_i += 1;
     }
     items
-}
-
-fn is_pub_preceding(lex: &Lex<'_>, use_tok: usize) -> bool {
-    if use_tok == 0 {
-        return false;
-    }
-    if lex.is_ident(use_tok - 1, "pub") {
-        return true;
-    }
-    if lex.is_punct(use_tok - 1, b')') {
-        let mut depth = 1usize;
-        let mut cur = use_tok - 1;
-        while cur > 0 {
-            cur -= 1;
-            match lex.punct_byte(cur) {
-                Some(b')') => depth += 1,
-                Some(b'(') => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return cur > 0 && lex.is_ident(cur - 1, "pub");
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    false
 }
 
 fn find_use_semi(lex: &Lex<'_>, mut cur: usize) -> Option<usize> {

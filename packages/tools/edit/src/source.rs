@@ -277,7 +277,7 @@ impl<'a> Source<'a> {
         };
         let end = last.value().span.end;
         let comma = self.lex.is_punct(self.token_from(end), b',').then(|| self.lex.tokens[self.token_from(end)].end);
-        let line = line_start(src, arg_start(last));
+        let line = crate::structure::line_start(src, arg_start(last));
         let indent = &src[line..arg_start(last)];
         if !indent.trim().is_empty() || line < list.start {
             // The arguments stand in one line.
@@ -348,7 +348,7 @@ impl<'a> Source<'a> {
             // `Card(title: "A") { .. }` is `Card { .. }` again.
             return vec![list.start..list.end];
         }
-        let line = line_start(src, start);
+        let line = crate::structure::line_start(src, start);
         let line_end = src[past_comma..].find('\n').map_or(src.len(), |i| past_comma + i + 1);
         let behind = src[past_comma..line_end].trim();
         if line > list.start && is_blank(line..start) && (behind.is_empty() || behind.starts_with("//")) {
@@ -382,10 +382,6 @@ fn arg_start(arg: &ViewArg) -> usize {
         ViewArg::Positional { value, .. } => value.span.start,
     };
     arg.attrs().first().map_or(own, |a| a.start)
-}
-
-fn line_start(text: &str, offset: usize) -> usize {
-    text[..offset].rfind('\n').map_or(0, |i| i + 1)
 }
 
 pub(crate) fn first_line(code: &str) -> String {
