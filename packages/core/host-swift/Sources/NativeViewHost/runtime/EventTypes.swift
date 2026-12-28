@@ -15,6 +15,7 @@ public struct EventFlags: OptionSet, Hashable, Sendable {
     public static let modMask = EventFlags(rawValue: 0x1F)
     public static let capture = EventFlags(rawValue: nvEventFlagCapture)
     public static let composing = EventFlags(rawValue: nvEventFlagComposing)
+    public static let inTextInput = EventFlags(rawValue: nvEventFlagInTextInput)
     public static let noBubble = EventFlags(rawValue: nvEventFlagNoBubble)
     public static let utf8Bytes = EventFlags(rawValue: nvEventFlagUtf8Bytes)
     public static let inlineKeyUtf8 = EventFlags(rawValue: nvEventFlagInlineKeyUtf8)

@@ -379,12 +379,12 @@ fn desktop_session_devtools_protocol_tree_hit_test_and_live_pixel_override() {
     let DevToolsResponse::HitTest(hit) = DevToolsResponse::from_bytes(&hit_bytes).unwrap() else {
         panic!("expected HitTest");
     };
-    assert!(hit.ancestors.contains(&card.node_id));
+    assert!(hit.ancestors.contains(&card.node_id.raw()));
 
     // 3. Live ephemeral SetFieldOverride changes the rendered pixel to #ff0055!
     let (set_bytes, redraw) = session.handle_devtools_request(
         &DevToolsRequest::SetFieldOverride {
-            node_id: card.node_id,
+            node_id: card.node_id.raw(),
             table: "nv.visual".into(),
             field: "background".into(),
             value: WireValue::None,
@@ -400,7 +400,7 @@ fn desktop_session_devtools_protocol_tree_hit_test_and_live_pixel_override() {
 
     // 4. ResetOverrides restores the exact original blue pixel!
     let (reset_bytes, redraw) = session.handle_devtools_request(
-        &DevToolsRequest::ResetOverrides { node_id: Some(card.node_id) }.to_bytes().unwrap(),
+        &DevToolsRequest::ResetOverrides { node_id: Some(card.node_id.raw()) }.to_bytes().unwrap(),
     );
     assert!(redraw);
     assert!(matches!(DevToolsResponse::from_bytes(&reset_bytes).unwrap(), DevToolsResponse::Ack { ok: true, .. }));

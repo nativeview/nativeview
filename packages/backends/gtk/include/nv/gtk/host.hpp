@@ -402,6 +402,8 @@ class NvGtkHost {
                                  gpointer user_data);
   static void on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
                               gpointer user_data);
+  static gboolean on_key_pressed_bubble(GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer user_data);
+  static void on_key_released_bubble(GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer user_data);
   static gboolean on_tick(GtkWidget* widget, GdkFrameClock* clock, gpointer user_data);
   static void on_viewport_realize(GtkWidget* widget, gpointer user_data);
   static void on_viewport_unrealize(GtkWidget* widget, gpointer user_data);
@@ -500,8 +502,17 @@ class NvGtkHost {
   host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;
   bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
+  struct CaptureKeyToken {
+    const GdkEvent* event = nullptr;
+    uint32_t time = 0u;
+    guint keyval = 0u;
+    guint keycode = 0u;
+    GdkModifierType state{};
+    bool pressed = false;
+  };
   GtkEventController* key_controller_ = nullptr;
-  GdkEvent* last_capture_key_event_ = nullptr;
+  GtkEventController* key_bubble_controller_ = nullptr;
+  CaptureKeyToken last_capture_key_{};
   /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
   mutable PangoLayout* measure_layout_ = nullptr;
   GdkDisplay* display_ = nullptr;

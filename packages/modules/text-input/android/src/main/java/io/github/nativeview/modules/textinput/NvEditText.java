@@ -11,9 +11,15 @@ import android.text.Spannable;
 import android.text.Spanned;
 import android.text.TextWatcher;
 import android.text.style.UnderlineSpan;
+import android.view.KeyEvent;
+import android.view.ViewParent;
 import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
 import android.widget.EditText;
 
+import io.github.nativeview.android.NvAndroidViewSurface;
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput.Event;
 
 /**
@@ -34,6 +40,11 @@ final class NvEditText extends EditText {
         void onSelectionChanged(int selStart, int selEnd);
     }
 
+    @FunctionalInterface
+    interface KeyInterceptor {
+        boolean onKeyEvent(KeyEvent event);
+    }
+
     /** Non-visual {@code SPAN_COMPOSING} marker keeping IME composition bounds intact when underlines are omitted. */
     private static final Object COMPOSING_MARKER = new NoCopySpan() {};
 
@@ -43,6 +54,11 @@ final class NvEditText extends EditText {
     private CompositionListener onComposition;
     private SelectionListener onSelectionChange;
     private Runnable onScrollChange;
+    private KeyInterceptor onKeyEvent;
+    private KeyEvent lastKeyRef;
+    private long lastKeyDownTime, lastKeyEventTime;
+    private int lastKeyAction, lastKeyCode, lastKeyRepeat;
+    private boolean hasLastKey, lastKeyConsumed;
     private int batchDepth;
     private int textChangeDepth;
     private boolean pendingCommit;
@@ -128,6 +144,10 @@ final class NvEditText extends EditText {
         this.onScrollChange = onScrollChange;
     }
 
+    void setOnKeyEvent(KeyInterceptor onKeyEvent) {
+        this.onKeyEvent = onKeyEvent;
+    }
+
     void clearPendingCommit() {
         pendingCommit = false;
     }
@@ -163,8 +183,52 @@ final class NvEditText extends EditText {
         onComposition = null;
         onSelectionChange = null;
         onScrollChange = null;
+        onKeyEvent = null;
+        lastKeyRef = null;
+        hasLastKey = false;
         setOnEditorActionListener(null);
         setOnFocusChangeListener(null);
+    }
+
+    private NvAndroidViewSurface findSurface() {
+        for (ViewParent p = getParent(); p != null; p = p.getParent()) {
+            if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
+        }
+        return null;
+    }
+
+    private boolean matchesLastKey(KeyEvent e) {
+        if (!hasLastKey || e == null) return false;
+        return e == lastKeyRef || ((e.getDownTime() != 0L || e.getEventTime() != 0L)
+                && e.getDownTime() == lastKeyDownTime && e.getEventTime() == lastKeyEventTime
+                && e.getAction() == lastKeyAction && e.getKeyCode() == lastKeyCode && e.getRepeatCount() == lastKeyRepeat);
+    }
+
+    private boolean interceptKeyEvent(KeyEvent event) {
+        if (event == null || !isEnabled()) return false;
+        final NvAndroidViewSurface surface = findSurface();
+        if (surface != null) return surface.dispatchTextKey(event, hasActiveComposingSpan(getText()));
+        if (onKeyEvent == null) return false;
+        if (matchesLastKey(event)) return lastKeyConsumed;
+        final boolean prevented = onKeyEvent.onKeyEvent(event);
+        lastKeyRef = event; lastKeyDownTime = event.getDownTime(); lastKeyEventTime = event.getEventTime();
+        lastKeyAction = event.getAction(); lastKeyCode = event.getKeyCode(); lastKeyRepeat = event.getRepeatCount();
+        lastKeyConsumed = prevented; hasLastKey = true;
+        return prevented;
+    }
+
+    @Override public boolean onKeyPreIme(int keyCode, KeyEvent event) { return interceptKeyEvent(event) || super.onKeyPreIme(keyCode, event); }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (interceptKeyEvent(event)) { if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; } return true; }
+        try { return super.dispatchKeyEvent(event); } finally { if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; } }
+    }
+
+    @Override public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        final InputConnection ic = super.onCreateInputConnection(outAttrs);
+        return ic == null ? null : new InputConnectionWrapper(ic, false) {
+            @Override public boolean sendKeyEvent(KeyEvent event) { return interceptKeyEvent(event) || super.sendKeyEvent(event); }
+        };
     }
 
     @Override

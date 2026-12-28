@@ -216,6 +216,23 @@ pub fn nv_probe_close_bridge_check() -> String {
             .dyn_ref::<web_sys::HtmlDialogElement>()
             .ok_or("not a <dialog>")?
             .close();
+        // Settle initial mount/layout (`ResizeObserver`) events on `nested_session` before hiding
+        // the bare popover so Phase 3 proves the popover's target-only `close` alone renders no frame.
+        let pre_nested: Vec<_> = armed.nested_session.backend_mut().with_pending_events(|q| {
+            q.as_validated()
+                .iter()
+                .filter(|ev| ev.is_custom())
+                .map(|ev| (ev.node(), ev.custom_name().to_owned(), ev.bubbles()))
+                .collect()
+        });
+        check(
+            pre_nested.is_empty(),
+            &format!("initial Dialog mount must bridge zero custom events, got {pre_nested:?}"),
+        )?;
+        let _ = armed
+            .nested_session
+            .pump_events()
+            .map_err(|e| format!("nested pre-close pump: {e:?}"))?;
         // Hide the bare `onclose`-less popover inside the reactive `Dialog`.
         nv_probe_hide_popover(&query(
             &armed.nested_host,

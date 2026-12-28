@@ -90,6 +90,11 @@ open class SceneSurface: SceneWriter, @unchecked Sendable {
     /// Handles one dispatched input batch; returns whether the scene changed.
     open func dispatch(_ events: EventBatchReader) -> Bool { false }
 
+    open func dispatchEx(_ events: EventBatchReader) -> (changed: Bool, disposition: UInt32) {
+        let didChange = dispatch(events)
+        return (didChange, UInt32(didChange ? NV_INPUT_DISPOSITION_CONSUMED : NV_INPUT_DISPOSITION_PASS_THROUGH))
+    }
+
     /// Live `scene_acquire` borrows across all threads.
     public var activeBorrowCount: Int {
         withLock { borrows.values.reduce(0) { $0 + $1.count } }

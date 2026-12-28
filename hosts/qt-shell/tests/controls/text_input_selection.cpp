@@ -234,6 +234,123 @@ void test_ime_defers_selection_gen() {
   widget.hide();
 }
 
+void test_key_down_prevent_default_shortcut_override_and_ime() {
+  constexpr uint32_t kLine = 2u, kPlain = 3u;
+  ScriptedApp app;
+  app.w.create(1u);
+  app.w.create(kLine);
+  size_node(app.w, kLine, 200.0f, 32.0f);
+  (void)app.w.set_str(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "abc");
+  subscribe(app.w, kLine, {NV_INTERACTION_EVENT_KEY_DOWN, NV_INTERACTION_EVENT_KEY_UP});
+  subscribe(app.w, kLine, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SUBMIT});
+  app.w.create(kPlain);
+  size_node(app.w, kPlain, 200.0f, 80.0f);
+  app.w.set_bool(kPlain, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_MULTILINE, true);
+  (void)app.w.set_str(kPlain, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "line1");
+  subscribe(app.w, kPlain, {NV_INTERACTION_EVENT_KEY_DOWN, NV_INTERACTION_EVENT_KEY_UP});
+  const uint32_t kids[] = {kLine, kPlain};
+  app.w.set_children(1u, kids);
+  app.on_event = [](ScriptedApp& a, const RecordedEvent& r) {
+    if (r.ev.table == NV_TABLE_TEXT_INPUT_KEY && r.ev.event == NV_TEXT_INPUT_EVENT_CHANGE) {
+      (void)a.w.set_str(r.ev.node, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, r.text);
+    }
+  };
+
+  NvQtWidget widget(QtHostConfig{.width = 240.0f, .height = 160.0f});
+  auto& host = widget.host();
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  spin();
+
+  auto* line = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kLine));
+  auto* plain = dynamic_cast<QPlainTextEdit*>(widget.nativeWidgetForNodeId(kPlain));
+  NV_CHECK(line != nullptr && plain != nullptr);
+  line->setFocus(Qt::OtherFocusReason);
+  spin();
+
+  // Seed undo history on QLineEdit with a normal keystroke first.
+  QKeyEvent type_d(QEvent::KeyPress, Qt::Key_D, Qt::NoModifier, QStringLiteral("d"));
+  QCoreApplication::sendEvent(line, &type_d);
+  NV_CHECK(line->text() == QStringLiteral("abcd"));
+
+  // 1. Prevented Tab, Shift+Tab, Enter, and Ctrl+Z (via ShortcutOverride + KeyPress) suppress Qt defaults
+  //    without double-dispatching KeyDown.
+  app.prevent_default_keys = true;
+  app.events.clear();
+  QKeyEvent tab_ev(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+  QCoreApplication::sendEvent(line, &tab_ev);
+  NV_CHECK(line->hasFocus());
+  QKeyEvent backtab_ev(QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier);
+  QCoreApplication::sendEvent(line, &backtab_ev);
+  NV_CHECK(line->hasFocus());
+  QKeyEvent enter_ev(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QCoreApplication::sendEvent(line, &enter_ev);
+  NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SUBMIT, kLine) == 0u);
+  QKeyEvent undo_override(QEvent::ShortcutOverride, Qt::Key_Z, Qt::ControlModifier);
+  QKeyEvent undo_press(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+  QCoreApplication::sendEvent(line, &undo_override);
+  NV_CHECK(undo_override.isAccepted());
+  QCoreApplication::sendEvent(line, &undo_press);
+  NV_CHECK(line->text() == QStringLiteral("abcd"));  // Undo suppressed!
+  size_t kd_count = 0u;
+  for (const auto& e : app.events) {
+    if (e.ev.table == NV_TABLE_INTERACTION && e.ev.event == NV_INTERACTION_EVENT_KEY_DOWN && e.ev.node == kLine) {
+      ++kd_count;
+      NV_CHECK((e.ev.flags & NV_EVENT_FLAG_IN_TEXT_INPUT) != 0u);
+    }
+  }
+  NV_CHECK(kd_count == 4u);  // Tab + Shift+Tab + Enter + Ctrl+Z (exactly once for ShortcutOverride+KeyPress)
+
+  // 2. Shift+Tab (`ShortcutOverride(Key_Tab)` -> `KeyPress(Key_Backtab)`) and auto-repeat
+  //    `ShortcutOverride` deduplicate to exactly 1 KeyDown each.
+  app.events.clear();
+  QKeyEvent st_ov(QEvent::ShortcutOverride, Qt::Key_Tab, Qt::ShiftModifier);
+  QKeyEvent st_kp(QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier);
+  QCoreApplication::sendEvent(line, &st_ov);
+  QCoreApplication::sendEvent(line, &st_kp);
+  NV_CHECK(line->hasFocus());
+  QKeyEvent rep_ov1(QEvent::ShortcutOverride, Qt::Key_Z, Qt::ControlModifier, QString(), true);
+  QKeyEvent rep_ov2(QEvent::ShortcutOverride, Qt::Key_Z, Qt::ControlModifier, QString(), true);
+  QKeyEvent rep_kp(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier, QString(), true);
+  QCoreApplication::sendEvent(line, &rep_ov1);
+  QCoreApplication::sendEvent(line, &rep_ov2);
+  QCoreApplication::sendEvent(line, &rep_kp);
+  size_t dedup_kd = 0u;
+  for (const auto& e : app.events) {
+    if (e.ev.table == NV_TABLE_INTERACTION && e.ev.event == NV_INTERACTION_EVENT_KEY_DOWN && e.ev.node == kLine) ++dedup_kd;
+  }
+  NV_CHECK(dedup_kd == 2u);
+
+  // 3. Multiline QPlainTextEdit prevented Enter suppresses newline insertion.
+  plain->setFocus(Qt::OtherFocusReason);
+  spin();
+  QKeyEvent ml_enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QCoreApplication::sendEvent(plain, &ml_enter);
+  NV_CHECK(plain->toPlainText() == QStringLiteral("line1"));
+
+  // 4. Stale prevented ShortcutOverride(Return) is cleared by inputMethodEvent so active IME
+  //    composition NEVER swallows Return even when prevent_default_keys is true.
+  line->setFocus(Qt::OtherFocusReason);
+  spin();
+  QKeyEvent stale_ret_ov(QEvent::ShortcutOverride, Qt::Key_Return, Qt::NoModifier);
+  QCoreApplication::sendEvent(line, &stale_ret_ov);
+  ime(line, QStringLiteral("ni"));
+  app.events.clear();
+  QKeyEvent comp_key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QCoreApplication::sendEvent(line, &comp_key);
+  const auto* comp_kd = app.last(NV_INTERACTION_EVENT_KEY_DOWN);
+  NV_CHECK(comp_kd != nullptr && (comp_kd->ev.flags & NV_EVENT_FLAG_COMPOSING) != 0u);
+  ime(line, QString(), QStringLiteral("x"));
+
+  // 5. Unprevented Enter emits Submit and unprevented Ctrl+Z runs Qt Undo.
+  app.prevent_default_keys = false;
+  QKeyEvent norm_enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+  QCoreApplication::sendEvent(line, &norm_enter);
+  NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SUBMIT, kLine) == 1u);
+  widget.hide();
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -243,5 +360,6 @@ void nv_test_qt_text_input_selection() {
   test_plain_edit_max_length_truncation_reports_change_first();
   test_rejected_edit_with_selection_gen_and_programmatic_write();
   test_ime_defers_selection_gen();
+  test_key_down_prevent_default_shortcut_override_and_ime();
 #endif
 }

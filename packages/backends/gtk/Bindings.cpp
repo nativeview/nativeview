@@ -595,4 +595,24 @@ bool NvGtkHost::handle_paste_shortcut(uint32_t flags) {
   return true;
 }
 
+bool NvGtkHost::dispatch_native_text_key(uint32_t node_id, bool pressed, guint keyval, guint keycode,
+                                         GdkModifierType state, bool composing, GdkEvent* current_event) {
+  if (current_event != nullptr && last_capture_key_.event == current_event &&
+      last_capture_key_.time == gdk_event_get_time(current_event) && last_capture_key_.keyval == keyval &&
+      last_capture_key_.keycode == keycode && last_capture_key_.state == state && last_capture_key_.pressed == pressed) {
+    last_capture_key_ = {};
+    return false;
+  }
+  last_capture_key_ = {};
+  const gtk_internal::MappedKey mapped = gtk_internal::map_gdk_key(keyval, keycode, state);
+  if (mapped.key.empty()) return false;
+  const NvInteractionEvent kind = pressed ? NV_INTERACTION_EVENT_KEY_DOWN : NV_INTERACTION_EVENT_KEY_UP;
+  const uint32_t flags = mapped.flags | NV_EVENT_FLAG_IN_TEXT_INPUT | (composing ? NV_EVENT_FLAG_COMPOSING : 0u);
+  const uint32_t target = find_key_target(node_id, kind);
+  if (target == 0u) return false;
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  (void)dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
+  return pressed && !composing && host::key_default_prevented(disp);
+}
+
 }  // namespace nv::gtk

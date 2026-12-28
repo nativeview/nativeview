@@ -85,6 +85,11 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
   g_signal_connect(key_controller_, "key-pressed", host::to_gcallback(&NvGtkHost::on_key_pressed), this);
   g_signal_connect(key_controller_, "key-released", host::to_gcallback(&NvGtkHost::on_key_released), this);
   gtk_widget_add_controller(overlay_wrapper_, key_controller_);
+  key_bubble_controller_ = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(key_bubble_controller_, GTK_PHASE_BUBBLE);
+  g_signal_connect(key_bubble_controller_, "key-pressed", host::to_gcallback(&NvGtkHost::on_key_pressed_bubble), this);
+  g_signal_connect(key_bubble_controller_, "key-released", host::to_gcallback(&NvGtkHost::on_key_released_bubble), this);
+  gtk_widget_add_controller(overlay_wrapper_, key_bubble_controller_);
   install_top_layer_press();
 
   css_provider_ = gtk_css_provider_new();
@@ -143,6 +148,11 @@ NvGtkHost::~NvGtkHost() {
     g_signal_handlers_disconnect_by_data(key_controller_, this);
     gtk_widget_remove_controller(overlay_wrapper_, key_controller_);
     key_controller_ = nullptr;
+  }
+  if (key_bubble_controller_ != nullptr) {
+    g_signal_handlers_disconnect_by_data(key_bubble_controller_, this);
+    gtk_widget_remove_controller(overlay_wrapper_, key_bubble_controller_);
+    key_bubble_controller_ = nullptr;
   }
   g_signal_handlers_disconnect_by_data(press_gesture_, this);
   gtk_widget_remove_controller(overlay_wrapper_, press_gesture_);

@@ -63,12 +63,17 @@ public final class SceneRuntime: @unchecked Sendable {
         return shared.surface(forId: UInt32(truncatingIfNeeded: UInt(bitPattern: handle)))
     }
 
+    /// Validates `batch` and hands it to its surface; returns `(changed, disposition)`.
+    private static func dispatchEx(_ handle: UnsafeMutableRawPointer?, _ batch: NvEventBatch) -> (Bool, UInt32) {
+        guard let surface = surface(handle), let events = try? EventBatchReader.validate(batch: batch) else {
+            return (false, UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH))
+        }
+        return surface.dispatchEx(events)
+    }
+
     /// Validates `batch` and hands it to its surface; returns whether the scene changed.
     private static func dispatch(_ handle: UnsafeMutableRawPointer?, _ batch: NvEventBatch) -> Bool {
-        guard let surface = surface(handle), let events = try? EventBatchReader.validate(batch: batch) else {
-            return false
-        }
-        return surface.dispatch(events)
+        dispatchEx(handle, batch).0
     }
 
     /// `resource_payload` for `surfaceId`, as a session calls it (`withOut: false` passes a null out slice).
@@ -167,9 +172,9 @@ public final class SceneRuntime: @unchecked Sendable {
             return 0
         }
         a.dispatch_events_ex = { handle, batch, changed, disposition in
-            let didChange = SceneRuntime.dispatch(handle, batch)
+            let (didChange, disp) = SceneRuntime.dispatchEx(handle, batch)
             changed?.pointee = didChange ? 1 : 0
-            disposition?.pointee = UInt32(didChange ? NV_INPUT_DISPOSITION_CONSUMED : NV_INPUT_DISPOSITION_PASS_THROUGH)
+            disposition?.pointee = disp
             return 0
         }
         a.tick_ex = { _, _, _, outOutcome in

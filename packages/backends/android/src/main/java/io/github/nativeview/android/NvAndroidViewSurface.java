@@ -77,7 +77,10 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private EmittedEventListener emittedEventListener;
     private Runnable onIntrinsicSizeInvalidated;
     private KeyEvent activeActivityKeyEvent;
-    private KeyEvent activeSurfaceKeyEvent;
+    private KeyEvent lastKeyRef;
+    private long lastKeyDownTime, lastKeyEventTime;
+    private int lastKeyAction, lastKeyCode, lastKeyRepeat;
+    private boolean hasLastKey, lastKeyConsumed;
     private boolean forwardingUnhandledCloseKey;
     private int emittedDispatchDepth;
     private float density;
@@ -312,29 +315,41 @@ public final class NvAndroidViewSurface extends FrameLayout {
     NvSceneRenderer renderer() { return renderer; }
     NvTextMeasurer textMeasurer() { return textMeasurer; }
 
-    /**
-     * Handles close-request keys ({@code Back} / {@code Escape}) and forwards plain W3C key events
-     * to the focused node. Called automatically by {@link #dispatchKeyEvent}, and directly by
-     * hosting Activities that want surface-wide key routing before window focus is established.
-     */
+    private boolean matchesLastKey(KeyEvent e) {
+        return hasLastKey && e != null && (e == lastKeyRef || ((e.getDownTime() != 0L || e.getEventTime() != 0L)
+                && e.getDownTime() == lastKeyDownTime && e.getEventTime() == lastKeyEventTime
+                && e.getAction() == lastKeyAction && e.getKeyCode() == lastKeyCode && e.getRepeatCount() == lastKeyRepeat));
+    }
+    private void recordLastKey(KeyEvent e, boolean consumed) {
+        lastKeyRef = e; lastKeyDownTime = e.getDownTime(); lastKeyEventTime = e.getEventTime();
+        lastKeyAction = e.getAction(); lastKeyCode = e.getKeyCode(); lastKeyRepeat = e.getRepeatCount();
+        lastKeyConsumed = consumed; hasLastKey = true;
+    }
+    public boolean dispatchTextKey(KeyEvent event, boolean composing) { return !destroyed && event != null && handleKeyEventCore(event, true, composing); }
     public boolean handleKeyEvent(KeyEvent event) {
         if (destroyed || event == null) return false;
-        final int code = event.getKeyCode();
-        if (NvBackCloseRequest.isCloseKey(code)) return back.onCloseKey(event, renderer.closeTarget(), modifiers(event));
-        final int action = event.getAction();
+        final View focused = findFocus();
+        final boolean inText = focused instanceof EditText, composing = inText && ((EditText) focused).getText() != null && BaseInputConnection.getComposingSpanStart(((EditText) focused).getText()) >= 0;
+        return handleKeyEventCore(event, inText, composing);
+    }
+    private boolean handleKeyEventCore(KeyEvent event, boolean inText, boolean composing) {
+        if (matchesLastKey(event)) return lastKeyConsumed;
+        final int code = event.getKeyCode(), action = event.getAction();
+        if (NvBackCloseRequest.isCloseKey(code)) {
+            final boolean handled = back.onCloseKey(event, renderer.closeTarget(), modifiers(event));
+            recordLastKey(event, handled); return handled;
+        }
+        boolean consumed = false;
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
-            final View focused = findFocus();
-            final boolean inText = focused instanceof EditText;
-            final boolean composing = inText && ((EditText) focused).getText() != null && BaseInputConnection.getComposingSpanStart(((EditText) focused).getText()) >= 0;
             final int flags = modifiers(event) | (inText ? NvAbi.EVENT_FLAG_IN_TEXT_INPUT : 0) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
             final int disp = sendKeyDisposition(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), flags);
             if (destroyed) return false;
-            if (action == KeyEvent.ACTION_DOWN && !composing && (disp & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) return true;
-            if (composing) return false;
-            if (action == KeyEvent.ACTION_DOWN && NvControlViews.isPasteKey(code, event.isCtrlPressed(), event.isAltPressed(), event.isMetaPressed()) && dispatchClipboardPaste(flags)) return true;
+            if (action == KeyEvent.ACTION_DOWN && !composing && (disp & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) consumed = true;
+            else if (!composing && action == KeyEvent.ACTION_DOWN && NvControlViews.isPasteKey(code, event.isCtrlPressed(), event.isAltPressed(), event.isMetaPressed()) && dispatchClipboardPaste(flags)) consumed = true;
         }
-        if (action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) return handleTabFocus(event.isShiftPressed());
-        return false;
+        if (!consumed && !composing && action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) consumed = handleTabFocus(event.isShiftPressed());
+        recordLastKey(event, consumed);
+        return consumed;
     }
 
     private boolean handleTabFocus(boolean reverse) {
@@ -352,23 +367,26 @@ public final class NvAndroidViewSurface extends FrameLayout {
     /** Routes an Activity-level {@code dispatchKeyEvent} without duplicating {@link #dispatchKeyEvent} / {@link #handleBackPressed}. */
     public boolean dispatchActivityKeyEvent(KeyEvent event, BooleanSupplier superDispatch) {
         if (event == null) return superDispatch.getAsBoolean();
-        if (handleKeyEvent(event)) return true;
+        if (handleKeyEvent(event)) { if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; } return true; }
         final KeyEvent prev = activeActivityKeyEvent; final boolean prevBack = forwardingUnhandledCloseKey;
         activeActivityKeyEvent = event; forwardingUnhandledCloseKey = NvBackCloseRequest.isCloseKey(event.getKeyCode());
-        try { return superDispatch.getAsBoolean(); } finally { activeActivityKeyEvent = prev; forwardingUnhandledCloseKey = prevBack; }
+        try { return superDispatch.getAsBoolean(); } finally {
+            if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; }
+            activeActivityKeyEvent = prev; forwardingUnhandledCloseKey = prevBack;
+        }
     }
 
     /** Forwards a direct {@code Activity.onBackPressed()} call; returns {@code true} when consumed. */
     public boolean handleBackPressed() { return !destroyed && !forwardingUnhandledCloseKey && back.onBackPressed(renderer.closeTarget()); }
 
-    /** Returns {@code true} while {@link #dispatchKeyEvent} is forwarding {@code event} after {@link #handleKeyEvent}. */
-    public boolean isDispatchingKeyEvent(KeyEvent event) { return event != null && event == activeSurfaceKeyEvent; }
-
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event != null && event != activeActivityKeyEvent && handleKeyEvent(event)) return true;
-        final KeyEvent prev = activeSurfaceKeyEvent; activeSurfaceKeyEvent = event;
-        try { return super.dispatchKeyEvent(event); } finally { activeSurfaceKeyEvent = prev; }
+        if (event != null && event != activeActivityKeyEvent && handleKeyEvent(event)) {
+            if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; }
+            return true;
+        }
+        try { return super.dispatchKeyEvent(event); }
+        finally { if (matchesLastKey(event)) { hasLastKey = false; lastKeyRef = null; } }
     }
 
     private static int clampMeasurePx(double px) {
@@ -562,42 +580,26 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (listener != null) listener.run();
     }
 
+    private boolean finishRawTouch(int raw, MotionEvent ev, boolean childHandled) {
+        try {
+            if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
+                final MotionEvent c = MotionEvent.obtain(ev); c.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(c); c.recycle(); return true;
+            }
+            return raw == NvOverlayLayer.RAW_SWALLOW || childHandled;
+        } finally { if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow()); }
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (!destroyed && ev.getActionMasked() == MotionEvent.ACTION_MOVE && renderer.canDeferRawMoveToNativeScroll()) {
             renderer.beginNativeScrollProbe();
             final boolean childHandled = super.dispatchTouchEvent(ev);
-            if (renderer.consumeNativeScrollClaimed(ev)) {
-                renderer.finishRawTouchDispatch(isAttachedToWindow());
-                return childHandled;
-            }
-            final int raw = renderer.dispatchRawTouch(ev);
-            try {
-                if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
-                    final MotionEvent c = MotionEvent.obtain(ev);
-                    c.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(c);
-                    c.recycle();
-                    return true;
-                }
-                return raw == NvOverlayLayer.RAW_SWALLOW || childHandled;
-            } finally {
-                if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow());
-            }
+            if (renderer.consumeNativeScrollClaimed(ev)) { renderer.finishRawTouchDispatch(isAttachedToWindow()); return childHandled; }
+            return finishRawTouch(renderer.dispatchRawTouch(ev), ev, childHandled);
         }
         final int raw = destroyed ? 0 : renderer.dispatchRawTouch(ev);
-        try {
-            if (raw == NvOverlayLayer.RAW_CANCEL_CHILDREN) {
-                final MotionEvent c = MotionEvent.obtain(ev);
-                c.setAction(MotionEvent.ACTION_CANCEL);
-                super.dispatchTouchEvent(c);
-                c.recycle();
-                return true;
-            }
-            return raw == NvOverlayLayer.RAW_SWALLOW || super.dispatchTouchEvent(ev);
-        } finally {
-            if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow());
-        }
+        return finishRawTouch(raw, ev, raw != NvOverlayLayer.RAW_SWALLOW && raw != NvOverlayLayer.RAW_CANCEL_CHILDREN && super.dispatchTouchEvent(ev));
     }
 
     @Override

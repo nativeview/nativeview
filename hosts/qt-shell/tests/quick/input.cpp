@@ -515,6 +515,49 @@ void test_text_inputs_keys_ime_and_focus() {
   (void)q.grab();
   NV_CHECK(item.sceneGraphStats().textRasterizations == text_rasters);
   NV_CHECK(nv::text_input_qt::quick_paint_count_for_node(item, kEcho) >= paints_before + 1u);
+
+  // KeyDown::prevent_default parity on Qt Quick: suppresses Tab, Shift+Tab, Enter (Submit &
+  // multiline newline), Ctrl+Z, and typing while never swallowing active IME composition.
+  subscribe(w, kEcho, {NV_INTERACTION_EVENT_KEY_DOWN});
+  subscribe(w, kNotes, {NV_INTERACTION_EVENT_KEY_DOWN});
+  flush(item.host());
+  q.click(q.center(kEcho));
+  NV_CHECK(item.focusedNodeId() == kEcho);
+  const QString echo_before = item.nodeText(kEcho);
+  app.prevent_default_keys = true;
+  app.events.clear();
+  q.key(Qt::Key_Tab);
+  NV_CHECK(item.focusedNodeId() == kEcho);
+  q.key(Qt::Key_Backtab);
+  NV_CHECK(item.focusedNodeId() == kEcho);
+  q.key(Qt::Key_Return, QStringLiteral("\r"));
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SUBMIT, kEcho) == 0u);
+  q.key(Qt::Key_Z, QString(), Qt::ControlModifier);
+  q.type(QStringLiteral("q"));
+  NV_CHECK(item.nodeText(kEcho) == echo_before);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_KEY_DOWN, kEcho) == 5u);
+  NV_CHECK((app.last(NV_INTERACTION_EVENT_KEY_DOWN)->ev.flags & NV_EVENT_FLAG_IN_TEXT_INPUT) != 0u);
+  // Active IME composition never swallows keys even when prevent_default_keys is true.
+  QInputMethodEvent comp_pre(QStringLiteral("ka"), {});
+  QCoreApplication::sendEvent(&item, &comp_pre);
+  QKeyEvent comp_ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+  comp_ret.setAccepted(false);
+  QCoreApplication::sendEvent(&item, &comp_ret);
+  NV_CHECK(!comp_ret.isAccepted());
+  NV_CHECK((app.last(NV_INTERACTION_EVENT_KEY_DOWN)->ev.flags & NV_EVENT_FLAG_COMPOSING) != 0u);
+  QInputMethodEvent comp_end;
+  comp_end.setCommitString(QStringLiteral("か"));
+  QCoreApplication::sendEvent(&item, &comp_end);
+  NV_CHECK(item.nodeText(kEcho) == echo_before + QStringLiteral("か"));
+  // Multiline prevented Enter suppresses newline insertion.
+  q.click(q.center(kNotes));
+  const QString notes_before = item.nodeText(kNotes);
+  q.key(Qt::Key_Return, QStringLiteral("\r"));
+  NV_CHECK(item.nodeText(kNotes) == notes_before);
+  // Unprevented Tab traverses focus normally.
+  app.prevent_default_keys = false;
+  q.key(Qt::Key_Tab);
+  NV_CHECK(item.focusedNodeId() == kSecret);
 #endif
 }
 

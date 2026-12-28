@@ -4,6 +4,8 @@
 #include "../helpers.hpp"
 #include "nv_host_modules.generated.h"
 
+#include <gdk/gdkkeysyms.h>
+#include <nv/text_input/gtk/component.hpp>
 #include <nv/text_input/spans.hpp>
 #include <nv/text_input/state.hpp>
 
@@ -292,6 +294,75 @@ void test_multiline_text_view_tags_emoji_selection_and_cleanup() {
   NV_CHECK(inspect_char(7).count == 0);
 }
 
+void test_key_down_prevent_default_and_ime_composing() {
+  constexpr uint32_t kEntry = 2u, kNext = 3u;
+  ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kEntry);
+  (void)w.set_str(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "hello");
+  w.set_events(kEntry, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_EVENTS_WORD,
+               NV_INTERACTION_EVENT_SET_KEY_DOWN | NV_INTERACTION_EVENT_SET_KEY_UP);
+  w.set_events(kEntry, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_EVENTS_WORD,
+               NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_SUBMIT |
+                   NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
+  w.create(kNext);
+  w.set_bool(kNext, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+  const uint32_t kids[] = {kEntry, kNext};
+  w.set_children(1u, kids);
+
+  NvGtkHost host;
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(host.set_focused_node(kEntry));
+
+  // 1. Prevented Tab / Shift+Tab / Enter / Ctrl+Z return TRUE and keep focus + avoid submit.
+  app.prevent_default_keys = true;
+  NV_CHECK(host.handle_gdk_key(true, GDK_KEY_Tab, 0u, static_cast<GdkModifierType>(0)));
+  NV_CHECK(host.focused_node_id() == kEntry);
+  NV_CHECK(host.handle_gdk_key(true, GDK_KEY_ISO_Left_Tab, 0u, GDK_SHIFT_MASK));
+  NV_CHECK(host.focused_node_id() == kEntry);
+  NV_CHECK(host.handle_gdk_key(true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0)));
+  NV_CHECK(host.handle_gdk_key(true, GDK_KEY_z, 0u, GDK_CONTROL_MASK));
+  const auto* last_kd = app.last(NV_INTERACTION_EVENT_KEY_DOWN);
+  NV_CHECK(last_kd != nullptr && last_kd->key() == "z" &&
+           (last_kd->ev.flags & (NV_EVENT_FLAG_IN_TEXT_INPUT | NV_EVENT_FLAG_MOD_CTRL)) ==
+               (NV_EVENT_FLAG_IN_TEXT_INPUT | NV_EVENT_FLAG_MOD_CTRL));
+  // Direct widget capture controller also honors prevent_default and passes IN_TEXT_INPUT.
+  NV_CHECK(host.dispatch_native_text_key(kEntry, true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0), false, nullptr));
+  NV_CHECK(!host.dispatch_native_text_key(kEntry, false, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0), false, nullptr));
+
+  // 2. While IME composition is active, keys are NEVER swallowed even when prevent_default is set.
+  GtkIMContext* im = nv::text_input_gtk::im_context_for_node(host, kEntry);
+  NV_CHECK(im != nullptr);
+  g_signal_emit_by_name(im, "preedit-start");
+  NV_CHECK(host.is_composing_node(kEntry));
+  NV_CHECK(!host.handle_gdk_key(true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0)));
+  NV_CHECK(!host.dispatch_native_text_key(kEntry, true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0), true, nullptr));
+  g_signal_emit_by_name(im, "commit", "a");
+  NV_CHECK(!host.is_composing_node(kEntry));
+
+  // 3. Unprevented keys return FALSE for text editing and allow Tab traversal.
+  app.prevent_default_keys = false;
+  NV_CHECK(!host.handle_gdk_key(true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0)));
+  NV_CHECK(!host.dispatch_native_text_key(kEntry, true, GDK_KEY_z, 0u, GDK_CONTROL_MASK, false, nullptr));
+  NV_CHECK(host.handle_gdk_key(true, GDK_KEY_Tab, 0u, static_cast<GdkModifierType>(0)));
+  NV_CHECK(host.focused_node_id() == kNext);
+
+  // 4. Disabled ancestor subtree suppresses key dispatch for focused child entry.
+  NV_CHECK(host.set_focused_node(kEntry));
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  app.events.clear();
+  app.prevent_default_keys = true;
+  NV_CHECK(!host.dispatch_native_text_key(kEntry, true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0), false, nullptr));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_KEY_DOWN) == 0u);
+  w.set_bool(1u, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  NV_CHECK(host.dispatch_native_text_key(kEntry, true, GDK_KEY_Return, 0u, static_cast<GdkModifierType>(0), false, nullptr));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_KEY_DOWN) == 1u);
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -300,5 +371,6 @@ void nv_test_gtk_text_input_spans() {
 #if NV_MOD_TEXT_INPUT
   test_single_line_entry_spans_clamping_selection_and_password();
   test_multiline_text_view_tags_emoji_selection_and_cleanup();
+  test_key_down_prevent_default_and_ime_composing();
 #endif
 }

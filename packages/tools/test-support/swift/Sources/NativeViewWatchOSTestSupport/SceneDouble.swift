@@ -122,6 +122,7 @@ public final class NvSwiftUISceneDouble: SceneSurface, @unchecked Sendable {
     public static var api: UnsafePointer<NvRuntimeApi> { SceneRuntime.api }
 
     public var dispatchedBatches: [[BatchEvent]] = []
+    public var nextDispatchDisposition: UInt32?
 
     public func reset() {
         clearNodes()
@@ -130,6 +131,7 @@ public final class NvSwiftUISceneDouble: SceneSurface, @unchecked Sendable {
         frameId = 1
         sceneEpoch = 1
         dispatchedBatches = []
+        nextDispatchDisposition = nil
     }
 
     override public func needsPublish(_ current: PublishedScene) -> Bool { true }
@@ -139,6 +141,12 @@ public final class NvSwiftUISceneDouble: SceneSurface, @unchecked Sendable {
     override public func dispatch(_ reader: EventBatchReader) -> Bool {
         dispatchedBatches.append(Array(EventBatchBuilder.copy(from: reader).events))
         return false
+    }
+
+    override public func dispatchEx(_ reader: EventBatchReader) -> (changed: Bool, disposition: UInt32) {
+        let changed = dispatch(reader)
+        let disp = nextDispatchDisposition ?? UInt32(changed ? NV_INPUT_DISPOSITION_CONSUMED : NV_INPUT_DISPOSITION_PASS_THROUGH)
+        return (changed, disp)
     }
 
     public func makeController(

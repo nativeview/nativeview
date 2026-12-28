@@ -128,4 +128,74 @@ final class NativeViewTextInputWatchOSTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testKeyDownPreventDefaultSubmitAndImeComposing() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 100))
+        let input = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 180, height: 40))
+        d.setChildren(root, [input])
+        let registry = NvSwiftUIComponentRegistry(overlays: [NvTextInputOverlayComponent()])
+        let controller = try d.makeController(surfaceId: 71, components: registry)
+        controller.store.sync()
+
+        // 1. Prevented Enter suppresses NV_TEXT_INPUT_EVENT_SUBMIT and dispatches KeyDown with IN_TEXT_INPUT.
+        d.nextDispatchDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT)
+        XCTAssertTrue(
+            NvWatchTextInputKeyHandler.handleSubmit(controller: controller, nodeId: input, value: "draft", disabled: false)
+        )
+        XCTAssertEqual(d.dispatchedBatches.count, 1)
+        let enterEv = try XCTUnwrap(d.dispatchedBatches.first?.first)
+        XCTAssertEqual(enterEv.record.interaction, .keyDown)
+        XCTAssertEqual(enterEv.key, "Enter")
+        XCTAssertTrue(enterEv.record.flags.contains(.inTextInput))
+
+        // 2. Prevented Tab, Shift+Tab, and Cmd+Z return true (suppress OS default); KeyUp never swallows.
+        XCTAssertTrue(NvWatchTextInputKeyHandler.handleKey(controller: controller, nodeId: input, down: true, key: "Tab", code: "Tab"))
+        XCTAssertTrue(NvWatchTextInputKeyHandler.handleKey(controller: controller, nodeId: input, down: true, key: "Tab", code: "Tab", flags: .modShift))
+        XCTAssertTrue(NvWatchTextInputKeyHandler.handleKey(controller: controller, nodeId: input, down: true, key: "z", code: "KeyZ", flags: .modMeta))
+        XCTAssertFalse(NvWatchTextInputKeyHandler.handleKey(controller: controller, nodeId: input, down: false, key: "z", code: "KeyZ", flags: .modMeta))
+
+        // 3. Active IME composing NEVER swallows even when runtime returns CONSUMED_PREVENT_DEFAULT.
+        XCTAssertFalse(
+            NvWatchTextInputKeyHandler.handleKey(
+                controller: controller, nodeId: input, down: true, key: "Enter", code: "Enter", composing: true
+            )
+        )
+        let compEv = try XCTUnwrap(d.dispatchedBatches.last?.first)
+        XCTAssertTrue(compEv.record.flags.contains(.composing))
+        XCTAssertTrue(compEv.record.flags.contains(.inTextInput))
+
+        // 4. Unprevented Enter emits KeyDown followed by NV_TEXT_INPUT_EVENT_SUBMIT.
+        d.nextDispatchDisposition = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+        d.dispatchedBatches.removeAll()
+        XCTAssertFalse(
+            NvWatchTextInputKeyHandler.handleSubmit(controller: controller, nodeId: input, value: "hello", disabled: false)
+        )
+        XCTAssertEqual(d.dispatchedBatches.count, 2)
+        XCTAssertEqual(d.dispatchedBatches[0].first?.record.interaction, .keyDown)
+        XCTAssertEqual(d.dispatchedBatches[1].first?.record.table, NvTextInputTables.TextInput.key)
+        XCTAssertEqual(d.dispatchedBatches[1].first?.record.event, NvTextInputTables.TextInput.Event.submit.rawValue)
+        XCTAssertEqual(d.dispatchedBatches[1].first?.text, "hello")
+
+        // 5. Hardware Return (.onKeyPress -> .onSubmit) dispatches KeyDown("Enter") ONCE + 1 Submit,
+        //    and W3C code maps printable characters properly ("z" -> "KeyZ", "5" -> "Digit5", " " -> "Space").
+        XCTAssertEqual(NvWatchTextInputKeyHandler.w3cCode(forKey: "z"), "KeyZ")
+        XCTAssertEqual(NvWatchTextInputKeyHandler.w3cCode(forKey: "5"), "Digit5")
+        XCTAssertEqual(NvWatchTextInputKeyHandler.w3cCode(forKey: " "), "Space")
+        XCTAssertEqual(NvWatchTextInputKeyHandler.w3cCode(forKey: "Enter"), "Enter")
+        XCTAssertEqual(NvWatchTextInputKeyHandler.w3cCode(forKey: "e\u{0301}"), "e\u{0301}")
+        d.dispatchedBatches.removeAll()
+        XCTAssertFalse(
+            NvWatchTextInputKeyHandler.handleKey(controller: controller, nodeId: input, down: true, key: "Enter")
+        )
+        XCTAssertFalse(
+            NvWatchTextInputKeyHandler.handleSubmit(
+                controller: controller, nodeId: input, value: "once", disabled: false, alreadyDispatchedKeyDown: true
+            )
+        )
+        XCTAssertEqual(d.dispatchedBatches.count, 2)
+        XCTAssertEqual(d.dispatchedBatches[0].first?.record.interaction, .keyDown)
+        XCTAssertEqual(d.dispatchedBatches[0].first?.key, "Enter")
+        XCTAssertEqual(d.dispatchedBatches[1].first?.record.event, NvTextInputTables.TextInput.Event.submit.rawValue)
+    }
 }

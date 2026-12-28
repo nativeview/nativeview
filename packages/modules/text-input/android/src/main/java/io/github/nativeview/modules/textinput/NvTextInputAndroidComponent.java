@@ -13,13 +13,17 @@ import android.widget.EditText;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvSceneRenderer;
+import io.github.nativeview.host.AndroidKeys;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.KeySend;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.Utf8;
+import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy;
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput;
 
@@ -40,39 +44,16 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final float[] insets = new float[4];
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
+    private final KeySend keySend = new KeySend();
+    private final int[] keyDisp = new int[1];
     private int reconcileDepth;
 
-    @Override
-    public Key64 tableKey() {
-        return TextInput.KEY;
-    }
-
-    @Override
-    public boolean watchesTypography() {
-        return true;
-    }
-
-    @Override
-    public void onReconcileStart() {
-        reconcileDepth++;
-    }
-
-    @Override
-    public void onReconcileEnd() {
-        if (reconcileDepth > 0) reconcileDepth--;
-    }
-
-    @Override
-    public boolean focus(View view) {
-        return view != null && view.requestFocus();
-    }
-
-    @Override
-    public boolean blur(View view) {
-        if (view == null) return false;
-        view.clearFocus();
-        return true;
-    }
+    @Override public Key64 tableKey() { return TextInput.KEY; }
+    @Override public boolean watchesTypography() { return true; }
+    @Override public void onReconcileStart() { reconcileDepth++; }
+    @Override public void onReconcileEnd() { if (reconcileDepth > 0) reconcileDepth--; }
+    @Override public boolean focus(View view) { return view != null && view.requestFocus(); }
+    @Override public boolean blur(View view) { if (view == null) return false; view.clearFocus(); return true; }
 
     @Override
     public View mount(
@@ -158,6 +139,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 else r.blur(nodeId, nowUs());
             });
         });
+        edit.setOnKeyEvent(ev -> handleKeyEvent(nodeId, state, ev));
 
         applyRow(state, nodeId, scene, table, host, density, true);
         return edit;
@@ -252,37 +234,19 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
 
         final String placeholder = scene.text(table, row, TextInput.PLACEHOLDER);
         final CharSequence hint = edit.getHint();
-        if (!placeholder.contentEquals(hint == null ? "" : hint)) {
-            edit.setHint(placeholder.isEmpty() ? null : placeholder);
-        }
-
-        final boolean secure = table.bool(row, TextInput.SECURE);
-        final boolean multiline = table.bool(row, TextInput.MULTILINE);
-        final int kind = table.u32(row, TextInput.INPUT_KIND);
-        final int mode = table.u32(row, TextInput.INPUT_MODE);
+        if (!placeholder.contentEquals(hint == null ? "" : hint)) edit.setHint(placeholder.isEmpty() ? null : placeholder);
+        final boolean secure = table.bool(row, TextInput.SECURE), multiline = table.bool(row, TextInput.MULTILINE);
+        final int kind = table.u32(row, TextInput.INPUT_KIND), mode = table.u32(row, TextInput.INPUT_MODE);
         final int autofill = table.u32Or(row, TextInput.AUTOFILL, -1);
         final int type = NvTextInputHints.inputType(secure, multiline, kind, mode, autofill);
         final boolean readOnly = table.bool(row, TextInput.READ_ONLY);
         if (st.inputType != type || st.readOnly != readOnly) {
-            quietly(() -> {
-                edit.setInputType(type);
-                if (readOnly) edit.setKeyListener(null);
-            });
-            st.inputType = type;
-            st.readOnly = readOnly;
+            quietly(() -> { edit.setInputType(type); if (readOnly) edit.setKeyListener(null); });
+            st.inputType = type; st.readOnly = readOnly;
         }
-
         final int ime = NvTextInputHints.imeOptions(multiline, kind, mode, secure);
-        if (st.imeOptions != ime) {
-            edit.setImeOptions(ime);
-            st.imeOptions = ime;
-        }
-
-        if (st.autofillHint != autofill) {
-            NvTextInputHints.applyAutofillHints(edit, autofill);
-            st.autofillHint = autofill;
-        }
-
+        if (st.imeOptions != ime) { edit.setImeOptions(ime); st.imeOptions = ime; }
+        if (st.autofillHint != autofill) { NvTextInputHints.applyAutofillHints(edit, autofill); st.autofillHint = autofill; }
         final int maxLen = table.u32(row, TextInput.MAX_LENGTH);
         if (st.maxLength != maxLen) {
             edit.setFilters(maxLen > 0 ? new InputFilter[] { new NvEditText.GraphemeLengthFilter(maxLen) } : NO_FILTERS);
@@ -530,20 +494,32 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final int status = st.host.send(r -> r.tableEvent(
                 TextInput.KEY, TextInput.Event.SELECTION_RECT, nodeId, nowUs(), 0,
                 p0, p1, p2, p3, p4, p5, null));
-        if (status == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK) {
+        if (status == NvRuntimeAbi.STATUS_OK) {
             if (queryGen != 0) st.selectionRect.ackQuery(queryGen);
         } else if (queryGen == 0) {
             st.selectionRect.onUnsubscribed();
         }
     }
 
+    private boolean handleKeyEvent(int nodeId, NodeState st, KeyEvent ev) {
+        if (reconcileDepth != 0 || st.host == null || !st.edit.isEnabled()) return false;
+        final int action = ev.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
+        final int code = ev.getKeyCode();
+        final boolean down = action == KeyEvent.ACTION_DOWN, composing = NvEditText.hasActiveComposingSpan(st.edit.getText());
+        final int flags = NvAbi.EVENT_FLAG_IN_TEXT_INPUT | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0)
+                | (ev.isMetaPressed() ? NvAbi.EVENT_FLAG_MOD_META : 0) | (ev.isCtrlPressed() ? NvAbi.EVENT_FLAG_MOD_CTRL : 0)
+                | (ev.isAltPressed() ? NvAbi.EVENT_FLAG_MOD_ALT : 0) | (ev.isShiftPressed() ? NvAbi.EVENT_FLAG_MOD_SHIFT : 0)
+                | (ev.getRepeatCount() > 0 ? NvAbi.EVENT_FLAG_MOD_REPEAT : 0);
+        keyDisp[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        keySend.sendEx(st.host, down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP,
+                nodeId, nowUs(), AndroidKeys.key(code, ev.getUnicodeChar()), AndroidKeys.code(code), flags, code, keyDisp);
+        return down && !composing && (keyDisp[0] & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
+    }
+
     private void quietly(Runnable change) {
         reconcileDepth++;
-        try {
-            change.run();
-        } finally {
-            reconcileDepth--;
-        }
+        try { change.run(); } finally { reconcileDepth--; }
     }
 
     private static int compositionListenerBit(int eventId) {

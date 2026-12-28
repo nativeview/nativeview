@@ -47,6 +47,7 @@ class NvTextInputAndroidComponentTest {
         val rings = ArrayList<EventRingReader>()
         var synchronous = false
         var answer: (() -> Unit)? = null
+        var disposition: Int = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
 
         override fun send(writer: FrameHost.EventWriter): Int {
             val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
@@ -54,6 +55,12 @@ class NvTextInputAndroidComponentTest {
             rings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
             answer?.invoke()
             return 0
+        }
+
+        override fun sendEx(writer: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+            val st = send(writer)
+            if (outDisposition != null && outDisposition.isNotEmpty()) outDisposition[0] = disposition
+            return st
         }
 
         override fun dispatchesSynchronously(): Boolean = synchronous
@@ -561,5 +568,72 @@ class NvTextInputAndroidComponentTest {
             "secure field disables personalized IME learning",
             (edit.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0,
         )
+    }
+
+    @Test
+    fun keyDownPreventDefaultInterceptsTabEnterCtrlZAndRespectsImeComposing() {
+        val s = scene(1, value = "hello")
+        apply(s)
+        val edit = edit(s)
+        val prevent = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+        val pass = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+
+        // 1. Prevented Tab, Shift+Tab, Enter, and Ctrl+Z are consumed before EditText default handling.
+        host.disposition = prevent
+        val tabDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        assertTrue("prevented Tab consumed by dispatchKeyEvent", edit.dispatchKeyEvent(tabDown))
+        val shiftTab = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON)
+        assertTrue("prevented Shift+Tab consumed", edit.dispatchKeyEvent(shiftTab))
+        val enterDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertTrue("prevented Enter consumed without Submit", edit.dispatchKeyEvent(enterDown))
+        assertEquals("prevented Enter must not emit Submit", 0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) })
+        val ctrlZ = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON)
+        assertTrue("prevented Ctrl+Z consumed", edit.dispatchKeyEvent(ctrlZ))
+        val keyDowns = host.rings.filter { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) }
+        assertEquals(4, keyDowns.size)
+        assertTrue("IN_TEXT_INPUT flag set", (keyDowns.last().flags(0) and NvAbi.EVENT_FLAG_IN_TEXT_INPUT) != 0)
+        assertTrue("MOD_CTRL flag set", (keyDowns.last().flags(0) and NvAbi.EVENT_FLAG_MOD_CTRL) != 0)
+        assertEquals("hello", edit.text.toString())
+
+        // 2. Soft IME InputConnection.sendKeyEvent and onKeyPreIme also respect prevent_default without double-dispatch.
+        val ic = edit.onCreateInputConnection(EditorInfo())
+        assertNotNull(ic)
+        val icEnter = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertTrue("prevented InputConnection Enter consumed", ic!!.sendKeyEvent(icEnter))
+        assertEquals(5, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) })
+        val preImeTab = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)
+        assertTrue("prevented onKeyPreIme Tab consumed", edit.onKeyPreIme(KeyEvent.KEYCODE_TAB, preImeTab))
+        assertEquals(6, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) })
+
+        // 3. KeyUp is never swallowed even if disposition is CONSUMED_PREVENT_DEFAULT.
+        val enterUp = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+        edit.dispatchKeyEvent(enterUp)
+        assertEquals(1, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_UP) })
+
+        // 4. Active IME composition span NEVER swallows keys even when disposition is CONSUMED_PREVENT_DEFAULT.
+        assertTrue(ic.setComposingText("ni", 1))
+        val composingEnter = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        val preImeSwallowed = edit.onKeyPreIme(KeyEvent.KEYCODE_ENTER, composingEnter)
+        assertFalse("composing onKeyPreIme must never swallow key", preImeSwallowed)
+        // Dispatching the same event afterwards must NOT double-dispatch KeyDown.
+        val kdBefore = host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) }
+        edit.dispatchKeyEvent(composingEnter)
+        assertEquals("no double-dispatch after onKeyPreIme", kdBefore, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) })
+        val compKd = host.rings.last { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) }
+        assertTrue("EVENT_FLAG_COMPOSING set while composing", (compKd.flags(0) and NvAbi.EVENT_FLAG_COMPOSING) != 0)
+        assertTrue(ic.finishComposingText())
+
+        // 5. Unprevented Enter submits normally via EditText's OnEditorActionListener.
+        host.disposition = pass
+        val submitsBefore = host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) }
+        val normalEnter = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        edit.dispatchKeyEvent(normalEnter)
+        assertEquals("unprevented Enter emits Submit", submitsBefore + 1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) })
+
+        // 6. Late IME InputConnection.sendKeyEvent on a disabled EditText must NOT dispatch KeyDown.
+        edit.isEnabled = false
+        val kdBeforeDisabled = host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) }
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        assertEquals(kdBeforeDisabled, host.rings.count { it.isEvent(NvTables.Interaction.KEY, NvAbi.INTERACTION_EVENT_KEY_DOWN) })
     }
 }

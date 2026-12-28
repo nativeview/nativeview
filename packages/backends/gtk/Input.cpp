@@ -312,23 +312,24 @@ bool NvGtkHost::step_tab_focus(bool reverse) {
 }
 
 uint32_t NvGtkHost::find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept {
-  const auto wants_kind = [kind](const GtkNodeView* v) {
-    return v != nullptr && !v->sem.disabled &&
+  const auto wants_kind = [this, kind](const GtkNodeView* v) {
+    return v != nullptr && !is_subtree_disabled(v) &&
            (kind == NV_INTERACTION_EVENT_KEY_DOWN ? v->wants_key_down : v->wants_key_up);
   };
   if (start_id != 0u) {
     auto& tree = const_cast<host::RetainedTree<Adapter>&>(tree_);
     if (GtkNodeView* const* found = tree.find(start_id); found != nullptr && *found != nullptr) {
+      if (is_subtree_disabled(*found)) return 0u;
       int depth = 0;
       for (const GtkNodeView* v = *found; v != nullptr && depth < 512; v = logical_parent_of(v), ++depth) {
         if (wants_kind(v)) return v->id;
         if (tree_.top_layer().find(v->id) != nullptr) break;
       }
-      if (!(*found)->sem.disabled) return (*found)->id;
-      return 0u;
+      return (*found)->id;
     }
-    return start_id;
+    return root_disabled_ ? 0u : start_id;
   }
+  if (root_disabled_) return 0u;
   uint32_t fallback = 0u;
   const_cast<host::RetainedTree<Adapter>&>(tree_).for_each_view([&](GtkNodeView* v) {
     if (fallback == 0u && wants_kind(v)) fallback = v->id;
@@ -395,7 +396,7 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
 
   // Re-fetch `focused` because `KeyDown` may have mutated or destroyed views.
   focused = find_view(focused_node_id_);
-  if (focused == nullptr || focused->sem.disabled) return listener_owned || dispatched;
+  if (focused == nullptr || is_subtree_disabled(focused)) return listener_owned || dispatched;
 
   const bool captures_text = focused->captures_text_keys ||
       (focused->kind == WidgetKind::NativeComponent && components_.captures_text_keys(focused->primary_slot, focused->widget));
@@ -405,19 +406,23 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   return !captures_text && (listener_owned || dispatched);
 }
 
-gboolean NvGtkHost::on_key_pressed(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
-                                    gpointer user_data) {
+gboolean NvGtkHost::on_key_pressed(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
   auto* host = static_cast<NvGtkHost*>(user_data);
-  host->last_capture_key_event_ = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
-  return host->handle_gdk_key(true, keyval, keycode, state) ? TRUE : FALSE;
+  const auto alive = host->alive_;
+  GdkEvent* ev = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
+  host->last_capture_key_ = {ev, ev != nullptr ? gdk_event_get_time(ev) : 0u, keyval, keycode, state, true};
+  const bool handled = host->handle_gdk_key(true, keyval, keycode, state);
+  if (handled && alive->load(std::memory_order_acquire)) host->last_capture_key_ = {};
+  return handled ? TRUE : FALSE;
 }
-
-void NvGtkHost::on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state,
-                                 gpointer user_data) {
+void NvGtkHost::on_key_released(GtkEventControllerKey* ctrl, guint keyval, guint keycode, GdkModifierType state, gpointer user_data) {
   auto* host = static_cast<NvGtkHost*>(user_data);
-  host->last_capture_key_event_ = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
+  GdkEvent* ev = ctrl != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(ctrl)) : nullptr;
+  host->last_capture_key_ = {ev, ev != nullptr ? gdk_event_get_time(ev) : 0u, keyval, keycode, state, false};
   (void)host->handle_gdk_key(false, keyval, keycode, state);
 }
+gboolean NvGtkHost::on_key_pressed_bubble(GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer u) { static_cast<NvGtkHost*>(u)->last_capture_key_ = {}; return FALSE; }
+void NvGtkHost::on_key_released_bubble(GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer u) { static_cast<NvGtkHost*>(u)->last_capture_key_ = {}; }
 
 // --- Input dispatch ----------------------------------------------------------------------------
 

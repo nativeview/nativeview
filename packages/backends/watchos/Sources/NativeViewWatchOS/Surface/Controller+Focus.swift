@@ -151,4 +151,34 @@ extension NvSurfaceController {
         let dir = UInt8(reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT)
         return traverseFocus(direction: dir, flags: flags)
     }
+
+    /// Dispatches a `KeyDown` / `KeyUp` event for a native text control via `session.dispatchEx`,
+    /// returning `true` iff `down && !composing` and the runtime returned
+    /// `NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT`.
+    @discardableResult
+    public func dispatchKeyPreventDefault(
+        nodeId: UInt32,
+        down: Bool,
+        key: String,
+        code: String = "",
+        flags: EventFlags = [],
+        keyCode: UInt32 = 0,
+        composing: Bool = false
+    ) -> Bool {
+        var batch = EventBatchBuilder()
+        swap(&batch, &inboundBatch)
+        batch.clear()
+        let effectiveFlags = flags.union(.inTextInput).union(composing ? .composing : [])
+        batch.pushKey(
+            surface: surfaceId, node: nodeId, timestamp: EventRecord.nowUs(),
+            event: down ? .keyDown : .keyUp, key: key, code: code,
+            flags: effectiveFlags, keyCode: keyCode
+        )
+        let res = try? batch.withRawBatch { try session.dispatchEx($0) }
+        batch.clear()
+        if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
+        pump()
+        guard down, !composing, let disp = res?.disposition else { return false }
+        return (disp & UInt32(NV_INPUT_DISPOSITION_MASK)) == UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT)
+    }
 }
