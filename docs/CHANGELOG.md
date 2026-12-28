@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Soft Page Changes: Only Where the Next Page Needs No Script, and the Place Is Kept
+
+- **`packages/backends/web/js/soft_nav.js`**: A page that is swapped in never runs its scripts, so an island page reached by a click stayed without its program, and declarative shadow roots were lost. A change is now soft only when the next page has no such roots and each of its scripts already runs and is marked as one that serves every page (`data-nv-persist` for a script of the application); anything else is a normal load. Without that mark, pages with a script of their own no longer change softly.
+- **Scroll position**: The browser restores it again after a reload and on the way back from a real load. Between soft changes the script does, per history entry, also for several steps at once and while the next page still loads.
+- `packages/backends/web/js/soft_nav.test.mjs` checks 14 ways through such pages in Chrome.
+
+---
+
 ## Wave 6C — Native Accessibility Parity, macOS Popover Fade, Apple `BoxShape`, Android Light Bars & Vertical Slider Layout
 
 - **Cross-platform `aria-keyshortcuts` & WAI-ARIA AccName 1.2 parity (`host-java`, `host-cxx`, `accessibility`, `apple`, `watchos`, `android`, `compose`, `gtk`, `qt`, `flutter`)**: forwarded `Accessibility::KEY_SHORTCUTS` into every native accessibility adapter (AppKit `accessibilityHelp` / UIKit & watchOS `accessibilityHint`, Android Views API 26+ `setHintText` + `nv.aria.keyshortcuts` extras preserving native widget placeholder hints, Compose `NvKeyShortcutsSemanticsKey` + `stateDescription`, GTK4 `GTK_ACCESSIBLE_PROPERTY_KEY_SHORTCUTS`, Qt 6 Widgets & Quick `QAccessible::Accelerator` + shared `press_action_key_bindings`, Windows UIA `WinA11yBridge`, and Flutter `SemanticsConfiguration.hint`); defeated `role="presentation"` on `aria-keyshortcuts` and global ARIA conflicts across all hosts; wired `SceneAccName` with zero-alloc `ThreadLocal<SceneAccName.Scratch>` and `supportsNameFromContent` Step 2F gating across Android Views and Compose; and fixed W3C AccName 1.2 §2B `aria-labelledby` precedence over `aria-label` plus zero-alloc incremental `baked_labelledby_nodes` refresh in AccessKit (`50/50` Rust + `CountingAlloc`, `11,743` `host-java`, `162/162` Android, Compose, `14/14` Flutter, `102/102` watchOS, GTK4, Qt 6 Widgets+Quick, macOS, Windows MinGW).
