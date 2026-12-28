@@ -154,44 +154,47 @@ fn sync_picker_listeners(inner: &Rc<RefCell<SharedOverlay>>) {
     });
 }
 
+type CloseCallbacks = (Option<Rc<dyn Fn()>>, Option<(Rc<dyn Fn(InspectorFlags)>, InspectorFlags)>);
+
+fn close_from_overlay(st: &mut SharedOverlay) -> CloseCallbacks {
+    st.flags.set(InspectorFlags::NONE);
+    st.teardown_dom();
+    (st.on_close.clone(), st.on_flags_change.clone().map(|cb| (cb, InspectorFlags::NONE)))
+}
+
 fn attach_session_guards(inner: &Rc<RefCell<SharedOverlay>>) {
-    let Some((doc, win)) = owner_doc_and_win(&inner.borrow().mount_root) else {
-        return;
-    };
+    let Some((doc, win)) = owner_doc_and_win(&inner.borrow().mount_root) else { return };
     let inner_esc = Rc::clone(inner);
     let escape_cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
-        if ev.key() != "Escape" || ev.repeat() || ev.is_composing() {
-            return;
-        }
-        let detached = {
+        if ev.key() != "Escape" || ev.repeat() || ev.is_composing() { return; }
+        let outcome = {
             let Ok(mut st) = inner_esc.try_borrow_mut() else { return };
             let cur = st.flags.get();
             if cur.contains(InspectorFlags::PICKER_MODE) {
-                ev.prevent_default();
-                ev.stop_propagation();
                 let next = cur.without(InspectorFlags::PICKER_MODE);
                 st.flags.set(next);
                 st.hovered_el = None;
                 st.refresh_box_model();
                 st.refresh_hud();
-                Some((next, st.on_flags_change.clone()))
+                Some((true, None, st.on_flags_change.clone().map(|cb| (cb, next))))
             } else if st.pinned_el.is_some() {
-                ev.prevent_default();
-                ev.stop_propagation();
                 st.pinned_el = None;
                 st.hovered_el = None;
                 st.hide_box_model();
-                None
+                Some((false, None, None))
+            } else if cur.is_enabled() {
+                let (close_cb, flags_cb) = close_from_overlay(&mut st);
+                Some((false, close_cb, flags_cb))
             } else {
                 None
             }
         };
-        if let Some((next, on_flags_change)) = detached {
-            inner_esc.borrow_mut().detach_picker();
-            if let Some(cb) = on_flags_change {
-                cb(next);
-            }
-        }
+        let Some((detach_picker, close_cb, flags_cb)) = outcome else { return };
+        ev.prevent_default();
+        ev.stop_propagation();
+        if detach_picker { inner_esc.borrow_mut().detach_picker(); }
+        if let Some((cb, next)) = flags_cb { cb(next); }
+        if let Some(cb) = close_cb { cb(); }
     });
 
     let inner_pos = Rc::clone(inner);
@@ -403,14 +406,7 @@ impl WebInspectorOverlay {
                 let mut st = inner_hud.borrow_mut();
                 let cur = st.flags.get();
                 if flag_name == "close" {
-                    st.flags.set(InspectorFlags::NONE);
-                    st.teardown_dom();
-                    (
-                        st.on_close.clone(),
-                        st.on_flags_change
-                            .clone()
-                            .map(|cb| (cb, InspectorFlags::NONE)),
-                    )
+                    close_from_overlay(&mut st)
                 } else {
                     let next = match flag_name.as_str() {
                         "box" => cur.toggle(InspectorFlags::BOX_MODEL),
