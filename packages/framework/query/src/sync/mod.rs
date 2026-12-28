@@ -37,8 +37,8 @@ use crate::engine::{
 };
 use crate::hydrate::{decode_hydration_entries, dehydrate_slot_ok_in_state, HydratedPayload};
 use crate::slab::{
-    pack_invalidation_version, QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED,
-    FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
+    pack_invalidation_version, DeferredDrops, QuerySlotId, FLAG_HAS_DATA, FLAG_HAS_ERROR,
+    FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 pub use crate::state::RemoteClearCallback;
 use crate::state::{CacheState, WakeCallback};
@@ -267,13 +267,14 @@ fn remove_slot_locked(
     encoded_args: &[u8],
     now_i64: i64,
     waiters_out: &mut Vec<core::task::Waker>,
+    drops_out: &mut DeferredDrops,
 ) -> (bool, Option<WakeCallback>) {
     let Some(slot) = s.lookup_slot(proc_id, key_hash, encoded_args) else {
         return (false, None);
     };
     let idx = slot.index();
     if s.metas[idx].subscriber_count == 0 {
-        s.evict_slot(slot, waiters_out);
+        s.evict_slot(slot, waiters_out, drops_out);
         (true, None)
     } else {
         s.clear_stream_pending(
@@ -290,15 +291,16 @@ fn remove_slot_locked(
         meta.invalidated_epoch = s.wildcard_epoch;
 
         let payload = &mut s.payloads[idx];
+        payload.bump_committed_rev();
         payload.invalidated_at_ms = payload.invalidated_at_ms.max(now_i64);
         waiters_out.append(&mut payload.in_flight_waiters);
         payload.raw_response = None;
         payload.raw_body_hash = 0;
         payload.raw_error = None;
-        payload.committed = None;
-        payload.committed_error = None;
-        payload.effective_optimistic = None;
-        payload.optimistic_layers.clear();
+        drops_out.push_value(payload.committed.take());
+        drops_out.push_value(payload.committed_error.take());
+        drops_out.push_value(payload.effective_optimistic.take());
+        drops_out.layers.append(&mut payload.optimistic_layers);
         let wake = s.mark_dirty(slot);
         (true, wake)
     }
@@ -413,12 +415,21 @@ impl<T, C> QueryClient<T, C> {
     fn apply_remote_remove_slot(&self, proc_id: ProcId, encoded_args: &[u8]) -> bool {
         let key_hash = query_key_hash(proc_id, encoded_args);
         let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-        let (removed, wake, waiters) = self.inner.state.with(|s| {
+        let (removed, wake, waiters, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
-            let (removed, wake) =
-                remove_slot_locked(s, proc_id, key_hash, encoded_args, now_i64, &mut waiters);
-            (removed, wake, waiters)
+            let mut drops = DeferredDrops::default();
+            let (removed, wake) = remove_slot_locked(
+                s,
+                proc_id,
+                key_hash,
+                encoded_args,
+                now_i64,
+                &mut waiters,
+                &mut drops,
+            );
+            (removed, wake, waiters, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
         removed
     }
@@ -435,9 +446,10 @@ impl<T, C> QueryClient<T, C> {
         }
 
         let entries = decode_hydration_entries(nv0q_bytes)?;
-        let (applied, wake, waiters, tag_cb) = self.inner.state.with(|s| {
+        let (applied, wake, waiters, tag_cb, drops) = self.inner.state.with(|s| {
             let mut applied = 0usize;
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let mut wake_cb: Option<WakeCallback> = None;
             let mut interest_changed = false;
 
@@ -484,7 +496,7 @@ impl<T, C> QueryClient<T, C> {
                         continue;
                     }
                     let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                    s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                    s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                     s.insert_slot(
                         entry.proc_id,
                         "",
@@ -522,12 +534,13 @@ impl<T, C> QueryClient<T, C> {
                 }
                 waiters.append(&mut payload.in_flight_waiters);
                 payload.raw_error = None;
-                payload.committed_error = None;
-                payload.effective_optimistic = None;
+                payload.bump_committed_rev();
+                drops.push_value(payload.committed_error.take());
+                drops.push_value(payload.effective_optimistic.take());
                 if !same_bytes {
                     payload.raw_response = Some(raw_body);
                     payload.raw_body_hash = body_hash;
-                    payload.committed = None;
+                    drops.push_value(payload.committed.take());
                 }
                 payload.record_commit(pack_invalidation_version(s.wildcard_epoch, meta.fetch_gen));
                 wake_cb = s.mark_dirty(slot);
@@ -537,8 +550,9 @@ impl<T, C> QueryClient<T, C> {
             let tag_cb = interest_changed
                 .then(|| s.tag_interest_cb.clone())
                 .flatten();
-            (applied, wake_cb, waiters, tag_cb)
+            (applied, wake_cb, waiters, tag_cb, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
         if let Some(cb) = tag_cb {
             cb();
@@ -577,13 +591,22 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let encoded_args = encode_args::<P, C>(&self.inner.codec, args)?;
         let key_hash = query_key_hash(P::ID, &encoded_args);
         let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-        let (removed, wake, waiters, sync_cb) = self.inner.state.with(|s| {
+        let (removed, wake, waiters, sync_cb, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
-            let (removed, wake) =
-                remove_slot_locked(s, P::ID, key_hash, &encoded_args, now_i64, &mut waiters);
+            let mut drops = DeferredDrops::default();
+            let (removed, wake) = remove_slot_locked(
+                s,
+                P::ID,
+                key_hash,
+                &encoded_args,
+                now_i64,
+                &mut waiters,
+                &mut drops,
+            );
             let sync_cb = s.sync_cb.clone();
-            (removed, wake, waiters, sync_cb)
+            (removed, wake, waiters, sync_cb, drops)
         });
+        drop(drops);
         run_side_effects(wake, waiters);
         if let Some(cb) = sync_cb {
             cb(

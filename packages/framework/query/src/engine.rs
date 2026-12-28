@@ -12,10 +12,10 @@ use core::sync::atomic::AtomicU64;
 use core::task::Waker;
 
 use crate::invalidation::apply_subscribe_options;
-use crate::optimistic::{prepare_recompute_job, settle_layers_up_to};
+use crate::optimistic::{prepare_recompute_job_collecting, settle_layers_up_to};
 use crate::slab::{
-    pack_invalidation_version, rpc_status_from_u8, QueryMeta, QueryPayload, QuerySlotId,
-    RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
+    pack_invalidation_version, rpc_status_from_u8, DeferredDrops, QueryMeta, QueryPayload,
+    QuerySlotId, RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IN_DIRTY_QUEUE,
     FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 use crate::state::CacheState;
@@ -236,8 +236,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let mut sink = TagSink::new();
         P::tags(args, &mut sink);
 
-        let (handle, waiters, tag_cb) = self.inner.state.with(|s| {
+        let (handle, waiters, tag_cb, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let mut interest_changed = false;
             let handle = if let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) {
                 let idx = slot.index();
@@ -252,7 +253,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 }
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                 let h = s.insert_slot(
                     P::ID,
                     P::NAME,
@@ -275,8 +276,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let tag_cb = interest_changed
                 .then(|| s.tag_interest_cb.clone())
                 .flatten();
-            (handle, waiters, tag_cb)
+            (handle, waiters, tag_cb, drops)
         });
+        drop(drops);
         run_side_effects(None, waiters);
         if let Some(cb) = tag_cb {
             cb();
@@ -348,46 +350,53 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 raw: raw_bytes,
                 expected_hash,
             }) => {
-                let decoded: Result<P::Output, CodecError> =
-                    self.inner.codec.decode_bounded(&raw_bytes);
-                let job = self.inner.state.with(|s| {
+                let mut decoded: Option<Result<P::Output, CodecError>> =
+                    Some(self.inner.codec.decode_bounded(&raw_bytes));
+                let (job, drops) = self.inner.state.with(|s| {
+                    let mut drops = DeferredDrops::default();
                     if !s.is_live(handle) {
-                        return None;
+                        return (None, drops);
                     }
                     let idx = handle.slot.index();
                     if s.metas[idx].proc_id != P::ID {
-                        return None;
+                        return (None, drops);
                     }
-                    match decoded {
-                        Ok(val) => {
-                            let payload = &mut s.payloads[idx];
-                            if payload.committed.is_none() && payload.raw_body_hash == expected_hash
-                            {
+                    let payload = &mut s.payloads[idx];
+                    if payload.committed.is_none() && payload.raw_body_hash == expected_hash {
+                        match decoded.take() {
+                            Some(Ok(val)) => {
                                 payload.committed = Some(into_shared_any(val));
                                 s.metas[idx].flags |= FLAG_HAS_DATA;
-                                return prepare_recompute_job(
+                                let job = prepare_recompute_job_collecting(
                                     handle.slot,
                                     &mut s.metas[idx],
                                     &mut s.payloads[idx],
+                                    &mut drops.values,
                                 );
+                                return (job, drops);
                             }
-                        }
-                        Err(err) => {
-                            let payload = &mut s.payloads[idx];
-                            if payload.committed.is_none() && payload.raw_body_hash == expected_hash
-                            {
+                            Some(Err(err)) => {
                                 payload.raw_response = None;
-                                payload.committed_error =
-                                    Some(into_shared_any(RpcError::<P::Error>::Codec(err)));
+                                payload.bump_committed_rev();
+                                drops.push_value(
+                                    payload
+                                        .committed_error
+                                        .replace(into_shared_any(RpcError::<P::Error>::Codec(err))),
+                                );
                                 s.metas[idx].flags |= FLAG_HAS_ERROR;
                                 s.metas[idx].flags &= !FLAG_HAS_DATA;
                             }
+                            None => {}
                         }
                     }
-                    None
+                    (None, drops)
                 });
-                if let Some(job) = job {
-                    let _ = self.recompute_jobs_outside_lock(vec![job]);
+                drop(decoded);
+                drop(drops);
+                if let Some(job) = job
+                    && let Some(wake) = self.recompute_jobs_outside_lock(vec![job])
+                {
+                    wake();
                 }
                 self.read_locked_snapshot::<P>(handle, now_ms, grace)
             }
@@ -406,6 +415,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         (RpcError::Protocol { status, message }, false)
                     }
                 };
+                let mut rpc_err = Some(rpc_err);
                 self.inner.state.with(|s| {
                     if !s.is_live(handle) {
                         return;
@@ -416,13 +426,16 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     }
                     let payload = &mut s.payloads[idx];
                     if payload.committed_error.is_none() && payload.completed_seq == expected_seq {
-                        payload.committed_error = Some(into_shared_any(rpc_err));
+                        if let Some(err) = rpc_err.take() {
+                            payload.committed_error = Some(into_shared_any(err));
+                        }
                         s.metas[idx].flags |= FLAG_HAS_ERROR;
                         if clear_raw {
                             payload.raw_error = None;
                         }
                     }
                 });
+                drop(rpc_err);
                 self.read_locked_snapshot::<P>(handle, now_ms, grace)
             }
         }
@@ -492,8 +505,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let mut sink = TagSink::new();
         P::tags(args, &mut sink);
 
-        let (handle, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
+        let (handle, wake, waiters, job, sync_payload, drops) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
             let handle = if let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) {
                 let idx = slot.index();
                 s.payloads[idx].proc_name = P::NAME;
@@ -503,7 +517,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 }
             } else {
                 let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                 s.insert_slot(
                     P::ID,
                     P::NAME,
@@ -532,15 +546,22 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             payload.raw_response = Some(raw_body);
             payload.raw_body_hash = raw_hash;
             payload.raw_error = None;
-            payload.committed = Some(into_shared_any(value));
-            payload.committed_error = None;
+            payload.bump_committed_rev();
+            drops.push_value(payload.committed.replace(into_shared_any(value)));
+            drops.push_value(payload.committed_error.take());
             payload.record_commit(pack_invalidation_version(s.wildcard_epoch, new_fetch_gen));
-            settle_layers_up_to(payload, new_fetch_gen);
-            let job = prepare_recompute_job(handle.slot, &mut s.metas[idx], &mut s.payloads[idx]);
+            settle_layers_up_to(payload, new_fetch_gen, &mut drops.layers);
+            let job = prepare_recompute_job_collecting(
+                handle.slot,
+                &mut s.metas[idx],
+                &mut s.payloads[idx],
+                &mut drops.values,
+            );
             let wake = s.mark_dirty(handle.slot);
             let sync_payload = crate::sync::prepare_slot_sync_emit(s, handle.slot, now_ms);
-            (handle, wake, waiters, job, sync_payload)
+            (handle, wake, waiters, job, sync_payload, drops)
         });
+        drop(drops);
         let recompute_wake = job.and_then(|j| self.recompute_jobs_outside_lock(vec![j]));
         run_side_effects(recompute_wake.or(wake), waiters);
         if let Some((cb, emit)) = sync_payload {

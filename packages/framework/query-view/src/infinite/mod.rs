@@ -79,19 +79,23 @@ where
         let enabled_prop = enabled.into_prop();
         let base_enabled = options.query_options.enabled;
         let initial_enabled = base_enabled && untrack(|| enabled_prop.get());
-        let handle = use_infinite_query_with(
+        create_infinite_query_inner(
             options.enabled(initial_enabled),
             item_key,
             make_args,
             extract_page,
-        );
-        if enabled_prop.is_reactive() {
-            create_effect(move || {
-                let next = base_enabled && enabled_prop.get();
-                untrack(|| handle.set_enabled(next));
-            });
-        }
-        handle
+            |handle| {
+                // Register the reactive `enabled` sync effect BEFORE the internal clear/fetch
+                // driver effect in the same scope so `creation_order` guarantees `enabled` flips
+                // `false` before the driver evaluates `clear_trigger` in `FlushMode::Manual` waves.
+                if enabled_prop.is_reactive() {
+                    create_effect(move || {
+                        let next = base_enabled && enabled_prop.get();
+                        untrack(|| handle.set_enabled(next));
+                    });
+                }
+            },
+        )
     }
 
     fn track(&self) {
@@ -358,6 +362,22 @@ where
     C: Clone + PartialEq + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    create_infinite_query_inner(options, item_key, make_args, extract_page, |_| {})
+}
+
+fn create_infinite_query_inner<P, Item, C>(
+    options: InfiniteQueryOptions<C>,
+    item_key: Option<fn(&Item) -> u64>,
+    make_args: impl Fn(Option<C>) -> P::Args + 'static,
+    extract_page: impl Fn(&P::Output) -> InfinitePage<Item, C> + 'static,
+    before_driver: impl FnOnce(UseInfiniteQuery<P, Item, C>),
+) -> UseInfiniteQuery<P, Item, C>
+where
+    P: Procedure<Effect = Query> + 'static,
+    Item: 'static,
+    C: Clone + PartialEq + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
     let bridge = consume_bridge();
     let owner_scope = current_scope_id();
     let trigger = Trigger::new();
@@ -410,6 +430,32 @@ where
         prev_task: None,
         refetch_task: None,
     });
+
+    on_cleanup(move || {
+        if let Ok((bridge, tasks, retained, was_enabled, trig)) = state.try_write(|st| {
+            st.store.cancel_in_flight();
+            let retained: Vec<RetainedSlot<C>> = core::mem::take(&mut st.retained);
+            (
+                st.bridge.clone(),
+                st.take_all_tasks(),
+                retained,
+                st.enabled,
+                st.trigger,
+            )
+        }) {
+            for task in tasks {
+                task.cancel();
+            }
+            release_retained_slots(&bridge, retained, was_enabled);
+            trig.dispose();
+        }
+    });
+
+    let handle = UseInfiniteQuery {
+        state,
+        _marker: PhantomData,
+    };
+    before_driver(handle);
 
     if bridge.client().mode() == QueryMode::Client {
         create_effect(move || {
@@ -523,30 +569,6 @@ where
         });
     }
 
-    on_cleanup(move || {
-        if let Ok((bridge, tasks, retained, was_enabled, trig)) = state.try_write(|st| {
-            st.store.cancel_in_flight();
-            let retained: Vec<RetainedSlot<C>> = core::mem::take(&mut st.retained);
-            (
-                st.bridge.clone(),
-                st.take_all_tasks(),
-                retained,
-                st.enabled,
-                st.trigger,
-            )
-        }) {
-            for task in tasks {
-                task.cancel();
-            }
-            release_retained_slots(&bridge, retained, was_enabled);
-            trig.dispose();
-        }
-    });
-
-    let handle = UseInfiniteQuery {
-        state,
-        _marker: PhantomData,
-    };
     if bridge.client().mode() == QueryMode::Client && initial_enabled {
         handle.fetch_next_page();
     }

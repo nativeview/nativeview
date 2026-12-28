@@ -4,14 +4,14 @@
 use nativeview_rpc::{CallReply, MaybeSend, MaybeSync, RpcCodec, RpcError, Tag64, Transport};
 
 use crate::engine::{query_key_hash, run_side_effects, QueryClient};
-use crate::slab::{QuerySlotId, FLAG_SUBSCRIBED_ALL};
+use crate::slab::{DeferredDrops, QuerySlotId, FLAG_SUBSCRIBED_ALL};
 use crate::state::WakeCallback;
-use crate::types::{MutationId, QueryHandle, SharedAny};
+use crate::types::{MutationId, QueryHandle};
 
 use super::action::OptimisticAction;
 use super::layer::{
     apply_layer_to_slot, mark_mutation_settling, prepare_recompute_job_collecting,
-    remove_mutation_layers, OptimisticLayer,
+    remove_mutation_layers,
 };
 use super::tx::{OptimisticHandle, OptimisticTx, PendingPatchOp};
 
@@ -46,18 +46,20 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let mut touched = Vec::new();
             let mut wake_cb: Option<WakeCallback> = None;
             let mut waiters = Vec::new();
-            let mut drops: Vec<SharedAny> = Vec::new();
+            let mut drops = DeferredDrops::default();
             let mut interest_changed = false;
 
-            for op in tx.ops {
+            // Borrow `&tx.ops` so `tx` (and every `make_layer` closure / captured payload) drops
+            // strictly outside `CacheLock`.
+            for op in &tx.ops {
                 match op {
                     PendingPatchOp::ExactKey {
                         proc_id,
                         encoded_args,
                         make_layer,
                     } => {
-                        let key_hash = query_key_hash(proc_id, &encoded_args);
-                        if let Some(slot) = s.lookup_slot(proc_id, key_hash, &encoded_args) {
+                        let key_hash = query_key_hash(*proc_id, encoded_args);
+                        if let Some(slot) = s.lookup_slot(*proc_id, key_hash, encoded_args) {
                             let idx = slot.index();
                             if slot_accepts_typed_patch(&s.metas[idx], &s.payloads[idx]) {
                                 apply_layer_to_slot(&mut s.payloads[idx], make_layer(mutation_id));
@@ -78,8 +80,8 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         tags,
                         make_layer,
                     } => {
-                        let key_hash = query_key_hash(proc_id, &encoded_args);
-                        let h = if let Some(slot) = s.lookup_slot(proc_id, key_hash, &encoded_args)
+                        let key_hash = query_key_hash(*proc_id, encoded_args);
+                        let h = if let Some(slot) = s.lookup_slot(*proc_id, key_hash, encoded_args)
                         {
                             let idx = slot.index();
                             if s.payloads[idx].proc_name.is_empty() {
@@ -94,12 +96,12 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             }
                         } else {
                             let target_cap = self.inner.config.max_entries.saturating_sub(1);
-                            s.gc_sweep(now_ms, 16, target_cap, &mut waiters);
+                            s.gc_sweep(now_ms, 16, target_cap, &mut waiters, &mut drops);
                             s.insert_slot(
-                                proc_id,
+                                *proc_id,
                                 proc_name,
                                 key_hash,
-                                encoded_args,
+                                encoded_args.clone(),
                                 self.inner.config.default_options,
                                 tags.as_slice(),
                                 tags.is_overflow_all(),
@@ -118,11 +120,11 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         make_layer,
                     } => {
                         let mut slots = Vec::new();
-                        s.tags.for_each_slot(tag, |slot| slots.push(slot));
+                        s.tags.for_each_slot(*tag, |slot| slots.push(slot));
                         for slot in slots {
                             let idx = slot.index();
                             if !s.metas[idx].is_free()
-                                && s.metas[idx].proc_id == proc_id
+                                && s.metas[idx].proc_id == *proc_id
                                 && slot_accepts_typed_patch(&s.metas[idx], &s.payloads[idx])
                             {
                                 apply_layer_to_slot(&mut s.payloads[idx], make_layer(mutation_id));
@@ -142,7 +144,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     } => {
                         for idx in 0..s.metas.len() {
                             if !s.metas[idx].is_free()
-                                && s.metas[idx].proc_id == proc_id
+                                && s.metas[idx].proc_id == *proc_id
                                 && slot_accepts_typed_patch(&s.metas[idx], &s.payloads[idx])
                             {
                                 let slot = QuerySlotId(idx as u32);
@@ -170,7 +172,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     qh.slot,
                     &mut s.metas[idx],
                     &mut s.payloads[idx],
-                    &mut drops,
+                    &mut drops.values,
                 ) {
                     jobs.push(job);
                 } else if let Some(cb) = s.mark_dirty(qh.slot) {
@@ -195,6 +197,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             )
         });
 
+        drop(tx);
         drop(drops);
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         run_side_effects(recompute_wake.or(wake), waiters);
@@ -207,11 +210,10 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// Rolls back all optimistic layers belonging to `handle` without disturbing sibling mutations,
     /// recomputing remaining layers strictly outside the cache lock.
     pub fn rollback_optimistic(&self, handle: &OptimisticHandle) {
-        let (jobs, wake, drops, dropped_layers) = self.inner.state.with(|s| {
+        let (jobs, wake, drops) = self.inner.state.with(|s| {
             let mut wake_cb: Option<WakeCallback> = None;
             let mut jobs = Vec::new();
-            let mut drops: Vec<SharedAny> = Vec::new();
-            let mut dropped_layers: Vec<OptimisticLayer> = Vec::new();
+            let mut drops = DeferredDrops::default();
             for &qh in &handle.touched {
                 if !s.is_live(qh) {
                     continue;
@@ -220,13 +222,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                 if remove_mutation_layers(
                     &mut s.payloads[idx],
                     handle.mutation_id,
-                    &mut dropped_layers,
+                    &mut drops.layers,
                 ) {
                     if let Some(job) = prepare_recompute_job_collecting(
                         qh.slot,
                         &mut s.metas[idx],
                         &mut s.payloads[idx],
-                        &mut drops,
+                        &mut drops.values,
                     ) {
                         jobs.push(job);
                     } else if let Some(cb) = s.mark_dirty(qh.slot) {
@@ -234,10 +236,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     }
                 }
             }
-            (jobs, wake_cb, drops, dropped_layers)
+            (jobs, wake_cb, drops)
         });
         drop(drops);
-        drop(dropped_layers);
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         if let Some(cb) = recompute_wake.or(wake) {
             cb();
@@ -260,15 +261,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         invalidate_all: bool,
     ) -> Vec<QueryHandle> {
         let now_i64 = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
-        let (to_refetch, jobs, waiters, wake, sync_cb, drops, dropped_layers) =
-            self.inner.state.with(|s| {
-                let mut active = Vec::new();
-                let mut jobs = Vec::new();
-                let mut waiters = Vec::new();
-                let mut drops: Vec<SharedAny> = Vec::new();
-                let mut dropped_layers: Vec<OptimisticLayer> = Vec::new();
-                let mut invalidated_slots = Vec::new();
-                let mut touched_any = false;
+        let (to_refetch, jobs, waiters, wake, sync_cb, drops) = self.inner.state.with(|s| {
+            let mut active = Vec::new();
+            let mut jobs = Vec::new();
+            let mut waiters = Vec::new();
+            let mut drops = DeferredDrops::default();
+            let mut invalidated_slots = Vec::new();
+            let mut touched_any = false;
 
             if invalidate_all {
                 touched_any = s.invalidate_all_slots(now_i64, Some(&mut active), &mut waiters);
@@ -321,13 +320,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                     && remove_mutation_layers(
                         &mut s.payloads[idx],
                         opt_handle.mutation_id,
-                        &mut dropped_layers,
+                        &mut drops.layers,
                     )
                     && let Some(job) = prepare_recompute_job_collecting(
                         qh.slot,
                         &mut s.metas[idx],
                         &mut s.payloads[idx],
-                        &mut drops,
+                        &mut drops.values,
                     )
                 {
                     jobs.push(job);
@@ -344,10 +343,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             } else {
                 None
             };
-            (active, jobs, waiters, wake, sync_cb, drops, dropped_layers)
+            (active, jobs, waiters, wake, sync_cb, drops)
         });
         drop(drops);
-        drop(dropped_layers);
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         run_side_effects(recompute_wake.or(wake), waiters);
         if let Some(cb) = sync_cb {

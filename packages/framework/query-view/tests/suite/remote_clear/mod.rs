@@ -6,6 +6,8 @@
 //! - Stale/superseded remote-clear epochs and post-unmount `ClearAll` deliveries are safe no-ops
 //!   with zero leaks and zero panics.
 
+mod races_and_ordering;
+
 use core::cell::RefCell;
 use std::rc::Rc;
 
@@ -22,9 +24,9 @@ use nativeview_view::{ReactiveSurface, Show, Text};
 use crate::common::{pump_settled, ControlledTransport, GetItem};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SessionDoc {
-    id: String,
-    label: String,
+pub(super) struct SessionDoc {
+    pub(super) id: String,
+    pub(super) label: String,
 }
 
 impl Entity for SessionDoc {

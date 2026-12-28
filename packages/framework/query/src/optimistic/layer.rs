@@ -90,18 +90,9 @@ pub(crate) struct RecomputeJob {
 }
 
 /// Prepares a lock-free [`RecomputeJob`] for `slot`, or clears `effective_optimistic` immediately
-/// when no layers exist or no layer can seed an uncommitted slot.
-pub(crate) fn prepare_recompute_job(
-    slot: QuerySlotId,
-    meta: &mut QueryMeta,
-    payload: &mut QueryPayload,
-) -> Option<RecomputeJob> {
-    let mut ignored = Vec::new();
-    prepare_recompute_job_collecting(slot, meta, payload, &mut ignored)
-}
-
-/// Like [`prepare_recompute_job`], but pushes any cleared `effective_optimistic` value into
-/// `drops` so callers holding `CacheLock` drop user values strictly outside the lock.
+/// when no layers exist or no layer can seed an uncommitted slot, pushing any cleared
+/// `effective_optimistic` value into `drops` so callers holding `CacheLock` drop user values
+/// strictly outside the lock.
 pub(crate) fn prepare_recompute_job_collecting(
     slot: QuerySlotId,
     meta: &mut QueryMeta,
@@ -158,17 +149,30 @@ pub(crate) fn fold_recompute_job(job: &RecomputeJob) -> Option<SharedAny> {
     cur
 }
 
-/// Retires optimistic layers settled by a fetch at `completed_fetch_gen` (caller recomputes
-/// effective value outside the lock via [`prepare_recompute_job`]).
-pub(crate) fn settle_layers_up_to(payload: &mut QueryPayload, completed_fetch_gen: u32) {
-    if !payload.optimistic_layers.is_empty() {
-        payload
-            .optimistic_layers
-            .retain(|layer| match layer.settle_on_fetch_gen {
-                Some(target_gen) => (completed_fetch_gen.wrapping_sub(target_gen) as i32) < 0,
-                None => true,
-            });
+/// Retires optimistic layers settled by a fetch at `completed_fetch_gen`, moving retired layers
+/// into `dropped_layers` so callers drop closures and seeded payloads strictly outside `CacheLock`
+/// (caller recomputes effective value outside the lock via [`prepare_recompute_job_collecting`]).
+pub(crate) fn settle_layers_up_to(
+    payload: &mut QueryPayload,
+    completed_fetch_gen: u32,
+    dropped_layers: &mut Vec<OptimisticLayer>,
+) {
+    if payload.optimistic_layers.is_empty() {
+        return;
     }
+    let mut kept = Vec::with_capacity(payload.optimistic_layers.len());
+    for layer in payload.optimistic_layers.drain(..) {
+        let keep = match layer.settle_on_fetch_gen {
+            Some(target_gen) => (completed_fetch_gen.wrapping_sub(target_gen) as i32) < 0,
+            None => true,
+        };
+        if keep {
+            kept.push(layer);
+        } else {
+            dropped_layers.push(layer);
+        }
+    }
+    payload.optimistic_layers = kept;
 }
 
 /// Removes every optimistic layer owned by `mutation_id`, moving removed layers into

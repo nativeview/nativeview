@@ -9,12 +9,11 @@ use nativeview_rpc::{CallReply, CodecFormat, ProcId, Procedure, Query, RawCall, 
 use crate::auth::UnauthorizedSource;
 use crate::engine::{run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::optimistic::{
-    fold_recompute_job, prepare_recompute_job, prepare_recompute_job_collecting,
-    settle_layers_up_to, RecomputeJob,
+    fold_recompute_job, prepare_recompute_job_collecting, settle_layers_up_to, RecomputeJob,
 };
 use crate::slab::{
-    pack_invalidation_version, QuerySlotId, RawErrorWire, FLAG_HAS_DATA, FLAG_HAS_ERROR,
-    FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
+    pack_invalidation_version, DeferredDrops, QuerySlotId, RawErrorWire, FLAG_HAS_DATA,
+    FLAG_HAS_ERROR, FLAG_HYDRATED, FLAG_IS_FETCHING, FLAG_IS_INVALIDATED,
 };
 use crate::types::{into_shared_any, FetchTicket, QueryHandle, Shared};
 
@@ -182,10 +181,12 @@ impl<T, C> QueryClient<T, C> {
     {
         let now_ms = self.inner.clock.now_ms();
         let is_ok_result = result.is_ok();
-        let (accepted, committed_ver, wake, waiters, job, sync_payload, unauth_epoch) =
+        let mut result = Some(result);
+        let (accepted, committed_ver, wake, waiters, job, sync_payload, unauth_epoch, drops) =
             self.inner.state.with(|s| {
+                let mut drops = DeferredDrops::default();
                 if !s.is_live(ticket.handle) {
-                    return (false, None, None, Vec::new(), None, None, None);
+                    return (false, None, None, Vec::new(), None, None, None, drops);
                 }
                 let idx = ticket.handle.slot.index();
                 let same_fetch =
@@ -199,14 +200,14 @@ impl<T, C> QueryClient<T, C> {
                     } else {
                         (None, Vec::new())
                     };
-                    return (false, None, wake, waiters, None, None, None);
+                    return (false, None, wake, waiters, None, None, None, drops);
                 }
                 s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
                 let meta = &mut s.metas[idx];
                 let payload = &mut s.payloads[idx];
                 let waiters = core::mem::take(&mut payload.in_flight_waiters);
 
-                match result {
+                match result.as_ref().expect("result present") {
                     Ok(reply) => {
                         let body_hash = xxh64(&reply.raw_body, BODY_HASH_SEED);
                         let same_bytes = meta.has_data()
@@ -223,28 +224,47 @@ impl<T, C> QueryClient<T, C> {
                         meta.flags |= FLAG_HAS_DATA;
                         meta.flags &= !(FLAG_HAS_ERROR | FLAG_IS_INVALIDATED);
                         payload.raw_error = None;
+                        payload.bump_committed_rev();
                         payload.record_commit(pack_invalidation_version(
                             ticket.wildcard_epoch,
                             ticket.fetch_gen,
                         ));
 
                         let job = if !same_bytes || has_layers {
+                            let Some(Ok(reply)) = result.take() else {
+                                unreachable!();
+                            };
                             payload.raw_response = Some(reply.raw_body);
                             payload.raw_body_hash = body_hash;
-                            payload.committed = Some(into_shared_any(reply.value));
-                            payload.committed_error = None;
-                            settle_layers_up_to(payload, ticket.fetch_gen);
-                            prepare_recompute_job(ticket.handle.slot, meta, payload)
+                            drops.push_value(payload.committed.replace(into_shared_any(reply.value)));
+                            drops.push_value(payload.committed_error.take());
+                            settle_layers_up_to(payload, ticket.fetch_gen, &mut drops.layers);
+                            prepare_recompute_job_collecting(
+                                ticket.handle.slot,
+                                meta,
+                                payload,
+                                &mut drops.values,
+                            )
                         } else {
+                            drops.push_value(payload.committed_error.take());
                             None
                         };
                         let wake = s.mark_dirty(ticket.handle.slot);
                         let committed_ver = Some(s.metas[idx].data_version);
                         let sync_payload =
                             crate::sync::prepare_slot_sync_emit(s, ticket.handle.slot, now_ms);
-                        (true, committed_ver, wake, waiters, job, sync_payload, None)
+                        (
+                            true,
+                            committed_ver,
+                            wake,
+                            waiters,
+                            job,
+                            sync_payload,
+                            None,
+                            drops,
+                        )
                     }
-                    Err(ref err)
+                    Err(err)
                         if matches!(
                             err.as_ref(),
                             RpcError::Transport(terr)
@@ -252,9 +272,12 @@ impl<T, C> QueryClient<T, C> {
                         ) =>
                     {
                         let wake = s.mark_dirty(ticket.handle.slot);
-                        (true, None, wake, waiters, None, None, None)
+                        (true, None, wake, waiters, None, None, None, drops)
                     }
-                    Err(shared_err) => {
+                    Err(_) => {
+                        let Some(Err(shared_err)) = result.take() else {
+                            unreachable!();
+                        };
                         let unauth_epoch = matches!(
                             shared_err.as_ref(),
                             RpcError::Protocol {
@@ -267,17 +290,19 @@ impl<T, C> QueryClient<T, C> {
                             meta.updated_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
                         }
                         meta.flags |= FLAG_HAS_ERROR;
-                        payload.committed_error = Some(shared_err);
+                        drops.push_value(payload.committed_error.replace(shared_err));
                         payload.raw_error = raw_error;
                         payload.record_commit(pack_invalidation_version(
                             ticket.wildcard_epoch,
                             ticket.fetch_gen,
                         ));
                         let wake = s.mark_dirty(ticket.handle.slot);
-                        (true, None, wake, waiters, None, None, unauth_epoch)
+                        (true, None, wake, waiters, None, None, unauth_epoch, drops)
                     }
                 }
             });
+        drop(result);
+        drop(drops);
         let (recompute_wake, recompute_ver, recompute_ownership_lost) = match job {
             Some(j) => self.recompute_jobs_outside_lock_tracking(
                 vec![j],
