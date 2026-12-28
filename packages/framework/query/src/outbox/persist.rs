@@ -305,13 +305,9 @@ impl MutationQueue {
         let mut max_low = 0u64;
         let mut used_ids: std::collections::BTreeSet<MutationId> =
             std::collections::BTreeSet::new();
-        for m in &outbox.queue {
-            max_low = max_low.max(m.id.0 & 0xFFFF_FFFF);
-            used_ids.insert(m.id);
-        }
-        for e in outbox.history() {
-            max_low = max_low.max(e.source_mutation_id.0 & 0xFFFF_FFFF);
-            used_ids.insert(e.source_mutation_id);
+        for id in outbox.used_mutation_ids() {
+            max_low = max_low.max(id.0 & 0xFFFF_FFFF);
+            used_ids.insert(id);
         }
         advance_mutation_id_floor(max_low.saturating_add(1));
 
@@ -350,8 +346,8 @@ impl MutationQueue {
         }
         if !remapped.is_empty() {
             for e in outbox.history_mut() {
-                if let Some(&fresh) = remapped.get(&e.source_mutation_id) {
-                    e.source_mutation_id = fresh;
+                for id in [&mut e.source_mutation_id, &mut e.last_mutation_id] {
+                    *id = remapped.get(id).copied().unwrap_or(*id);
                 }
             }
         }

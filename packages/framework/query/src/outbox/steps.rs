@@ -1,14 +1,16 @@
 //! Undo steps of [`super::MutationQueue`]: changes that get into the queue, are undone and are
 //! redone together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
+
+use nativeview_codec::CodecError;
 
 use crate::entity::{EntityCache, EntityId, EntityRow};
 use crate::persist::PersistError;
 use crate::types::MutationId;
 
-use super::codec::{encode_outbox, OutboxImage};
+use super::codec::{added_size, encode_outbox, OutboxImage, MAX_OUTBOX_BYTES};
 use super::types::{
     compute_inverse, MutationKind, MutationStatus, OutboxError, QueuedMutation, RecordMutation,
     UndoEntry, UndoStep,
@@ -84,9 +86,13 @@ impl MutationQueue {
             return Ok(Vec::new());
         };
         let staged = self.stage(cache, step.iter().rev().map(UndoEntry::to_undo), now_ms)?;
-        self.check_saved_size(&staged, [older, &[]], [&self.redo_stack, slice::from_ref(step)])?;
-        self.redo_stack.extend(self.undo_stack.pop());
-        Ok(self.publish(cache, staged))
+        let size = self.size_with(&staged, &UndoStep::new(), [older, &[]], [&self.redo_stack, slice::from_ref(step)])?;
+        let mut step = self.undo_stack.pop().unwrap_or_default();
+        for (entry, mutation) in step.iter_mut().rev().zip(&staged.mutations) {
+            entry.last_mutation_id = mutation.id;
+        }
+        self.redo_stack.push(step);
+        Ok(self.publish(cache, staged, size))
     }
 
     /// Redoes the step that was undone last. Returns the ids of the changes that do so, none if there is no step.
@@ -99,9 +105,13 @@ impl MutationQueue {
             return Ok(Vec::new());
         };
         let staged = self.stage(cache, step.iter().map(UndoEntry::to_redo), now_ms)?;
-        self.check_saved_size(&staged, [&self.undo_stack, slice::from_ref(step)], [earlier, &[]])?;
-        self.undo_stack.extend(self.redo_stack.pop());
-        Ok(self.publish(cache, staged))
+        let size = self.size_with(&staged, &UndoStep::new(), [&self.undo_stack, slice::from_ref(step)], [earlier, &[]])?;
+        let mut step = self.redo_stack.pop().unwrap_or_default();
+        for (entry, mutation) in step.iter_mut().zip(&staged.mutations) {
+            entry.last_mutation_id = mutation.id;
+        }
+        self.undo_stack.push(step);
+        Ok(self.publish(cache, staged, size))
     }
 
     /// The change with `tmp:` ids replaced by those the server has given.
@@ -109,8 +119,10 @@ impl MutationQueue {
         if change.record_id.is_temp() {
             change.record_id = self.resolve_id(&change.record_id).clone();
         }
-        for (tmp_id, srv_id) in &self.id_rewrites {
-            change.kind.rewrite_temp_id(tmp_id, srv_id);
+        let mut refs = BTreeSet::new();
+        change.kind.collect_temp_refs(&mut refs);
+        for tmp_id in &refs {
+            change.kind.rewrite_temp_id(tmp_id, self.resolve_id(tmp_id));
         }
         change
     }
@@ -126,11 +138,17 @@ impl MutationQueue {
                 max_len: self.max_queue_len,
             });
         }
-        let mut used_ids = self.collect_used_mutation_ids();
+        // Ids go up, so that nearly always the next one is above all others and none of them has to be remembered.
+        let highest = self.used_mutation_ids().max();
+        let mut used_ids = BTreeSet::new();
         let mut next_idempotency_seq = self.next_idempotency_seq;
         let mut mutations = Vec::with_capacity(changes.len());
         for RecordMutation { table, record_id, kind } in changes {
-            let id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
+            let mut id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
+            if highest.is_some_and(|highest| id <= highest) {
+                used_ids.extend(self.used_mutation_ids());
+                id = alloc_unique_mutation_id(self.client_id, cache, &used_ids)?;
+            }
             used_ids.insert(id);
             let server_row = cache.server_row(&table, &record_id);
             mutations.push(QueuedMutation {
@@ -158,26 +176,37 @@ impl MutationQueue {
 
     fn enqueue_step(&mut self, cache: &mut EntityCache, staged: Staged) -> Result<Vec<MutationId>, OutboxError> {
         let step = undo_step(cache, &staged.mutations);
-        if step.is_empty() {
-            self.check_saved_size(&staged, [&self.undo_stack, &[]], [&self.redo_stack, &[]])?;
+        let size = if step.is_empty() {
+            self.size_with(&staged, &step, [&self.undo_stack, &[]], [&self.redo_stack, &[]])?
         } else {
             let too_old = (self.undo_stack.len() + 1).saturating_sub(self.max_undo_depth);
             let kept = &self.undo_stack[too_old..];
-            self.check_saved_size(&staged, [kept, slice::from_ref(&step)], [&[], &[]])?;
+            let size = self.size_with(&staged, &step, [kept, slice::from_ref(&step)], [&[], &[]])?;
             self.undo_stack.drain(..too_old);
             self.undo_stack.push(step);
             self.redo_stack.clear();
-        }
-        Ok(self.publish(cache, staged))
+            size
+        };
+        Ok(self.publish(cache, staged, size))
     }
 
-    /// Whether the outbox can still be saved with `staged` in the queue and these steps in the history.
-    fn check_saved_size(
+    /// How many bytes the saved outbox has at most with `staged` in the queue and these steps in the history, if it can
+    /// still be saved. `new` is the step among them that was not there before.
+    fn size_with(
         &self,
         staged: &Staged,
+        new: &UndoStep,
         undo: [&[UndoStep]; 2],
         redo: [&[UndoStep]; 2],
-    ) -> Result<(), OutboxError> {
+    ) -> Result<usize, OutboxError> {
+        let error = |error: CodecError| OutboxError::Persist(PersistError::Storage(error.to_string()));
+        // Encoding everything takes longer the more there is, and usually there is a lot of room.
+        if let Some(size) = self.saved_size {
+            let size = size + added_size(&staged.mutations, new).map_err(error)?;
+            if size <= MAX_OUTBOX_BYTES {
+                return Ok(size);
+            }
+        }
         encode_outbox(&OutboxImage {
             client_id: self.client_id,
             next_idempotency_seq: staged.next_idempotency_seq,
@@ -186,15 +215,16 @@ impl MutationQueue {
             undo,
             redo,
         })
-        .map(drop)
-        .map_err(|error| OutboxError::Persist(PersistError::Storage(error.to_string())))
+        .map(|bytes| bytes.len())
+        .map_err(error)
     }
 
-    fn publish(&mut self, cache: &mut EntityCache, staged: Staged) -> Vec<MutationId> {
+    fn publish(&mut self, cache: &mut EntityCache, staged: Staged, size: usize) -> Vec<MutationId> {
         let ids = staged.mutations.iter().map(|mutation| mutation.id).collect();
         cache.push_overlays(staged.mutations.iter().map(QueuedMutation::overlay));
         self.next_idempotency_seq = staged.next_idempotency_seq;
         self.queue.extend(staged.mutations);
+        self.saved_size = Some(size);
         ids
     }
 }
@@ -211,6 +241,7 @@ fn undo_step(cache: &EntityCache, mutations: &[QueuedMutation]) -> UndoStep {
         if let Some(inverse) = compute_inverse(kind, row.as_ref().filter(|row| !row.deleted)) {
             step.push(UndoEntry {
                 source_mutation_id: mutation.id,
+                last_mutation_id: mutation.id,
                 table: table.clone(),
                 record_id: record_id.clone(),
                 forward: kind.clone(),

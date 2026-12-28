@@ -5,7 +5,7 @@ use core::any::{Any, TypeId};
 
 use crate::types::{into_shared_any, MutationId, Shared, SharedAny};
 
-use super::types::{EntityRow, OptimisticOverlay};
+use super::types::{EntityRow, OptimisticOverlay, OverlayKind};
 use super::value::{Entity, EntityId, EntityRecord, FieldMap};
 
 /// Type-erased transform closure for one typed optimistic patch layer.
@@ -26,15 +26,17 @@ pub(crate) type TypedPatchFn =
 /// What a typed optimistic patch makes of a record.
 pub(crate) struct Patched {
     pub(crate) value: SharedAny,
-    /// The same as fields, if the type can say so ([`EntityRecord`]).
-    pub(crate) fields: Option<FieldMap>,
+    /// The fields before and after, if the type can say them ([`EntityRecord`]).
+    pub(crate) fields: Option<[FieldMap; 2]>,
+    /// How to get them from a later value.
+    pub(crate) to_fields: Option<ToFieldsFn>,
 }
 
 /// Optional type-erased field serializer preserving relational consistency when a dual-payload
 /// [`super::EntityRecord`] server baseline is patched via typed [`super::EntityStore::patch_server`].
 pub(crate) type ToFieldsFn = fn(&dyn Any) -> Option<FieldMap>;
 
-fn typed_to_fields<R: EntityRecord>(any: &dyn Any) -> Option<FieldMap> {
+pub(crate) fn typed_to_fields<R: EntityRecord>(any: &dyn Any) -> Option<FieldMap> {
     #[expect(
         clippy::disallowed_methods,
         reason = "syncing typed EntityRecord server baseline back to relational FieldMap"
@@ -218,7 +220,11 @@ impl ServerRecord {
 }
 
 pub(crate) enum TypedOverlayKind {
-    Insert(TypedValue),
+    Insert {
+        value: TypedValue,
+        /// Its fields, if the type can say them.
+        fields: Option<FieldMap>,
+    },
     Patch {
         type_id: TypeId,
         apply: TypedPatchFn,
@@ -266,10 +272,26 @@ impl StoredOverlay {
     pub(crate) fn into_typed_any(self) -> Option<SharedAny> {
         match self {
             Self::Typed {
-                kind: TypedOverlayKind::Insert(tv),
+                kind: TypedOverlayKind::Insert { value, .. },
                 ..
-            } => Some(tv.into_value()),
+            } => Some(value.into_value()),
             Self::Field(_) | Self::Typed { .. } => None,
+        }
+    }
+
+    /// Adds what this overlay changes to the fields of the record. A typed patch is left out, because its closure must
+    /// not run under the lock.
+    pub(crate) fn apply_to(&self, id: &EntityId, row: &mut Option<EntityRow>) {
+        match self {
+            Self::Field(overlay) => overlay.kind.apply_to(id, row),
+            Self::Typed { kind, .. } => match kind {
+                // A type that cannot say its fields has none. What was there before is not this record.
+                TypedOverlayKind::Insert { fields, .. } => {
+                    *row = fields.clone().map(|fields| EntityRow::new(id.clone(), fields, 0));
+                }
+                TypedOverlayKind::Patch { .. } => {}
+                TypedOverlayKind::Delete => OverlayKind::Delete.apply_to(id, row),
+            },
         }
     }
 }

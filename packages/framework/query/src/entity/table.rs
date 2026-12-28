@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::types::{Shared, SharedAny};
 
 use super::cell::RecordCell;
-use super::payload::TypedPatchFn;
+use super::payload::{TypedPatchFn, TypedValue};
 use super::types::{EntityChangeCallback, EntityRow, OverlayKind};
 use super::value::{EntityId, FieldMap, RecordKey};
 
@@ -103,7 +103,7 @@ impl EntityDirtyBatch {
 }
 
 pub(crate) enum EntityRecomputeStep {
-    Insert(TypeId, SharedAny),
+    Insert(TypedValue, Option<FieldMap>),
     Patch(TypeId, TypedPatchFn),
     Fields(OverlayKind),
 }
@@ -113,7 +113,7 @@ pub(crate) enum EntityRecomputeStep {
 pub(crate) struct EntityRecomputeJob {
     pub(crate) key: RecordKey,
     pub(crate) rev: u16,
-    pub(crate) base: Option<(TypeId, SharedAny)>,
+    pub(crate) base: Option<TypedValue>,
     pub(crate) base_row: Option<EntityRow>,
     pub(crate) steps: Vec<EntityRecomputeStep>,
 }
@@ -122,12 +122,10 @@ impl EntityRecomputeJob {
     /// Moves any owned typed [`SharedAny`] payloads out of this job into `drops` so callers inside
     /// `CacheLock` never run entity `Drop` implementations while holding the lock.
     pub(crate) fn drain_shared_any(self, drops: &mut Vec<SharedAny>) {
-        if let Some((_, any)) = self.base {
-            drops.push(any);
-        }
+        drops.extend(self.base.map(TypedValue::into_value));
         for step in self.steps {
-            if let EntityRecomputeStep::Insert(_, any) = step {
-                drops.push(any);
+            if let EntityRecomputeStep::Insert(value, _) = step {
+                drops.push(value.into_value());
             }
         }
     }
@@ -189,30 +187,48 @@ pub(crate) fn dedup_latest_recompute_jobs_collecting(
 pub(crate) struct Folded {
     pub(crate) typed: Option<(TypeId, SharedAny)>,
     pub(crate) row: Option<EntityRow>,
+    /// How many overlays that are.
+    pub(crate) overlays: usize,
+}
+
+/// Writes into a row what a patch has changed. Fields that the type does not know stay.
+fn write_back(row: &mut Option<EntityRow>, id: &EntityId, [before, after]: [FieldMap; 2]) {
+    match row {
+        Some(row) if !row.deleted => {
+            row.fields.retain(|field, _| after.contains_key(field) || !before.contains_key(field));
+            row.fields.extend(after.into_iter().filter(|(field, value)| before.get(field) != Some(value)));
+        }
+        _ => *row = Some(EntityRow::new(id.clone(), after, 0)),
+    }
 }
 
 /// Folds all overlay steps in FIFO order outside the store lock.
 pub(crate) fn fold_entity_recompute_job(job: &EntityRecomputeJob) -> Folded {
     let id = &job.key.id;
-    let mut typed = job.base.as_ref().map(|(type_id, value)| (*type_id, Shared::clone(value)));
+    let known = |value: &TypedValue| (value.type_id, Shared::clone(&value.value), value.to_fields_fn());
+    let mut typed = job.base.as_ref().map(known);
     let mut row = job.base_row.clone();
     for step in &job.steps {
         match step {
-            EntityRecomputeStep::Insert(type_id, value) => {
-                typed = Some((*type_id, Shared::clone(value)));
-                row = None;
+            EntityRecomputeStep::Insert(value, fields) => {
+                typed = Some(known(value));
+                row = fields.clone().map(|fields| EntityRow::new(id.clone(), fields, 0));
             }
             EntityRecomputeStep::Patch(type_id, apply) => {
-                let same_type = typed.as_ref().filter(|(current, _)| current == type_id);
-                let value = same_type.map(|(_, value)| value.as_ref() as &dyn Any);
+                let same_type = typed.as_ref().filter(|(current, ..)| current == type_id);
+                let value = same_type.map(|(_, value, _)| value.as_ref() as &dyn Any);
                 let Some(patched) = apply(value, row.as_ref().filter(|row| !row.deleted)) else {
                     continue;
                 };
-                typed = Some((*type_id, patched.value));
-                if let Some(fields) = patched.fields {
-                    // Fields that the type does not know stay.
-                    row.get_or_insert_with(|| EntityRow::new(id.clone(), FieldMap::new(), 0)).fields.extend(fields);
+                let to_fields = patched.to_fields.or(same_type.and_then(|(.., to_fields)| *to_fields));
+                let fields = patched.fields.or_else(|| {
+                    let to_fields = to_fields?;
+                    Some([to_fields(value?)?, to_fields(patched.value.as_ref())?])
+                });
+                if let Some(fields) = fields {
+                    write_back(&mut row, id, fields);
                 }
+                typed = Some((*type_id, patched.value, to_fields));
             }
             EntityRecomputeStep::Fields(kind) => {
                 typed = None;
@@ -221,8 +237,9 @@ pub(crate) fn fold_entity_recompute_job(job: &EntityRecomputeJob) -> Folded {
         }
     }
     Folded {
-        typed,
-        row: row.filter(|row| !row.deleted),
+        typed: typed.map(|(type_id, value, _)| (type_id, value)),
+        row,
+        overlays: job.steps.len(),
     }
 }
 

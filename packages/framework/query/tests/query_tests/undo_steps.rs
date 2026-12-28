@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nativeview_query::{
-    CommitOutcome, EntityCache, EntityId, EntityStore, EntityValue, FieldMap, FieldOp, ManualClock,
-    MemoryOutboxLock, MemoryPersister, MutationId, MutationKind, MutationQueue, OutboxError, OutboxLock,
+    CommitOutcome, ConflictPolicy, EntityCache, EntityId, EntityStore, EntityValue, FieldMap, FieldOp, ManualClock,
+    MemoryOutboxLock, MemoryPersister, MutationId, MutationKind, MutationQueue, OutboxError, OutboxFailureKind, OutboxLock,
     QueryPersister, RecordMutation, Shared, TableSnapshotBatch, EntityRow, SnapshotStamp, MAX_OUTBOX_BYTES,
 };
 
@@ -321,4 +321,154 @@ fn a_step_tells_everyone_once() {
     assert_eq!(store.enqueue_outbox_step([]), Ok(Vec::new()));
     assert_eq!(store.redo(), Ok(Vec::new()));
     assert_eq!(count(), (0, 0));
+}
+
+#[test]
+fn a_discarded_change_hands_down_what_it_found() {
+    // The steps, the change that is discarded, what there is then, and after everything is undone.
+    let cases: [(&[&[RecordMutation]], usize, &str); 8] = [
+        (&[&[set("a", 10), set("a", 20)]], 0, "a=20 b=2 c=3"),
+        (&[&[set("a", 10), set("a", 20)]], 1, "a=10 b=2 c=3"),
+        (&[&[set("a", 10)], &[set("b", 5)], &[set("a", 20)], &[set("a", 30)]], 0, "a=30 b=5 c=3"),
+        (&[&[insert("a", 10), delete("a")]], 0, "b=2 c=3"),
+        (&[&[delete("a"), insert("a", 9)]], 0, "a=9 b=2 c=3"),
+        (&[&[set("a", 10), delete("a")]], 0, "b=2 c=3"),
+        (&[&[set("a", 10), insert("a", 9)]], 0, "a=9 b=2 c=3"),
+        (&[&[delete("a")], &[insert("a", 9)], &[set("a", 8)]], 1, "b=2 c=3"),
+    ];
+    for (steps, gone, after) in cases {
+        let (mut queue, mut cache) = three_records();
+        for step in steps {
+            queue.try_enqueue_step(&mut cache, step.iter().cloned(), 1).unwrap();
+        }
+        let id = queue.mutations()[gone].id;
+        queue.discard(&mut cache, id);
+        assert_eq!(records(&cache), after, "{steps:?}");
+        while !queue.try_undo(&mut cache, 2).unwrap().is_empty() {}
+        assert_eq!(records(&cache), "a=1 b=2 c=3", "undone: {steps:?}");
+        while !queue.try_redo(&mut cache, 3).unwrap().is_empty() {}
+        assert_eq!(records(&cache), after, "redone: {steps:?}");
+        while !queue.try_undo(&mut cache, 4).unwrap().is_empty() {}
+        assert_eq!(records(&cache), "a=1 b=2 c=3", "undone again: {steps:?}");
+    }
+}
+
+#[test]
+fn only_the_fields_of_a_discarded_change_are_handed_down() {
+    let patch = |fields: &[(&str, i64)]| {
+        let set = |(field, value): &(&str, i64)| ((*field).to_owned(), FieldOp::Set(EntityValue::Int(*value)));
+        RecordMutation::new("t", "a", MutationKind::Patch { patch: fields.iter().map(set).collect() })
+    };
+    let (mut queue, mut cache) = three_records();
+    let mut change = |queue: &mut MutationQueue, fields: &[(&str, i64)]| {
+        queue.try_enqueue_step(&mut cache, [patch(fields)], 1).unwrap()[0]
+    };
+    let gone = change(&mut queue, &[("v", 10), ("w", 10)]);
+    change(&mut queue, &[("v", 20)]);
+    change(&mut queue, &[("v", 30), ("w", 30), ("x", 30)]);
+    queue.discard(&mut cache, gone);
+    let shown = |cache: &EntityCache| {
+        let row = cache.effective_row("t", &"a".into()).unwrap();
+        ["v", "w", "x"].map(|field| match row.fields.get(field) {
+            Some(EntityValue::Int(value)) => *value,
+            _ => 0,
+        })
+    };
+    assert_eq!(shown(&cache), [30, 30, 30]);
+    queue.try_undo(&mut cache, 2).unwrap();
+    assert_eq!(shown(&cache), [20, 0, 0]);
+    queue.try_undo(&mut cache, 3).unwrap();
+    assert_eq!(shown(&cache), [1, 0, 0]);
+    assert!(!queue.can_undo());
+}
+
+#[test]
+fn an_undo_that_failed_can_be_done_again() {
+    let (mut queue, mut cache) = three_records();
+    queue.try_enqueue_step(&mut cache, [set("a", 10), set("b", 20)], 1).unwrap();
+    // The server takes back `a`, but refuses to take back `b`.
+    let undone = queue.try_undo(&mut cache, 2).unwrap();
+    let b = queue.mutations().iter().find(|m| undone.contains(&m.id) && m.record_id.as_str() == "b").unwrap().id;
+    queue.discard(&mut cache, b);
+    assert_eq!(records(&cache), "a=1 b=20 c=3");
+    assert!(queue.can_undo() && queue.can_redo());
+    assert_eq!(queue.try_undo(&mut cache, 3).unwrap().len(), 1);
+    assert_eq!(records(&cache), "a=1 b=2 c=3");
+    assert!(!queue.can_undo());
+
+    // The same for a redo.
+    let (mut queue, mut cache) = three_records();
+    queue.try_enqueue_step(&mut cache, [set("a", 10)], 1).unwrap();
+    queue.try_undo(&mut cache, 2).unwrap();
+    let redone = queue.try_redo(&mut cache, 3).unwrap();
+    queue.discard(&mut cache, redone[0]);
+    assert_eq!(records(&cache), "a=1 b=2 c=3");
+    assert!(!queue.can_undo() && queue.can_redo());
+    queue.try_redo(&mut cache, 4).unwrap();
+    assert_eq!(records(&cache), "a=10 b=2 c=3");
+}
+
+#[test]
+fn a_change_of_nothing_leaves_nothing_to_undo() {
+    let (mut queue, mut cache) = three_records();
+    queue.try_enqueue_step(&mut cache, [delete("a"), set("a", 9)], 1).unwrap();
+    let undone = queue.try_undo(&mut cache, 2).unwrap();
+    assert_eq!(undone.len(), 1, "what restores the record does not wait for a change the server refuses");
+    assert_eq!(records(&cache), "a=1 b=2 c=3");
+
+    let (mut queue, mut cache) = three_records();
+    queue.try_enqueue(&mut cache, "t", "missing", set("missing", 9).kind, 1).unwrap();
+    assert!(!queue.can_undo());
+}
+
+#[test]
+fn a_change_that_was_merged_is_redone_as_merged() {
+    let two = |v: i64, w: i64| {
+        FieldMap::from([("v".to_owned(), EntityValue::Int(v)), ("w".to_owned(), EntityValue::Int(w))])
+    };
+    let (mut queue, mut cache) = (MutationQueue::with_client_id(7), EntityCache::new());
+    cache.apply_table_snapshot("t", [EntityRow::new("a", two(1, 1), 1)], SnapshotStamp::new(1, 1), true);
+    let patch = two(10, 20).into_iter().map(|(field, value)| (field, FieldOp::Set(value))).collect();
+    let id = queue.try_enqueue(&mut cache, "t", "a", MutationKind::Patch { patch }, 1).unwrap();
+    let token = queue.begin_dispatch(id, 2).unwrap();
+    // It is undone before the server says that somebody else has changed `w`.
+    queue.try_undo(&mut cache, 3).unwrap();
+    let theirs = EntityRow::new("a", two(1, 99), 2);
+    let merge = ConflictPolicy::Merge { prefer_mine_on_overlap: false };
+    queue.resolve_conflict(&mut cache, token, theirs, SnapshotStamp::new(2, 2), merge).unwrap();
+    queue.try_redo(&mut cache, 4).unwrap();
+    let MutationKind::Patch { patch } = &queue.mutations().last().unwrap().kind else { panic!("a patch") };
+    assert_eq!(patch.keys().collect::<Vec<_>>(), ["v"]);
+}
+
+#[test]
+fn the_size_of_the_outbox_is_still_known_after_all_that_changes_it() {
+    // Whatever happened before: what fits is taken, and what is taken can be saved.
+    let long = |id: &str, bytes: usize| {
+        let fields = FieldMap::from([("v".to_owned(), EntityValue::Text("x".repeat(bytes)))]);
+        RecordMutation::new("t", id, MutationKind::Insert { fields })
+    };
+    let (mut queue, mut cache) = three_records();
+    let part = MAX_OUTBOX_BYTES / 10;
+    // Two of them: in the queue, and in the history.
+    let mut ids = Vec::new();
+    for at in 0..4 {
+        ids.extend(queue.try_enqueue_step(&mut cache, [long(&format!("tmp:{at}"), part)], 1).unwrap());
+    }
+    assert!(queue.try_enqueue_step(&mut cache, [long("tmp:big", part)], 1).is_err());
+    let name = "n".repeat(part / 2);
+    commit(&mut queue, &mut cache, ids[0], Some(&name));
+    let reason = "r".repeat(part / 2);
+    let token = queue.begin_dispatch(ids[1], 1_000).unwrap();
+    assert!(queue.mark_failed(token, OutboxFailureKind::Terminal { reason }, 1_000));
+    // Until it is full, every change that is taken leaves an outbox that can be saved.
+    let (persister, lock) = (MemoryPersister::new(), MemoryOutboxLock::new());
+    let lease = lock.try_acquire("size", "one", 100, 4).unwrap();
+    let mut taken = 0;
+    while queue.try_enqueue_step(&mut cache, [long(&format!("tmp:more{taken}"), part / 20)], 1).is_ok() {
+        taken += 1;
+        queue.persist_fenced(&persister, "size", &lock, &lease, 5).unwrap();
+        assert!(taken < 100);
+    }
+    assert!(taken > 0);
 }

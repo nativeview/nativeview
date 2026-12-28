@@ -137,6 +137,7 @@ impl MutationQueue {
         let table = self.queue[pos].table.clone();
         let auth_row = cache.preview_commit_server_row(&table, server_row);
         let conflicts = detect_field_conflicts(&self.queue[pos], &auth_row);
+        self.saved_size = None;
         match policy {
             ConflictPolicy::KeepMine => {
                 let m = &mut self.queue[pos];
@@ -194,9 +195,7 @@ impl MutationQueue {
                     m.retry_after_ms = 0;
                     m.last_error = None;
                     let overlay = m.overlay();
-                    let mut undo = self.undo_stack.iter_mut().flatten();
-                    if let Some(u) = undo.find(|e| e.source_mutation_id == id)
-                    {
+                    if let Some(u) = self.history_mut().find(|e| e.source_mutation_id == id) {
                         u.forward = MutationKind::Patch { patch: merged };
                         if let Some(inv) = compute_inverse(&u.forward, Some(&auth_row)) {
                             u.inverse = inv;

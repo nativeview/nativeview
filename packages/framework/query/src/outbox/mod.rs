@@ -115,6 +115,8 @@ pub struct MutationQueue {
     pub(super) id_rewrites: BTreeMap<EntityId, EntityId>,
     undo_stack: Vec<UndoStep>,
     redo_stack: Vec<UndoStep>,
+    /// The saved outbox has at most so many bytes. `None` if something may have made it larger since it was measured.
+    saved_size: Option<usize>,
     max_queue_len: usize,
     max_undo_depth: usize,
     max_attempts: u32,
@@ -154,6 +156,7 @@ impl MutationQueue {
             id_rewrites: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            saved_size: None,
             max_queue_len: DEFAULT_MAX_OUTBOX_LEN,
             max_undo_depth: 128,
             max_attempts: 5,
@@ -254,13 +257,10 @@ impl MutationQueue {
         self.undo_stack.iter_mut().chain(&mut self.redo_stack).flatten()
     }
 
-    pub(super) fn collect_used_mutation_ids(&self) -> BTreeSet<MutationId> {
-        let mut used = BTreeSet::new();
-        for m in &self.queue {
-            used.insert(m.id);
-        }
-        used.extend(self.history().map(|entry| entry.source_mutation_id));
-        used
+    /// Every mutation id that the queue or the history knows. Some come more than once.
+    pub(super) fn used_mutation_ids(&self) -> impl Iterator<Item = MutationId> {
+        let known = self.history().flat_map(|entry| [entry.source_mutation_id, entry.last_mutation_id]);
+        self.queue.iter().map(|mutation| mutation.id).chain(known)
     }
 
     /// Returns all currently dispatchable mutations at `now_ms`, honoring offline gating,
@@ -370,6 +370,7 @@ impl MutationQueue {
         let auth = cache.preview_commit_server_row(&committed.table, &candidate);
         for succ in &mut self.queue {
             if succ.table == committed.table && succ.record_id == final_id {
+                self.saved_size = None;
                 succ.base_version = auth.version;
                 succ.base_fields = (!auth.deleted).then(|| auth.fields.clone());
             }
@@ -422,6 +423,7 @@ impl MutationQueue {
         else {
             return false;
         };
+        self.saved_size = None;
         match failure {
             OutboxFailureKind::Retryable { reason, backoff_ms }
                 if m.attempts < self.max_attempts =>

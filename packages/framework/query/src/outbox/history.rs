@@ -6,8 +6,23 @@ use std::collections::BTreeSet;
 use crate::entity::{EntityCache, EntityId, RecordKey};
 use crate::types::MutationId;
 
-use super::types::MutationKind;
+use super::types::{hand_down, MutationKind, UndoEntry, UndoStep};
 use super::MutationQueue;
+
+/// Takes the changes out of `steps` whose last undo or redo is among `dropped`, those of one step together.
+fn take_failed(steps: &mut Vec<UndoStep>, dropped: &BTreeSet<MutationId>) -> Vec<UndoStep> {
+    let mut failed = Vec::new();
+    steps.retain_mut(|step| {
+        let part = step.extract_if(.., |entry| dropped.contains(&entry.last_mutation_id));
+        let part: UndoStep =
+            part.map(|entry| UndoEntry { last_mutation_id: entry.source_mutation_id, ..entry }).collect();
+        if !part.is_empty() {
+            failed.push(part);
+        }
+        !step.is_empty()
+    });
+    failed
+}
 
 impl MutationQueue {
     /// Discards `id`, rolls back its overlay, cascades to `tmp:` dependents, and prunes undo state.
@@ -58,14 +73,31 @@ impl MutationQueue {
             }
         }
 
-        let dropped: BTreeSet<MutationId> = discarded.iter().copied().collect();
+        self.forget(&discarded.iter().copied().collect());
+        discarded
+    }
+
+    /// Makes the history right again after mutations are gone that never got to the server.
+    fn forget(&mut self, dropped: &BTreeSet<MutationId>) {
+        let mut gone_too = dropped.clone();
+        for id in dropped {
+            // From the first change to the last, whether it is undone or not.
+            let mut timeline = self.undo_stack.iter_mut().chain(self.redo_stack.iter_mut().rev()).flatten();
+            if let Some(gone) = timeline.find(|entry| entry.source_mutation_id == *id) {
+                gone_too.extend(hand_down(gone, timeline));
+            }
+        }
         for steps in [&mut self.undo_stack, &mut self.redo_stack] {
             steps.retain_mut(|step| {
-                step.retain(|entry| !dropped.contains(&entry.source_mutation_id));
+                step.retain(|entry| !gone_too.contains(&entry.source_mutation_id));
                 !step.is_empty()
             });
         }
-        discarded
+        // What was undone in vain is still done, and the other way round.
+        let undone = take_failed(&mut self.redo_stack, dropped);
+        let redone = take_failed(&mut self.undo_stack, dropped);
+        self.undo_stack.extend(undone.into_iter().rev());
+        self.redo_stack.extend(redone.into_iter().rev());
     }
 
     /// Returns the record keys that currently have queued mutations.
@@ -84,6 +116,7 @@ impl MutationQueue {
         server_id: &EntityId,
     ) {
         self.id_rewrites.insert(tmp_id.clone(), server_id.clone());
+        self.saved_size = None;
         for m in &mut self.queue {
             if m.table == table && m.record_id == *tmp_id {
                 m.record_id = server_id.clone();

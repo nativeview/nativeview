@@ -7,7 +7,9 @@ use nativeview_rpc::{MaybeSend, MaybeSync};
 
 use crate::types::{into_shared_any, MutationId, Shared};
 
-use super::payload::{Patched, StoredOverlay, TypedOverlayKind, TypedPatchFn, TypedValue};
+use super::payload::{
+    typed_to_fields, Patched, StoredOverlay, TypedOverlayKind, TypedPatchFn, TypedValue,
+};
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind};
 use super::value::{Entity, EntityId, EntityRecord, FieldMap, FieldPatch, RecordKey};
 
@@ -44,6 +46,7 @@ pub(crate) enum PendingEntityOp {
         table: String,
         id: EntityId,
         value: TypedValue,
+        fields: Option<FieldMap>,
     },
     TypedPatch {
         table: String,
@@ -65,12 +68,12 @@ pub(crate) enum PendingEntityOp {
 impl PendingEntityOp {
     pub(crate) fn into_stored(self, mutation_id: MutationId) -> (String, EntityId, StoredOverlay) {
         match self {
-            Self::TypedInsert { table, id, value } => (
+            Self::TypedInsert { table, id, value, fields } => (
                 table,
                 id,
                 StoredOverlay::Typed {
                     mutation_id,
-                    kind: TypedOverlayKind::Insert(value),
+                    kind: TypedOverlayKind::Insert { value, fields },
                 },
             ),
             Self::TypedPatch {
@@ -131,12 +134,26 @@ impl<'a> EntityOptimisticTx<'a> {
     }
 
     /// Optimistically inserts a typed [`Entity`] into `E::TABLE` (commonly using a `tmp:` ID).
+    ///
+    /// Whoever reads records by their fields does not see it. See [`insert_record`](Self::insert_record).
     pub fn insert<E: Entity>(&mut self, item: E) -> &mut Self {
-        let id = item.entity_id();
         self.ops.push(PendingEntityOp::TypedInsert {
             table: E::TABLE.to_owned(),
-            id,
+            id: item.entity_id(),
             value: TypedValue::new(item),
+            fields: None,
+        });
+        self
+    }
+
+    /// Optimistically inserts an [`EntityRecord`] into `R::TABLE` (commonly using a `tmp:` ID), for those who read it
+    /// as a type and for those who read its fields.
+    pub fn insert_record<R: EntityRecord>(&mut self, item: R) -> &mut Self {
+        self.ops.push(PendingEntityOp::TypedInsert {
+            table: R::TABLE.to_owned(),
+            id: item.entity_id(),
+            fields: Some(item.to_fields()),
+            value: TypedValue::new_record(item),
         });
         self
     }
@@ -159,7 +176,7 @@ impl<'a> EntityOptimisticTx<'a> {
                 let cur = typed?.downcast_ref::<E>()?;
                 let mut next = cur.clone();
                 f(&mut next);
-                Some(Patched { value: into_shared_any(next), fields: None })
+                Some(Patched { value: into_shared_any(next), fields: None, to_fields: None })
             },
         );
         self.ops.push(PendingEntityOp::TypedPatch {
@@ -196,9 +213,10 @@ impl<'a> EntityOptimisticTx<'a> {
                     let row = row?;
                     R::from_fields(&row.id, &row.fields)?
                 };
+                let before = next.to_fields();
                 f(&mut next);
-                let fields = Some(next.to_fields());
-                Some(Patched { value: into_shared_any(next), fields })
+                let fields = Some([before, next.to_fields()]);
+                Some(Patched { value: into_shared_any(next), fields, to_fields: Some(typed_to_fields::<R>) })
             },
         );
         self.ops.push(PendingEntityOp::TypedPatch {

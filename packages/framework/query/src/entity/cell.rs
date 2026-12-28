@@ -20,11 +20,18 @@ pub(crate) struct RecordCell {
     server_rev: u64,
     pub(crate) overlays: Vec<StoredOverlay>,
     pub(crate) materialized_typed: Option<(TypeId, SharedAny)>,
-    /// The record with all overlays, while one of them is a typed patch, whose closure must not run under the lock.
-    folded_row: Option<Box<EntityRow>>,
+    /// The record with its overlays, while one of them is a typed patch, whose closure must not run under the lock.
+    folded: Option<Box<FoldedRow>>,
     pub(crate) record_version: u32,
     pub(crate) optimistic_rev: u16,
     pub(crate) dirty: bool,
+}
+
+/// What a recompute job has made of a record, and the field changes that came since.
+struct FoldedRow {
+    row: Option<EntityRow>,
+    /// How many of the overlays are in it, the oldest first.
+    overlays: usize,
 }
 
 impl Default for RecordCell {
@@ -41,7 +48,7 @@ impl RecordCell {
             server_rev: 0,
             overlays: Vec::new(),
             materialized_typed: None,
-            folded_row: None,
+            folded: None,
             record_version: 1,
             optimistic_rev: 0,
             dirty: false,
@@ -71,7 +78,7 @@ impl RecordCell {
                     OverlayKind::Delete => live = false,
                 },
                 StoredOverlay::Typed { kind, .. } => match kind {
-                    TypedOverlayKind::Insert(_) => live = true,
+                    TypedOverlayKind::Insert { .. } => live = true,
                     TypedOverlayKind::Patch { .. } => {}
                     TypedOverlayKind::Delete => live = false,
                 },
@@ -276,6 +283,14 @@ impl RecordCell {
         server_id: &EntityId,
         is_primary: bool,
     ) -> (bool, Option<SharedAny>) {
+        if let Some(row) = self.folded.as_mut().and_then(|folded| folded.row.as_mut()) {
+            if is_primary {
+                row.id = server_id.clone();
+            }
+            for value in row.fields.values_mut() {
+                value.rewrite_temp_id(tmp_id, server_id);
+            }
+        }
         let Some(srv) = self.server.as_mut() else {
             return (false, None);
         };
@@ -370,7 +385,17 @@ impl RecordCell {
             }
         }
         self.overlays = kept;
+        if removed > 0 {
+            self.keep_folded(self.overlays.len());
+        }
         removed
+    }
+
+    /// Until the next job is done, the record is what it was, with the changes that come from here on.
+    pub(crate) fn keep_folded(&mut self, overlays: usize) {
+        if let Some(folded) = &mut self.folded {
+            folded.overlays = overlays;
+        }
     }
 
     /// Clears all overlays on this cell, pushing any typed insert values into `drops`.
@@ -432,26 +457,17 @@ impl RecordCell {
         if self.overlays.is_empty() {
             return server.filter(|row| !row.deleted).map(Cow::Borrowed);
         }
-        if let Some(row) = &self.folded_row {
-            return Some(Cow::Borrowed(row));
+        if let Some(folded) = &self.folded {
+            return folded.row.as_ref().filter(|row| !row.deleted).map(Cow::Borrowed);
         }
         let mut current = server.cloned();
-        for overlay in &self.overlays {
-            match overlay {
-                StoredOverlay::Field(ov) => ov.kind.apply_to(id, &mut current),
-                StoredOverlay::Typed {
-                    kind: TypedOverlayKind::Delete,
-                    ..
-                } => OverlayKind::Delete.apply_to(id, &mut current),
-                StoredOverlay::Typed { .. } => {}
-            }
-        }
+        self.overlays.iter().for_each(|overlay| overlay.apply_to(id, &mut current));
         current.filter(|r| !r.deleted).map(Cow::Owned)
     }
 
     /// Takes in what a recompute job has found out. Returns the value it replaces.
     pub(crate) fn set_folded(&mut self, folded: Folded) -> Option<SharedAny> {
-        self.folded_row = folded.row.map(Box::new);
+        self.folded = Some(Box::new(FoldedRow { row: folded.row, overlays: folded.overlays }));
         core::mem::replace(&mut self.materialized_typed, folded.typed).map(|(_, value)| value)
     }
 
@@ -469,30 +485,29 @@ impl RecordCell {
                 return None;
             }
             match &srv.payload {
-                RowPayload::Typed(tv) => Some((tv.type_id, Shared::clone(&tv.value))),
-                RowPayload::Fields {
-                    typed: Some(tv), ..
-                } => Some((tv.type_id, Shared::clone(&tv.value))),
-                RowPayload::Fields { typed: None, .. } => None,
+                RowPayload::Typed(tv) => Some(tv),
+                RowPayload::Fields { typed, .. } => typed.as_ref(),
             }
         });
+        let shared = |tv: &TypedValue| (tv.type_id, Shared::clone(&tv.value));
         if self.overlays.is_empty() {
-            self.folded_row = None;
+            self.folded = None;
+            let base = base.map(shared);
             let replaced = core::mem::replace(&mut self.materialized_typed, base).map(|(_, v)| v);
             return (None, replaced);
         }
         let has_typed_patch = self.overlays.iter().any(StoredOverlay::is_typed_patch);
         if !has_typed_patch {
-            self.folded_row = None;
-            let mut cur = base;
+            self.folded = None;
+            let mut cur = base.map(shared);
             let mut invalidated_by_field = false;
             for ov in &self.overlays {
                 match ov {
                     StoredOverlay::Typed {
-                        kind: TypedOverlayKind::Insert(tv),
+                        kind: TypedOverlayKind::Insert { value, .. },
                         ..
                     } => {
-                        cur = Some((tv.type_id, Shared::clone(&tv.value)));
+                        cur = Some(shared(value));
                         invalidated_by_field = false;
                     }
                     StoredOverlay::Typed {
@@ -520,12 +535,19 @@ impl RecordCell {
             let replaced = core::mem::replace(&mut self.materialized_typed, next).map(|(_, v)| v);
             return (None, replaced);
         }
+        // The job may have to wait for the end of a transaction. What is known without it is seen at once.
+        if let Some(folded) = &mut self.folded {
+            let new = self.overlays.get(folded.overlays..).unwrap_or_default();
+            new.iter().for_each(|overlay| overlay.apply_to(id, &mut folded.row));
+            folded.overlays = self.overlays.len();
+        }
+        let base = base.cloned();
         let base_row = self.server_entity_row().filter(|r| !r.deleted).cloned();
         let steps = self.overlays.iter().map(|overlay| match overlay {
             StoredOverlay::Field(field) => EntityRecomputeStep::Fields(field.kind.clone()),
             StoredOverlay::Typed { kind, .. } => match kind {
-                TypedOverlayKind::Insert(value) => {
-                    EntityRecomputeStep::Insert(value.type_id, Shared::clone(&value.value))
+                TypedOverlayKind::Insert { value, fields } => {
+                    EntityRecomputeStep::Insert(value.clone(), fields.clone())
                 }
                 TypedOverlayKind::Patch { type_id, apply } => {
                     EntityRecomputeStep::Patch(*type_id, Shared::clone(apply))

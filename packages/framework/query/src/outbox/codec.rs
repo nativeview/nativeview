@@ -167,6 +167,7 @@ fn decode_mutation(r: &mut ByteReader<'_>) -> Result<QueuedMutation, CodecError>
 
 fn encode_undo_entry(entry: &UndoEntry, w: &mut ByteWriter) -> Result<(), CodecError> {
     w.write_u64(entry.source_mutation_id.0);
+    w.write_u64(entry.last_mutation_id.0);
     w.write_str_max(&entry.table, DEFAULT_MAX_BYTES)?;
     w.write_str_max(entry.record_id.as_str(), DEFAULT_MAX_BYTES)?;
     encode_kind(&entry.forward, w)?;
@@ -176,12 +177,14 @@ fn encode_undo_entry(entry: &UndoEntry, w: &mut ByteWriter) -> Result<(), CodecE
 
 fn decode_undo_entry(r: &mut ByteReader<'_>) -> Result<UndoEntry, CodecError> {
     let source_mutation_id = MutationId(r.read_u64()?);
+    let last_mutation_id = MutationId(r.read_u64()?);
     let table = r.read_string(DEFAULT_MAX_BYTES)?;
     let record_id = EntityId(r.read_string(DEFAULT_MAX_BYTES)?);
     let forward = decode_kind(r)?;
     let inverse = decode_kind(r)?;
     Ok(UndoEntry {
         source_mutation_id,
+        last_mutation_id,
         table,
         record_id,
         forward,
@@ -194,7 +197,7 @@ fn encode_undo_step(step: &UndoStep, w: &mut ByteWriter) -> Result<(), CodecErro
 }
 
 fn decode_undo_step(r: &mut ByteReader<'_>) -> Result<UndoStep, CodecError> {
-    decode_list(r, 12, decode_undo_entry)
+    decode_list(r, 16, decode_undo_entry)
 }
 
 fn encode_list<T>(
@@ -214,6 +217,14 @@ fn decode_list<T>(
 ) -> Result<Vec<T>, CodecError> {
     let len = r.read_len(DEFAULT_MAX_ITEMS, min_item_bytes)?;
     (0..len).map(|_| decode(r)).collect()
+}
+
+/// How many bytes some mutations and a step add to a saved outbox.
+pub(super) fn added_size(queue: &[QueuedMutation], step: &UndoStep) -> Result<usize, CodecError> {
+    let mut w = ByteWriter::with_capacity(256);
+    encode_list([queue, &[]], &mut w, encode_mutation)?;
+    encode_undo_step(step, &mut w)?;
+    Ok(w.as_slice().len())
 }
 
 pub(super) fn encode_outbox(image: &OutboxImage<'_>) -> Result<Vec<u8>, CodecError> {

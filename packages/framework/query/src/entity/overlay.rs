@@ -8,7 +8,7 @@ use crate::types::MutationId;
 use super::payload::{StoredOverlay, TypedOverlayKind};
 use super::table::{upsert_recompute_job, EntityRecomputeJob, TempIdPromotion};
 use super::types::{EntityRow, OptimisticOverlay, OverlayKind, SnapshotStamp};
-use super::value::{EntityId, EntityRecord, RecordKey};
+use super::value::{EntityId, EntityRecord, FieldMap, RecordKey};
 use super::{alloc_next_server_rev, EntityCache, OverlayTargets};
 
 impl EntityCache {
@@ -157,12 +157,10 @@ impl EntityCache {
         let (replaced_ov, prep) = {
             let tbl = self.tables.entry(key.table.clone()).or_default();
             let cell = tbl.records.entry(key.id.clone()).or_default();
-            let replaced_ov = if let Some(existing) = cell
-                .overlays
-                .iter_mut()
-                .find(|o| o.mutation_id() == mutation_id)
-            {
-                core::mem::replace(existing, StoredOverlay::Field(overlay)).into_typed_any()
+            let known = cell.overlays.iter().position(|o| o.mutation_id() == mutation_id);
+            let replaced_ov = if let Some(at) = known {
+                cell.keep_folded(at);
+                core::mem::replace(&mut cell.overlays[at], StoredOverlay::Field(overlay)).into_typed_any()
             } else {
                 cell.overlays.push(StoredOverlay::Field(overlay));
                 self.total_overlays += 1;
@@ -411,11 +409,12 @@ impl EntityCache {
                             }
                         }
                         StoredOverlay::Typed {
-                            kind: TypedOverlayKind::Insert(tv),
+                            kind: TypedOverlayKind::Insert { value, fields },
                             ..
                         } => {
-                            if tv.rewrite_temp_id(tmp_id, server_id) {
-                                touched = true;
+                            touched |= value.rewrite_temp_id(tmp_id, server_id);
+                            for value in fields.iter_mut().flat_map(FieldMap::values_mut) {
+                                touched |= value.rewrite_temp_id(tmp_id, server_id);
                             }
                         }
                         StoredOverlay::Typed { .. } => {}

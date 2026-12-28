@@ -2,10 +2,12 @@
 //! [`OutboxFailureKind`], [`OutboxError`], [`DispatchToken`], [`QueuedMutation`],
 //! [`RecordMutation`], and [`CommitOutcome`].
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 
-use crate::entity::{EntityId, EntityRow, FieldMap, FieldOp, OptimisticOverlay, SnapshotStamp};
+use crate::entity::{
+    apply_field_patch, EntityId, EntityRow, FieldMap, FieldOp, OptimisticOverlay, SnapshotStamp,
+};
 use crate::persist::PersistError;
 use crate::types::MutationId;
 
@@ -198,6 +200,8 @@ pub(super) type UndoStep = Vec<UndoEntry>;
 pub(super) struct UndoEntry {
     /// Mutation ID that created this entry (keeps history consistent on discard/merge).
     pub source_mutation_id: MutationId,
+    /// The mutation that did, undid or redid it last. If that one fails, so has the undo or the redo.
+    pub last_mutation_id: MutationId,
     /// Target table name.
     pub table: String,
     /// Target row ID (participates in atomic `tmp:` -> server ID rewriting).
@@ -227,19 +231,59 @@ pub(super) fn compute_inverse(kind: &MutationKind, prev: Option<&EntityRow>) -> 
         MutationKind::Delete => prev.map(|row| MutationKind::Insert {
             fields: row.fields.clone(),
         }),
-        MutationKind::Patch { patch } => {
-            let mut inv = BTreeMap::new();
-            for field in patch.keys() {
-                match prev.and_then(|r| r.fields.get(field)) {
-                    Some(prev_val) => {
-                        inv.insert(field.clone(), FieldOp::Set(prev_val.clone()));
-                    }
-                    None => {
-                        inv.insert(field.clone(), FieldOp::Delete);
-                    }
+        // A patch of a record that is not there changes nothing.
+        MutationKind::Patch { patch } => prev.map(|row| MutationKind::Patch {
+            patch: patch.keys().map(|field| (field.clone(), op_of(&row.fields, field))).collect(),
+        }),
+    }
+}
+
+/// What gives a field the value it has in `fields`.
+fn op_of(fields: &FieldMap, field: &str) -> FieldOp {
+    fields.get(field).cloned().map_or(FieldOp::Delete, FieldOp::Set)
+}
+
+/// Hands down what the change `gone` had found to the `later` changes of the same record: they would bring back what
+/// it did otherwise. Returns those that change nothing any more, because the record they patch was new with `gone`.
+pub(super) fn hand_down<'a>(gone: &UndoEntry, later: impl Iterator<Item = &'a mut UndoEntry>) -> Vec<MutationId> {
+    let mut idle = Vec::new();
+    // The fields that a change in between has found and set. What comes after it is right about them.
+    let mut covered = BTreeSet::new();
+    for entry in later.filter(|entry| entry.table == gone.table && entry.record_id == gone.record_id) {
+        if let MutationKind::Patch { patch } = &mut entry.inverse {
+            for (field, op) in patch {
+                if !covered.insert(field.clone()) {
+                    continue;
+                }
+                match &gone.inverse {
+                    MutationKind::Patch { patch } => {
+                        if let Some(before) = patch.get(field) {
+                            op.clone_from(before);
+                        }
+                    },
+                    MutationKind::Insert { fields } => *op = op_of(fields, field),
+                    MutationKind::Delete => {}
                 }
             }
-            Some(MutationKind::Patch { patch: inv })
+            if gone.inverse == MutationKind::Delete {
+                idle.push(entry.source_mutation_id);
+            }
+            continue;
         }
+        // It took everything away or replaced it, so it brings everything back.
+        match (&mut entry.inverse, &gone.inverse) {
+            (MutationKind::Insert { fields }, MutationKind::Patch { patch }) => {
+                let left = patch.iter().filter(|(field, _)| !covered.contains(*field));
+                apply_field_patch(fields, &left.map(|(field, op)| (field.clone(), op.clone())).collect());
+            }
+            (MutationKind::Insert { fields }, MutationKind::Insert { fields: before }) => {
+                fields.retain(|field, _| covered.contains(field));
+                let left = before.iter().filter(|(field, _)| !covered.contains(*field));
+                fields.extend(left.map(|(field, value)| (field.clone(), value.clone())));
+            }
+            (inverse, _) => inverse.clone_from(&gone.inverse),
+        }
+        break;
     }
+    idle
 }

@@ -241,6 +241,7 @@ impl MutationQueue {
         m.attempts = m.attempts.saturating_sub(1);
         m.retry_after_ms = u64::MAX;
         m.last_error = Some("unauthorized".to_owned());
+        self.saved_size = None;
         true
     }
 
