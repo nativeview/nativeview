@@ -75,6 +75,8 @@ const ONE_VALUE: &str = "one value and this comparison";
 #[derive(Clone)]
 enum Part {
     Test(Test),
+    /// A field that is a condition by itself. Unlike others, it can be empty.
+    Checkbox(usize),
     Number(Number, Unit),
     Text(TextValue),
     /// A field that holds options or records.
@@ -87,7 +89,7 @@ enum Part {
 impl Part {
     const fn name(&self) -> &'static str {
         match self {
-            Self::Test(_) => "a condition",
+            Self::Test(_) | Self::Checkbox(_) => "a condition",
             Self::Number(_, Unit::Literal | Unit::Plain) => "a number",
             Self::Number(_, Unit::Day) => "a day",
             Self::Number(_, Unit::Time) => "a point in time",
@@ -97,6 +99,18 @@ impl Part {
             Self::Nothing => "nothing",
         }
     }
+
+    /// A box as the condition that it is checked.
+    fn settled(self) -> Self {
+        match self {
+            Self::Checkbox(field) => Self::Test(checked(field)),
+            other => other,
+        }
+    }
+}
+
+fn checked(field: usize) -> Test {
+    Test::OneOf(field, [CHECKED].into())
 }
 
 fn mismatch(a: &Part, b: &Part) -> FormulaError {
@@ -129,7 +143,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn condition(&mut self, formula: &Formula, depth: usize) -> Result<Test, FormulaError> {
-        match self.part(formula, depth)? {
+        match self.part(formula, depth)?.settled() {
             Part::Test(test) => Ok(test),
             other => Err(FormulaError::NotACondition(other.name().to_owned())),
         }
@@ -152,7 +166,7 @@ impl<'a> Compiler<'a> {
                     }
                     FieldType::Date => Part::Number(Number::Field(field), Unit::Day),
                     FieldType::DateTime => Part::Number(Number::Field(field), Unit::Time),
-                    FieldType::Checkbox => Part::Test(Test::OneOf(field, [CHECKED].into())),
+                    FieldType::Checkbox => Part::Checkbox(field),
                     FieldType::Choice { .. } | FieldType::Reference { .. } => Part::Ids(field),
                 }
             }
@@ -219,11 +233,12 @@ impl<'a> Compiler<'a> {
             };
             match (&value, option) {
                 // Worked out once for all results. A condition inside a condition would else double its costs.
-                (Part::Test(_), Part::Test(result)) => results.push(result),
+                (Part::Test(_) | Part::Checkbox(_), Part::Test(result)) => results.push(result),
+                (Part::Test(_) | Part::Checkbox(_), Part::Checkbox(field)) => results.push(checked(field)),
                 (value, option) => tests.push(self.compare(comparison, value.clone(), option)?),
             }
         }
-        if let (Part::Test(value), false) = (value, results.is_empty()) {
+        if let (Part::Test(value), false) = (value.settled(), results.is_empty()) {
             tests.push(Test::Among(Box::new(value), results));
         }
         Ok(any_of(tests))
@@ -250,6 +265,12 @@ impl<'a> Compiler<'a> {
             }
             // Nothing is above, below or in anything else, as when a field has no value.
             (_, Part::Nothing) | (Part::Nothing, _) => Ok(Test::Always(false)),
+            (Part::Checkbox(field), other) => {
+                self.compare(comparison, Part::Checkbox(field).settled(), other)
+            }
+            (other, Part::Checkbox(field)) => {
+                self.compare(comparison, other, Part::Checkbox(field).settled())
+            }
             (Part::Test(a), Part::Test(b)) if equality => {
                 Ok(or_not(Test::Among(Box::new(a), vec![b])))
             }
@@ -266,22 +287,14 @@ impl<'a> Compiler<'a> {
                     return Err(FormulaError::Mismatch("a reference and a text".to_owned()));
                 };
                 let code = self.column(field).code(&option.raw);
-                self.compare_code(comparison, field, many, code)
+                self.compare_code(comparison, field, many, Some(code))
             }
             (Part::Ids(field), Part::Record(record)) => {
                 let FieldType::Reference { many, .. } = *self.kind(field) else {
                     return Err(FormulaError::Mismatch("a choice and a record".to_owned()));
                 };
-                match record {
-                    Some(id) => {
-                        let code = self.column(field).code(&id);
-                        self.compare_code(comparison, field, many, code)
-                    }
-                    None if equality || comparison == Contains => {
-                        Ok(Test::Always(comparison == Different))
-                    }
-                    None => Err(FormulaError::Mismatch("records and an order".to_owned())),
-                }
+                let code = record.map(|id| self.column(field).code(&id));
+                self.compare_code(comparison, field, many, code)
             }
             (Part::Ids(a), Part::Ids(b)) if equality || comparison == Contains => {
                 match (self.kind(a), self.kind(b)) {
@@ -311,40 +324,36 @@ impl<'a> Compiler<'a> {
     }
 
     fn is_empty(&self, value: Part) -> Result<Test, FormulaError> {
-        let checkbox = |field: usize| *self.kind(field) == FieldType::Checkbox;
         Ok(match value {
             Part::Number(number, _) => Test::NoNumber(number),
             Part::Text(text) => Test::NoText(text),
             Part::Ids(field) => Test::OneOf(field, [NO_CODE].into()),
             // A checkbox without a value is not checked.
-            Part::Test(Test::OneOf(field, _)) if checkbox(field) => {
-                Test::OneOf(field, [UNCHECKED].into())
-            }
+            Part::Checkbox(field) => Test::OneOf(field, [UNCHECKED].into()),
             Part::Record(record) => Test::Always(record.is_none()),
             Part::Nothing => Test::Always(true),
             other @ Part::Test(_) => return Err(mismatch(&other, &Part::Nothing)),
         })
     }
 
-    /// Compares a field that holds options or records with one of them.
+    /// Compares a field that holds options or records with one of them, or with nobody, whom no record has.
     fn compare_code(
         &self,
         comparison: Comparison,
         field: usize,
         many: bool,
-        code: u32,
+        code: Option<u32>,
     ) -> Result<Test, FormulaError> {
-        let has = Test::OneOf(field, [code].into());
+        let has = code.map_or(Test::Always(false), |code| Test::OneOf(field, [code].into()));
         let choice = matches!(self.kind(field), FieldType::Choice { .. });
-        match comparison {
-            Comparison::Contains if many => Ok(has),
-            Comparison::Equal if !many => Ok(has),
-            Comparison::Different if !many => Ok(Test::Not(Box::new(has))),
-            Comparison::Below | Comparison::AtMost | Comparison::Above | Comparison::AtLeast
-                if choice && !many =>
-            {
-                Ok(Test::Ordered(comparison, field, code))
-            }
+        match (comparison, code) {
+            (Comparison::Contains, _) if many => Ok(has),
+            (Comparison::Equal, _) if !many => Ok(has),
+            (Comparison::Different, _) if !many => Ok(Test::Not(Box::new(has))),
+            (
+                Comparison::Below | Comparison::AtMost | Comparison::Above | Comparison::AtLeast,
+                Some(code),
+            ) if choice && !many => Ok(Test::Ordered(comparison, field, code)),
             _ => Err(FormulaError::Mismatch(
                 if many { "several values and one" } else { ONE_VALUE }.to_owned(),
             )),

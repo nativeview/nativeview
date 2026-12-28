@@ -82,13 +82,15 @@ impl LiveView {
             compiler.known(&compiler.schema.fields()[rank].id)?;
             sort.push((rank, Order::Ascending));
         }
+        let levels = spec.groups.iter().map(|group| level(group, &mut compiler));
+        let levels = levels.collect::<Result<Vec<Level>, _>>()?;
         let by_hand = |(field, order): &(usize, Order)| {
             let ranked = compiler.schema.fields()[*field].kind == FieldType::Rank;
-            (ranked && *order == Order::Ascending).then_some(*field)
+            // The records of a group share the value that divides them, so it cannot order them.
+            let divides = levels.iter().any(|level| level.field == *field);
+            (ranked && !divides && *order == Order::Ascending).then_some(*field)
         };
         let rank = sort.first().and_then(by_hand);
-        let levels = spec.groups.iter().map(|group| level(group, &mut compiler));
-        let levels = levels.collect::<Result<_, _>>()?;
         let totals = spec.totals.iter().map(|asked| total(asked, &mut compiler));
         let totals = totals.collect::<Result<_, _>>()?;
         let shape = Shape { levels, sort, totals };

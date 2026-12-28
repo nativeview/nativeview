@@ -48,6 +48,18 @@ pub(crate) enum TextValue {
     Field(usize),
 }
 
+impl Arithmetic {
+    /// `NaN` if one of them is, or if there is no result.
+    pub(crate) fn apply(self, a: f64, b: f64) -> f64 {
+        canonical(match self {
+            Self::Add => a + b,
+            Self::Subtract => a - b,
+            Self::Multiply => a * b,
+            Self::Divide => a / b,
+        })
+    }
+}
+
 impl Comparison {
     const fn accepts(self, order: Ordering) -> bool {
         match self {
@@ -144,12 +156,7 @@ impl Number {
             Self::Calculate(arithmetic, a, b) => {
                 let a = a.value(columns, environment, row);
                 let b = b.value(columns, environment, row);
-                canonical(match arithmetic {
-                    Arithmetic::Add => a + b,
-                    Arithmetic::Subtract => a - b,
-                    Arithmetic::Multiply => a * b,
-                    Arithmetic::Divide => a / b,
-                })
+                arithmetic.apply(a, b)
             }
         }
     }

@@ -147,7 +147,10 @@ fn a_new_record_is_where_it_was_made() {
             table.insert(random.id(), random.record());
         }
         let mut collection = collection(&table, random.environment());
-        let spec = ViewSpec { filter: None, ..random.view() };
+        let mut spec = random.view();
+        if random.one_in(2) {
+            spec.filter = None;
+        }
         let view = collection.open(spec.clone(), &table).unwrap();
         let (environment, schema) = (collection.environment().clone(), collection.schema().clone());
         let expected = Oracle { schema: &schema, environment: &environment, table: &table }.view(&spec);
@@ -164,8 +167,11 @@ fn a_new_record_is_where_it_was_made() {
                 let id = EntityId::from("new");
                 collection.apply([(&id, Some(&record))]);
                 let new = shown(&collection, view, &to);
-                assert!(new.contains(&id), "seed {seed}: {record:?} {to:?} {spec:?}");
-                if collection.view(view).unwrap().is_ordered_by_hand() && spec.sort.len() < 2 {
+                // The filter can ask for more than one value says.
+                let oracle = Oracle { schema: &schema, environment: &environment, table: &table };
+                let accepted = spec.filter.as_ref().is_none_or(|filter| oracle.accepts(filter, &record));
+                assert_eq!(new.contains(&id), accepted, "seed {seed}: {record:?} {to:?} {spec:?}");
+                if accepted && collection.view(view).unwrap().is_ordered_by_hand() && spec.sort.len() < 2 {
                     let mut expected = old;
                     let at = expected.iter().position(|id| Some(id) == before.as_ref());
                     expected.insert(at.unwrap_or(expected.len()), id);
@@ -388,6 +394,9 @@ fn a_place_for_values_a_field_cannot_hold_is_refused() {
         (Group::by("due", GroupBy::Day), int(1 << 40)),
         (Group::new("title"), text("")),
         (Group::new("place"), text("not a rank")),
+        (Group::by("title", GroupBy::Initial), text("Banana")),
+        (Group::by("title", GroupBy::Initial), text("a")),
+        (Group::by("title", GroupBy::Initial), text("\u{c4}")),
         (Group::new("stage"), text("")),
     ] {
         let (collection, view) = open(record(), Environment::default(), grouped(group.clone()));
@@ -506,4 +515,45 @@ fn any_rank_a_view_sorts_by_is_an_order_people_set() {
     let down = ViewSpec { sort: vec![Sort::descending("shelf")], ..ViewSpec::default() };
     let view = collection.open(down, &table).unwrap();
     assert!(!collection.view(view).unwrap().is_ordered_by_hand());
+}
+
+#[test]
+fn a_rank_that_divides_the_records_does_not_order_them_too() {
+    let ranked = |rank: &str| fields([("place", text(rank))]);
+    let table = Table::from([("a".into(), ranked("i1")), ("b".into(), ranked("i5")), ("c".into(), ranked("i5"))]);
+    let mut collection = collection(&table, Environment::default());
+    let groups = vec![Group::new("place")];
+    let view = collection.open(ViewSpec { groups, ..ViewSpec::default() }, &table).unwrap();
+    assert!(!collection.view(view).unwrap().is_ordered_by_hand());
+    let expected = vec![("a".into(), set("place", text("i5")))];
+    for before in [None, Some("c".into())] {
+        let changes = collection.place(view, &moved("a", vec![text("i1")]), &[text("i5")], before.as_ref());
+        assert_eq!(changes.as_ref(), Ok(&expected));
+    }
+    assert_eq!(collection.fields_at(view, &[text("i7")], None), Ok((ranked("i7"), Vec::new())));
+}
+
+#[test]
+fn a_new_record_gets_numbers_the_filter_works_out() {
+    let environment = || Environment { now_ms: 5 * 86_400_000 + 7, ..Environment::default() };
+    let int = EntityValue::Int;
+    for (filter, expected) in [
+        (field("due").equals(Formula::Today + 1), fields([("due", int(6))])),
+        (field("due").equals(20_000.0), fields([("due", int(20_000))])),
+        ((Formula::Now.day() - 2).equals(field("due")), fields([("due", int(3))])),
+        (field("made").equals(Formula::Now), fields([("made", int(5 * 86_400_000 + 7))])),
+        (field("amount").equals(3), fields([("amount", EntityValue::Float(3.0))])),
+        (field("seats").equals(3.0), fields([("seats", int(3))])),
+        // No record can have these.
+        (field("seats").equals(1.5), FieldMap::new()),
+        (field("due").equals(1.5), FieldMap::new()),
+        (field("amount").equals(Formula::from(1) / 0), FieldMap::new()),
+        // And these say nothing about one record alone.
+        (field("amount").equals(field("seats") + 1), FieldMap::new()),
+    ] {
+        let spec = ViewSpec { filter: Some(filter.clone()), sort: vec![Sort::ascending("title")], ..ViewSpec::default() };
+        let (collection, view) = open(FieldMap::new(), environment(), spec);
+        let made = collection.fields_at(view, &[], None);
+        assert_eq!(made, Ok((expected, Vec::new())), "{:?}", filter.to_value());
+    }
 }

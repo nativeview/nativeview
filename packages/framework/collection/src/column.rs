@@ -141,8 +141,10 @@ pub(crate) fn number_in(kind: &FieldType, value: Option<&EntityValue>) -> f64 {
     match (kind, value) {
         (FieldType::Number, Some(EntityValue::Float(value))) => canonical(*value),
         // Some programs write whole numbers as `2.0`.
-        (FieldType::Integer, Some(EntityValue::Float(value))) if (*value as i64) as f64 == *value => {
-            canonical(*value)
+        (FieldType::Integer, Some(EntityValue::Float(value))) => {
+            // 2^63 is the first number that is too large, and turning it into an `i64` would hide that.
+            let is_whole = *value < 9_223_372_036_854_775_808.0 && (*value as i64) as f64 == *value;
+            if is_whole { canonical(*value) } else { f64::NAN }
         }
         (FieldType::Number | FieldType::Integer, Some(EntityValue::Int(value))) => *value as f64,
         (FieldType::Date, Some(EntityValue::Int(day))) if day.unsigned_abs() <= MAX_DAYS as u64 => {
@@ -155,6 +157,12 @@ pub(crate) fn number_in(kind: &FieldType, value: Option<&EntityValue>) -> f64 {
         }
         _ => f64::NAN,
     }
+}
+
+/// Whether a field of this kind can hold a number. There is a last day, and there are no halves of an integer.
+pub(crate) fn can_hold(kind: &FieldType, number: f64) -> bool {
+    let stored = Column::stored(kind, &Cell::Number(number), |_| "");
+    number_in(kind, Some(&stored)) == number
 }
 
 /// The text a field of this kind holds. An empty one is none.

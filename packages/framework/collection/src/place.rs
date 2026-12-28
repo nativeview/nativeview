@@ -10,7 +10,7 @@ use std::fmt;
 use nativeview_query::{EntityId, EntityValue, FieldMap, FieldOp, FieldPatch};
 
 use crate::collection::{Collection, ViewId};
-use crate::column::{Cell, Column, NO_CODE, Text, id_in, number_in};
+use crate::column::{Cell, Column, NO_CODE, Text, can_hold, id_in};
 use crate::environment::Span;
 use crate::formula::{Comparison, Formula};
 use crate::live::level::{Divide, Key, Level};
@@ -189,22 +189,25 @@ impl Collection {
                 let id = id_in(kind, value).filter(|_| is_reference)?;
                 return Some(Key::Code(unseen.code(id)));
             };
-            let is_group = match key {
+            let column = self.columns.get(level.field)?;
+            let is_there = || shown.group(&values[..=depth]).is_some();
+            let is_group = match &key {
                 // A day in the middle of a month is no month.
                 Key::Number(number) => match level.divide {
                     Divide::Times(span) => {
-                        span.start(number as i64, self.environment.week_start) as f64 == number
+                        span.start(*number as i64, self.environment.week_start) as f64 == *number
                     }
-                    _ => level.start(number, &self.environment) == number,
+                    _ => level.start(*number, &self.environment) == *number,
                 },
+                // `Acme` is no first letter.
+                Key::Text(text) => level.key_of(text, column) == key || is_there(),
                 // A box is checked or not.
                 Key::Nothing => *kind != FieldType::Checkbox,
                 // An option that is gone from the schema is a group as long as records have it.
                 Key::Code(code) if matches!(kind, FieldType::Choice { .. }) => {
-                    self.columns.get(level.field)?.is_option(code)
-                        || shown.group(&values[..=depth]).is_some()
+                    column.is_option(*code) || is_there()
                 }
-                _ => true,
+                Key::Code(_) => true,
             };
             is_group.then_some(key)
         };
@@ -248,9 +251,7 @@ impl Collection {
         // Or for what a field cannot hold, as an hour after the last day of all.
         let fits = |(field, cell): &(usize, Cell)| match cell {
             Cell::Number(number) if !number.is_nan() => {
-                let kind = &self.schema.fields()[*field].kind;
-                let stored = Column::stored(kind, cell, |_| "");
-                number_in(kind, Some(&stored)) == *number
+                can_hold(&self.schema.fields()[*field].kind, *number)
             }
             _ => true,
         };
@@ -409,6 +410,22 @@ impl Collection {
         (own, others)
     }
 
+    /// The number a formula stands for, if it is the same for every record.
+    fn number_of(&self, formula: &Formula) -> Option<f64> {
+        let number = match formula {
+            Formula::Value(EntityValue::Int(number)) => *number as f64,
+            Formula::Value(EntityValue::Float(number)) => *number,
+            Formula::Today => self.environment.today() as f64,
+            Formula::Now => self.environment.now_ms as f64,
+            Formula::DayOf(time) => self.environment.day_of(self.number_of(time)? as i64) as f64,
+            Formula::Calculate(arithmetic, a, b) => {
+                arithmetic.apply(self.number_of(a)?, self.number_of(b)?)
+            }
+            _ => return None,
+        };
+        number.is_finite().then_some(number + 0.0)
+    }
+
     /// Values a record needs so that a filter lets it in, where there is only one that does.
     fn asked_for(&self, filter: &Formula, values: &mut Vec<(usize, Cell)>) {
         let (id, value) = match filter {
@@ -427,16 +444,6 @@ impl Collection {
             },
             _ => return,
         };
-        let value = match value {
-            Formula::Value(value) => value.clone(),
-            Formula::Me => match &self.environment.me {
-                Some(me) => EntityValue::Ref(me.clone()),
-                None => return,
-            },
-            Formula::Today => EntityValue::Int(self.environment.today()),
-            Formula::Now => EntityValue::Int(self.environment.now_ms),
-            _ => return,
-        };
         let Some(field) = self.schema.position(id) else {
             return;
         };
@@ -448,7 +455,20 @@ impl Collection {
         if *kind == FieldType::Text && matches!(filter, Formula::Compare(Comparison::Contains, ..)) {
             return;
         }
-        let cell = column.read(kind, &value);
+        let cell = match (kind, value) {
+            (FieldType::Number | FieldType::Integer | FieldType::Date | FieldType::DateTime, value) => {
+                match self.number_of(value) {
+                    Some(number) if can_hold(kind, number) => Cell::Number(number),
+                    _ => return,
+                }
+            }
+            (_, Formula::Value(value)) => column.read(kind, value),
+            (_, Formula::Me) => match &self.environment.me {
+                Some(me) => column.read(kind, &EntityValue::Ref(me.clone())),
+                None => return,
+            },
+            _ => return,
+        };
         match values.iter_mut().find(|(known, _)| *known == field) {
             Some((_, Cell::Many(codes))) => {
                 if let Cell::Many(more) = cell {

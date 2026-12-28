@@ -59,7 +59,11 @@ impl Oracle<'_> {
         };
         match (kind, value) {
             (FieldType::Checkbox, value) => Plain::Bool(*value == EntityValue::Bool(true)),
-            (FieldType::Integer, EntityValue::Float(number)) if number.fract() != 0.0 => Plain::Nothing,
+            (FieldType::Integer, EntityValue::Float(number))
+                if number.fract() != 0.0 || !(-(2f64.powi(63))..2f64.powi(63)).contains(number) =>
+            {
+                Plain::Nothing
+            }
             (FieldType::Number | FieldType::Integer, EntityValue::Float(number)) if number.is_finite() => {
                 Plain::Number(if *number == 0.0 { 0.0 } else { *number })
             }
@@ -206,6 +210,8 @@ impl Oracle<'_> {
             }
             // Nobody is nobody, not even the same nobody.
             (Plain::Record(None), _) | (_, Plain::Record(None)) => false,
+            // A box that is not checked is empty.
+            (Plain::Bool(done), Plain::Nothing) | (Plain::Nothing, Plain::Bool(done)) => equal && !done,
             (a, b) => equal && is_nothing(a) && is_nothing(b),
         }
     }

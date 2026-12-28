@@ -94,6 +94,10 @@ impl Random {
                 let quarters = self.quarters();
                 EntityValue::Float(*self.pick(&[-0.0, 0.0, 2.5, quarters]))
             }
+            // Some whole numbers with a point, and some that are none or too large for one.
+            "seats" if self.one_in(8) => {
+                EntityValue::Float(*self.pick(&[3.0, -2.0, 1.5, 1e300, 9_223_372_036_854_775_808.0]))
+            }
             "seats" => EntityValue::Int(self.below(9) as i64 - 4),
             "done" => EntityValue::Bool(self.one_in(2)),
             "due" => EntityValue::Int(self.day()),
@@ -142,7 +146,7 @@ impl Random {
             };
         }
         let title = *self.pick(&["ac", "E", "ä", "2", "", "nothing"]);
-        match self.below(29) {
+        match self.below(31) {
             0 => field("title").contains(title),
             1 => field("title").starts_with(title),
             2 => field("title").ends_with(title),
@@ -174,6 +178,8 @@ impl Random {
             25 => field("done").one_of([field("title").empty(), field("amount").above(0)]),
             26 => field("title").contains("\u{301}"),
             27 => field("done").one_of([Formula::Value(EntityValue::Null)]),
+            28 => field("done").equals(EntityValue::Null),
+            29 => field("due").equals(Formula::Today + 1),
             _ => field(*self.pick(&KINDS)).empty(),
         }
     }
@@ -190,7 +196,7 @@ impl Random {
             GroupBy::Quarter,
             GroupBy::Year,
         ];
-        let id = *self.pick(&KINDS[..10]);
+        let id = *self.pick(&KINDS);
         let by = match id {
             "due" | "made" if !self.one_in(4) => *self.pick(&spans),
             "title" if self.one_in(2) => GroupBy::Initial,

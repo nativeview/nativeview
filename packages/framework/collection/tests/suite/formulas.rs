@@ -72,6 +72,8 @@ fn filters_let_in_what_they_say() {
         (field("seats").equals(3), "seats", float(3.0), true),
         (field("seats").empty(), "seats", float(1.5), true),
         (field("seats").empty(), "seats", float(1e300), true),
+        (field("seats").empty(), "seats", float(9_223_372_036_854_775_808.0), true),
+        (field("seats").empty(), "seats", float(-9_223_372_036_854_775_808.0), false),
         // Options come in the order of the schema.
         (field("stage").equals("won"), "stage", text("won"), true),
         (field("stage").equals("Won"), "stage", text("won"), false),
@@ -105,6 +107,9 @@ fn filters_let_in_what_they_say() {
         (!field("done"), "done", EntityValue::Null, true),
         (field("done").equals(false), "done", EntityValue::Null, true),
         (field("done").empty(), "done", EntityValue::Bool(false), true),
+        (field("done").equals(null()), "done", EntityValue::Null, true),
+        (null().differs(field("done")), "done", EntityValue::Bool(true), true),
+        (field("done").equals(field("done")), "done", EntityValue::Bool(true), true),
         (field("done").one_of([true]), "done", EntityValue::Bool(true), true),
         (field("done").one_of([true, false]), "done", EntityValue::Null, true),
         (field("done").one_of([Formula::from(true), null()]), "done", EntityValue::Null, true),
@@ -196,6 +201,15 @@ fn what_does_not_go_together_is_refused_before_any_record_is_read() {
         field("owner").equals("ann"),
         field("owner").above(EntityId::from("ann")),
         field("owner").above(Formula::Me),
+        field("owner").contains(Formula::Me),
+        field("watchers").equals(Formula::Me),
+        field("watchers").differs(Formula::Me),
+        Formula::Me.equals(field("watchers")),
+        // A box can be empty, whether it is cannot.
+        field("done").empty().empty(),
+        field("done").empty().equals(EntityValue::Null),
+        field("done").equals(EntityValue::Null).equals(EntityValue::Null),
+        field("done").one_of([EntityValue::Null]).empty(),
         (field("due") * 2).empty(),
         (field("due") + field("due")).empty(),
         (field("made") + 1).empty(),
@@ -208,8 +222,11 @@ fn what_does_not_go_together_is_refused_before_any_record_is_read() {
     ];
     for filter in mismatched {
         let said = format!("{:?}", filter.to_value());
-        let refused = shows_in(environment(), filter, FieldMap::new());
-        assert!(matches!(refused, Err(ViewError::Filter(FormulaError::Mismatch(_)))), "{said}: {refused:?}");
+        // It does not depend on who is looking, or a view could open today and not tomorrow.
+        for me in [Some("ann".into()), None] {
+            let refused = shows_in(Environment { me, ..environment() }, filter.clone(), FieldMap::new());
+            assert!(matches!(refused, Err(ViewError::Filter(FormulaError::Mismatch(_)))), "{said}: {refused:?}");
+        }
     }
     let mut deep = field("done");
     for _ in 0..30 {
