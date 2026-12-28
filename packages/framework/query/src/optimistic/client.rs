@@ -355,21 +355,25 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     {
         struct EntityOptGuard<'a> {
             entities: &'a crate::entity::EntityStore,
+            start_epoch: u64,
             handle: Option<crate::entity::EntityOptimisticHandle>,
         }
         impl Drop for EntityOptGuard<'_> {
             fn drop(&mut self) {
                 if let Some(h) = self.handle.take()
                     && h.touched_count() > 0
+                    && self.entities.clear_epoch() == self.start_epoch
                 {
                     self.entities.rollback_optimistic(&h);
                 }
             }
         }
 
+        let start_epoch = entities.clear_epoch();
         let entity_handle = entities.apply_optimistic(|tx| P::apply_entity_optimistic(args, tx));
         let mut entity_guard = EntityOptGuard {
             entities,
+            start_epoch,
             handle: (entity_handle.touched_count() > 0).then_some(entity_handle),
         };
         let res = self
@@ -377,8 +381,12 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             .await;
         match res {
             Ok(ok) => {
-                if let Some(h) = entity_guard.handle.take() {
-                    entities.settle_optimistic(&h);
+                let handle = entity_guard.handle.take();
+                if entities.clear_epoch() == start_epoch {
+                    P::on_settled(args, &ok.0.value, entities);
+                    if let Some(h) = handle {
+                        entities.settle_optimistic(&h);
+                    }
                 }
                 Ok(ok)
             }

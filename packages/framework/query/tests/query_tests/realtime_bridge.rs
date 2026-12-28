@@ -463,3 +463,69 @@ fn http_sse_realtime_source_loopback_events_pause_resume_last_event_id_and_401()
     bridge_401.close();
     let _ = srv_401.join();
 }
+
+#[test]
+fn realtime_directive_batch_applies_entity_patch_and_invalidation_with_bounded_depth() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let client = QueryClient::with_clock(
+        ScriptedTransport::default(),
+        CborCodec::default(),
+        clock,
+        QueryClientConfig::default(),
+    );
+    let entities = EntityStore::with_clock(client.clock());
+    let h = client
+        .subscribe::<crate::GetItem>(&7, QueryOptions::default().stale_time_ms(60_000))
+        .unwrap();
+    let _ = block_on(client.fetch_handle::<crate::GetItem>(h)).unwrap();
+    assert!(!client.read::<crate::GetItem>(h).is_invalidated);
+
+    let src = Arc::new(MemoryRealtimeSource::new());
+    let decoder = Shared::new(|raw: &RealtimeRawEvent| {
+        if raw.event == "combo" {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("title".to_owned(), EntityValue::Text("Patched".into()));
+            return RealtimeDirective::Batch(vec![
+                RealtimeDirective::EntityPatch(RealtimeRowPatch::Upsert {
+                    table: "items".into(),
+                    id: EntityId::new("7"),
+                    fields,
+                    sequence: 3,
+                }),
+                RealtimeDirective::InvalidateTags(vec![Tag64::keyed("item", 7u64)]),
+            ]);
+        }
+        if raw.event == "deep" {
+            let mut d = RealtimeDirective::InvalidateAll;
+            for _ in 0..32 {
+                d = RealtimeDirective::Batch(vec![d]);
+            }
+            return d;
+        }
+        RealtimeDirective::Ignore
+    });
+
+    let bridge = RealtimeBridge::attach(
+        &client,
+        Some(entities.clone()),
+        Arc::clone(&src),
+        decoder,
+        RealtimeBridgeConfig::default().with_coalesce_ms(0),
+    );
+
+    src.emit_event(RealtimeRawEvent::new("combo", "", Some("b1".into())));
+    assert!(client.read::<crate::GetItem>(h).is_invalidated);
+    assert_eq!(
+        entities
+            .effective_row("items", &EntityId::new("7"))
+            .unwrap()
+            .fields["title"],
+        EntityValue::Text("Patched".into())
+    );
+
+    let _ = block_on(client.fetch_handle::<crate::GetItem>(h)).unwrap();
+    assert!(!client.read::<crate::GetItem>(h).is_invalidated);
+    src.emit_event(RealtimeRawEvent::new("deep", "", None));
+    assert!(!client.read::<crate::GetItem>(h).is_invalidated);
+    bridge.close();
+}

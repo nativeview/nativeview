@@ -250,7 +250,8 @@ fn action_key_const_hashing_zero_alloc_and_optimistic_action_execution() {
     assert!(client.read::<GetItem>(h).data.is_none());
     assert_eq!(store.get::<BoardItem>("5").unwrap().title, "Original");
 
-    // 2. Success settles both cleanly.
+    // 2. Success settles both cleanly and `clock()` matches configured clock.
+    assert_eq!(client.clock().now_ms(), 2_000);
     transport.action_fail.store(0, Ordering::Relaxed);
     let (reply, refetch) =
         block_on(client.execute_optimistic_action_with_entities::<RenameItem>(&input, &store))
@@ -454,4 +455,91 @@ fn unauthorized_storm_deduplicates_per_clear_epoch_and_ignores_stale_401s() {
     client.clear_unauthorized_callback(tok);
     assert!(!client.notify_unauthorized(UnauthorizedSource::Realtime, 2));
     assert_eq!(events.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn optimistic_action_on_settled_commits_server_truth_before_retiring_overlay() {
+    use nativeview_rpc::procedures;
+
+    procedures! {
+        action CommitBoardItem = "opt.v1.Board/Commit" (RenameInput) -> Item, DemoErr;
+    }
+
+    impl OptimisticAction<CborCodec> for CommitBoardItem {
+        fn apply_entity_optimistic(
+            args: &Self::Args,
+            tx: &mut nativeview_query::EntityOptimisticTx<'_>,
+        ) {
+            tx.insert(BoardItem {
+                id: args.id.to_string(),
+                title: format!("Optimistic:{}", args.title),
+            });
+        }
+
+        fn on_settled(
+            _args: &Self::Args,
+            output: &Self::Output,
+            entities: &nativeview_query::EntityStore,
+        ) {
+            // Must run while overlay is still active (zero flicker before overlay retires!).
+            assert!(
+                entities
+                    .record_status::<BoardItem>(&output.id.to_string())
+                    .is_optimistic
+            );
+            entities.upsert(BoardItem {
+                id: output.id.to_string(),
+                title: format!("Confirmed:{}", output.title),
+            });
+        }
+    }
+
+    struct CommitTransport;
+    impl Transport for CommitTransport {
+        fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
+            Box::pin(async move {
+                let input: RenameInput = CborCodec::default().decode_bounded(&req.body).unwrap();
+                let mut body = Vec::new();
+                CborCodec::default()
+                    .encode_into(
+                        &Item {
+                            id: input.id,
+                            title: input.title,
+                            closed: false,
+                        },
+                        &mut body,
+                    )
+                    .unwrap();
+                Ok(RawReply {
+                    http_status: 200,
+                    kind: ReplyKind::Ok,
+                    invalidated_tags: Vec::new(),
+                    invalidate_all: false,
+                    body: Bytes::from(body),
+                })
+            })
+        }
+    }
+
+    let clock = Shared::new(ManualClock::new(1_000));
+    let client = QueryClient::with_clock(
+        CommitTransport,
+        CborCodec::default(),
+        clock,
+        QueryClientConfig::default(),
+    );
+    let store = nativeview_query::EntityStore::with_clock(client.clock());
+    let input = RenameInput {
+        id: 42,
+        title: "Shipped".into(),
+    };
+    let (reply, _) =
+        block_on(client.execute_optimistic_action_with_entities::<CommitBoardItem>(&input, &store))
+            .expect("commit ok");
+    assert_eq!(reply.value.title, "Shipped");
+    assert_eq!(
+        store.get::<BoardItem>("42").unwrap().title,
+        "Confirmed:Shipped"
+    );
+    assert!(!store.record_status::<BoardItem>("42").is_optimistic);
 }

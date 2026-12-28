@@ -150,7 +150,7 @@ where
         st.last_clear_epoch = cur_clear;
         st.needs_clear_reload = st.enabled;
         let _ = st.store.reset();
-        let retained: Vec<RetainedSlot<C>> = st.retained.drain(..).collect();
+        let retained: Vec<RetainedSlot<C>> = core::mem::take(&mut st.retained);
         (st.bridge.clone(), st.take_all_tasks(), retained, st.enabled)
     }) else {
         return;
@@ -408,7 +408,7 @@ where
                 }
                 let (changed, _evicted) = st.store.commit_refetch_window(&ticket, rebuilt_pages);
                 if changed && st.store.error_ref().is_none() {
-                    to_release.extend(st.retained.drain(..));
+                    to_release.append(&mut st.retained);
                     for (cur, mut guard, committed_ver) in guards.drain(..) {
                         let page_retained =
                             st.store.retained_pages().iter().any(|p| p.cursor == cur);

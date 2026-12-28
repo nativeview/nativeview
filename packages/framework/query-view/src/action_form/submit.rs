@@ -1,17 +1,60 @@
-//! Submission pipelines (controlled, DOM/external pairs, optimistic rollback, and immutable
-//! snapshot validation + RPC settlement) for [`super::UseActionForm`].
+//! Submission pipelines (controlled, DOM/external pairs, optimistic rollback with `&P::Args` and
+//! `OptimisticAction`, and immutable snapshot validation + RPC settlement) for
+//! [`super::UseActionForm`].
 
 use std::rc::Rc;
 
-use nativeview_query::{OptimisticDropGuard, OptimisticTx, Shared};
+use nativeview_query::{
+    ActionKey, EntityOptimisticTx, EntityStore, OptimisticDropGuard, OptimisticTx, Shared,
+};
 use nativeview_reactive::Callback;
 use nativeview_rpc::{
     Action, CborCodec, DomainStatus, FormDecode, FormPairs, Procedure, RpcCodec, RpcError,
     DEFAULT_MAX_FORM_FIELDS,
 };
 
+use crate::action_hooks::EntityOptimisticDropGuard;
+
 use super::state::{ActionFormState, SubmittedSnapshot};
 use super::UseActionForm;
+
+type FormOptimisticFn<A> = Rc<dyn Fn(&A, &mut OptimisticTx<'_, CborCodec>)>;
+type FormOptimisticOnceFn<A> = Box<dyn FnOnce(&A, &mut OptimisticTx<'_, CborCodec>)>;
+
+/// Optimistic submission strategy configured on [`super::ActionForm`].
+pub(super) enum FormOptimisticMode<P: Procedure<Effect = Action> + 'static> {
+    Custom(FormOptimisticFn<P::Args>),
+    DefaultOptimistic {
+        action_key: fn(&P::Args) -> ActionKey,
+        apply_query: fn(&P::Args, &mut OptimisticTx<'_, CborCodec>),
+        apply_entity: fn(&P::Args, &mut EntityOptimisticTx<'_>),
+        on_settled: fn(&P::Args, &P::Output, &EntityStore),
+    },
+}
+
+impl<P: Procedure<Effect = Action> + 'static> Clone for FormOptimisticMode<P> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Custom(f) => Self::Custom(Rc::clone(f)),
+            Self::DefaultOptimistic {
+                action_key,
+                apply_query,
+                apply_entity,
+                on_settled,
+            } => Self::DefaultOptimistic {
+                action_key: *action_key,
+                apply_query: *apply_query,
+                apply_entity: *apply_entity,
+                on_settled: *on_settled,
+            },
+        }
+    }
+}
+
+enum OnceOptimistic<P: Procedure<Effect = Action> + 'static> {
+    FnOnce(FormOptimisticOnceFn<P::Args>),
+    Mode(FormOptimisticMode<P>),
+}
 
 impl<P> UseActionForm<P>
 where
@@ -59,12 +102,40 @@ where
         on_success: Option<Callback<P::Output>>,
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     ) {
-        submit_dom_pairs(*self, pairs, reset_on_success, on_success, on_error, None);
+        submit_dom_pairs(
+            *self,
+            pairs,
+            reset_on_success,
+            None,
+            on_success,
+            on_error,
+            None,
+        );
     }
 
     /// Submits the current form state with an optimistic query patch sharing `UseAction`
     /// data/error settlement and automatic rollback on error or unmount.
     pub fn submit_optimistic<Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>) + 'static>(
+        &self,
+        reset_on_success: bool,
+        optimistic: Opt,
+        on_success: Option<Callback<P::Output>>,
+        on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    ) {
+        self.submit_optimistic_with_args(
+            reset_on_success,
+            move |_args, tx| optimistic(tx),
+            on_success,
+            on_error,
+        );
+    }
+
+    /// Submits the current form state with an optimistic query patch closure that receives the
+    /// decoded, validated `&P::Args` before sending the RPC (rolling back automatically on error
+    /// or cancellation).
+    pub fn submit_optimistic_with_args<
+        Opt: FnOnce(&P::Args, &mut OptimisticTx<'_, CborCodec>) + 'static,
+    >(
         &self,
         reset_on_success: bool,
         optimistic: Opt,
@@ -83,7 +154,7 @@ where
             FormPairs::from_pairs(snap.pairs.clone()),
             snap,
             reset_on_success,
-            Some(Box::new(optimistic)),
+            Some(OnceOptimistic::FnOnce(Box::new(optimistic))),
             on_success,
             on_error,
             None,
@@ -97,13 +168,14 @@ where
         on_success: Option<Callback<P::Output>>,
         on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     ) {
-        submit_controlled(*self, reset_on_success, on_success, on_error, None);
+        submit_controlled(*self, reset_on_success, None, on_success, on_error, None);
     }
 }
 
 pub(super) fn submit_controlled<P>(
     ctrl: UseActionForm<P>,
     reset_on_success: bool,
+    optimistic: Option<FormOptimisticMode<P>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -120,17 +192,19 @@ pub(super) fn submit_controlled<P>(
         FormPairs::from_pairs(snap.pairs.clone()),
         snap,
         reset_on_success,
-        None,
+        optimistic.map(OnceOptimistic::Mode),
         on_success,
         on_error,
         on_rejected,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn submit_dom_pairs<P>(
     ctrl: UseActionForm<P>,
     pairs: FormPairs,
     reset_on_success: bool,
+    optimistic: Option<FormOptimisticMode<P>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -154,7 +228,7 @@ pub(super) fn submit_dom_pairs<P>(
         pairs,
         snap,
         reset_on_success,
-        None,
+        optimistic.map(OnceOptimistic::Mode),
         on_success,
         on_error,
         on_rejected,
@@ -167,7 +241,7 @@ fn submit_snapshot_inner<P>(
     pairs: FormPairs,
     snap: SubmittedSnapshot,
     reset_on_success: bool,
-    optimistic: Option<Box<dyn FnOnce(&mut OptimisticTx<'_, CborCodec>)>>,
+    optimistic: Option<OnceOptimistic<P>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -220,12 +294,76 @@ fn submit_snapshot_inner<P>(
             }
         }
         Ok(typed_args) => {
-            let (client, pending_guard) = ctrl.action.begin_pending_guard();
+            let key = match &optimistic {
+                Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
+                    action_key,
+                    ..
+                })) => Some(action_key(&typed_args)),
+                _ => None,
+            };
+            let bridge = ctrl.action.bridge();
+            let (client, pending_guard) = ctrl.action.begin_pending_guard_for(key);
             let req_seq = pending_guard.req_seq;
-            let opt_guard = optimistic.map(|f| OptimisticDropGuard {
-                client: client.clone(),
-                handle: Some(client.apply_optimistic(f)),
-            });
+            let start_clear_epoch = pending_guard.start_clear_epoch;
+
+            let (opt_guard, entity_guard, on_settled_fn) = match optimistic {
+                None => (None, None, None),
+                Some(OnceOptimistic::FnOnce(f)) => {
+                    let h = client.apply_optimistic(|tx| f(&typed_args, tx));
+                    if h.touched_count() > 0 {
+                        let _ = bridge.flush_dirty_slots();
+                    }
+                    (
+                        Some(OptimisticDropGuard {
+                            client: client.clone(),
+                            handle: Some(h),
+                        }),
+                        None,
+                        None,
+                    )
+                }
+                Some(OnceOptimistic::Mode(FormOptimisticMode::Custom(f))) => {
+                    let h = client.apply_optimistic(|tx| f(&typed_args, tx));
+                    if h.touched_count() > 0 {
+                        let _ = bridge.flush_dirty_slots();
+                    }
+                    (
+                        Some(OptimisticDropGuard {
+                            client: client.clone(),
+                            handle: Some(h),
+                        }),
+                        None,
+                        None,
+                    )
+                }
+                Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
+                    apply_query,
+                    apply_entity,
+                    on_settled,
+                    ..
+                })) => {
+                    let entities = bridge.entity_store().clone();
+                    let start_entity_epoch = entities.clear_epoch();
+                    let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
+                    let eh = entities.apply_optimistic(|tx| apply_entity(&typed_args, tx));
+                    if qh.touched_count() > 0 || eh.touched_count() > 0 {
+                        let _ = bridge.flush_dirty_slots();
+                    }
+                    (
+                        Some(OptimisticDropGuard {
+                            client: client.clone(),
+                            handle: Some(qh),
+                        }),
+                        Some(EntityOptimisticDropGuard {
+                            entities,
+                            start_clear_epoch: start_entity_epoch,
+                            handle: (eh.touched_count() > 0).then_some(eh),
+                        }),
+                        Some(on_settled),
+                    )
+                }
+            };
+
             let (state, action, mounted_cb) =
                 (ctrl.state, ctrl.action, ctrl.mounted.with(Rc::clone));
             let _ = state.try_write(|st| {
@@ -235,10 +373,17 @@ fn submit_snapshot_inner<P>(
             });
             action.spawn_in_provider(async move {
                 let result = action
-                    .call_opt_with_pending_guard(client, typed_args, pending_guard, opt_guard)
+                    .call_opt_with_pending_guard(
+                        client,
+                        typed_args,
+                        pending_guard,
+                        opt_guard,
+                        entity_guard,
+                        on_settled_fn,
+                    )
                     .await;
                 match result {
-                    Ok(reply) if action.is_latest_seq(req_seq) => {
+                    Ok(reply) if action.is_latest_seq_in_epoch(req_seq, start_clear_epoch) => {
                         let _ = state.try_write(|st| {
                             st.submit_count = st.submit_count.saturating_add(1);
                             st.field_errors.clear();
@@ -252,7 +397,7 @@ fn submit_snapshot_inner<P>(
                             let _ = cb.try_call(reply.value);
                         }
                     }
-                    Err(err) if action.is_latest_seq(req_seq) => {
+                    Err(err) if action.is_latest_seq_in_epoch(req_seq, start_clear_epoch) => {
                         let mut rejected = Vec::new();
                         let _ = state.try_write(|st| {
                             match err.as_ref() {

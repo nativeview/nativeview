@@ -36,6 +36,29 @@ extern "C" {
     fn nv_storage_remove(storage: &JsValue, key: &str) -> Result<(), JsValue>;
 }
 
+pub(crate) fn open_storage(session: bool) -> Result<JsValue, PersistError> {
+    nv_storage_open(session).map_err(|err| {
+        let kind = if session {
+            "sessionStorage"
+        } else {
+            "localStorage"
+        };
+        PersistError::Storage(format!("{kind} unavailable: {err:?}"))
+    })
+}
+
+pub(crate) fn storage_get_item(storage: &JsValue, key: &str) -> Result<Option<String>, String> {
+    nv_storage_get(storage, key).map_err(|err| format!("storage.getItem failed: {err:?}"))
+}
+
+pub(crate) fn storage_set_item(storage: &JsValue, key: &str, value: &str) -> Result<(), String> {
+    nv_storage_set(storage, key, value).map_err(|err| format!("storage.setItem failed: {err:?}"))
+}
+
+pub(crate) fn storage_remove_item(storage: &JsValue, key: &str) -> Result<(), String> {
+    nv_storage_remove(storage, key).map_err(|err| format!("storage.removeItem failed: {err:?}"))
+}
+
 /// Browser `localStorage` / `sessionStorage` [`QueryPersister`] storing base64-encoded `NVQP`
 /// binary envelopes without pulling in `web-sys`.
 #[derive(Clone)]

@@ -7,10 +7,12 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_query::Shared;
+use nativeview_query::{
+    ActionKey, EntityOptimisticTx, EntityStore, OptimisticAction, OptimisticTx, Shared,
+};
 use nativeview_reactive::{
     create_child_scope, current_scope_id, in_scope, provide_context_in_scope, try_use_context,
-    Callback,
+    Callback, StoredValue,
 };
 use nativeview_rpc::{
     Action, CborCodec, DomainStatus, FormDecode, FormPairs, Procedure, RpcCodec, RpcError,
@@ -24,7 +26,7 @@ use nativeview_view::{
 };
 use nativeview_web_html::{FormMethod, HtmlForm, HtmlFormEvent};
 
-use super::submit::{submit_controlled, submit_dom_pairs};
+use super::submit::{submit_controlled, submit_dom_pairs, FormOptimisticMode};
 use super::{use_action_form, UseActionForm};
 
 static NEXT_FORM_ERROR_ID: AtomicU64 = AtomicU64::new(1);
@@ -32,6 +34,7 @@ static NEXT_FORM_ERROR_ID: AtomicU64 = AtomicU64::new(1);
 struct ActionFormSubmitContext<P: Procedure<Effect = Action> + 'static> {
     ctrl: UseActionForm<P>,
     reset_on_success: bool,
+    optimistic: StoredValue<Option<FormOptimisticMode<P>>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -49,6 +52,7 @@ impl<P: Procedure<Effect = Action> + 'static> Copy for ActionFormSubmitContext<P
 fn submit_authoritative_empty<P>(
     ctrl: UseActionForm<P>,
     reset_on_success: bool,
+    optimistic: Option<FormOptimisticMode<P>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -60,12 +64,20 @@ fn submit_authoritative_empty<P>(
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     if ctrl.has_authoritative_controlled_values() {
-        submit_controlled(ctrl, reset_on_success, on_success, on_error, on_rejected);
+        submit_controlled(
+            ctrl,
+            reset_on_success,
+            optimistic,
+            on_success,
+            on_error,
+            on_rejected,
+        );
     } else {
         submit_dom_pairs(
             ctrl,
             FormPairs::default(),
             reset_on_success,
+            optimistic,
             on_success,
             on_error,
             on_rejected,
@@ -188,15 +200,17 @@ where
                     && UseActionForm::<P>::should_submit_on_enter(multiline, ev.shift())
                 {
                     if let Some(fctx) = form_ctx {
+                        let opt = fctx.optimistic.try_with(Clone::clone).ok().flatten();
                         submit_authoritative_empty(
                             fctx.ctrl,
                             fctx.reset_on_success,
+                            opt,
                             fctx.on_success,
                             fctx.on_error,
                             fctx.on_rejected,
                         );
                     } else {
-                        submit_authoritative_empty(ctrl, reset_on_success, None, None, None);
+                        submit_authoritative_empty(ctrl, reset_on_success, None, None, None, None);
                     }
                 }
             }),
@@ -212,6 +226,7 @@ pub struct ActionForm<P: Procedure<Effect = Action> + 'static> {
     name: Option<String>,
     controller: Option<UseActionForm<P>>,
     reset_on_success: bool,
+    optimistic: Option<FormOptimisticMode<P>>,
     on_success: Option<Callback<P::Output>>,
     on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
     on_rejected: Option<Callback<Vec<(String, String)>>>,
@@ -235,11 +250,24 @@ where
             name: None,
             controller: None,
             reset_on_success: false,
+            optimistic: None,
             on_success: None,
             on_error: None,
             on_rejected: None,
             node: Node::new(),
         }
+    }
+
+    /// Registers a custom optimistic query patch closure receiving the decoded, validated
+    /// `&P::Args` immediately before dispatching the submission RPC (rolling back automatically
+    /// on error or cancellation).
+    #[inline]
+    pub fn optimistic(
+        mut self,
+        f: impl Fn(&P::Args, &mut OptimisticTx<'_, CborCodec>) + 'static,
+    ) -> Self {
+        self.optimistic = Some(FormOptimisticMode::Custom(Rc::new(f)));
+        self
     }
 
     /// Sets HTML `<form target="...">`.
@@ -327,6 +355,51 @@ where
     }
 }
 
+impl<P> ActionForm<P>
+where
+    P: OptimisticAction<CborCodec> + 'static,
+    P::Args: FormDecode,
+    P::Output: Clone,
+    P::Error: DomainStatus + core::fmt::Debug,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    /// Wires `P: OptimisticAction` (`action_key`, `apply_optimistic`, `apply_entity_optimistic`,
+    /// and zero-flicker `on_settled`) directly into form submission with automatic rollback on
+    /// server error or cancellation.
+    #[inline]
+    pub fn with_default_optimism(mut self) -> Self {
+        fn action_key_fn<A: OptimisticAction<CborCodec>>(args: &A::Args) -> ActionKey {
+            A::action_key(args)
+        }
+        fn apply_query_fn<A: OptimisticAction<CborCodec>>(
+            args: &A::Args,
+            tx: &mut OptimisticTx<'_, CborCodec>,
+        ) {
+            A::apply_optimistic(args, tx);
+        }
+        fn apply_entity_fn<A: OptimisticAction<CborCodec>>(
+            args: &A::Args,
+            tx: &mut EntityOptimisticTx<'_>,
+        ) {
+            A::apply_entity_optimistic(args, tx);
+        }
+        fn on_settled_fn<A: OptimisticAction<CborCodec>>(
+            args: &A::Args,
+            output: &A::Output,
+            entities: &EntityStore,
+        ) {
+            A::on_settled(args, output, entities);
+        }
+        self.optimistic = Some(FormOptimisticMode::DefaultOptimistic {
+            action_key: action_key_fn::<P>,
+            apply_query: apply_query_fn::<P>,
+            apply_entity: apply_entity_fn::<P>,
+            on_settled: on_settled_fn::<P>,
+        });
+        self
+    }
+}
+
 impl<P> View for ActionForm<P>
 where
     P: Procedure<Effect = Action> + 'static,
@@ -337,21 +410,24 @@ where
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let ctrl = self.controller.unwrap_or_else(use_action_form::<P>);
-        let (reset_on_success, on_success, on_error, on_rejected) = (
+        let (reset_on_success, optimistic, on_success, on_error, on_rejected) = (
             self.reset_on_success,
+            self.optimistic,
             self.on_success,
             self.on_error,
             self.on_rejected,
         );
+        let parent_scope = current_scope_id();
+        let form_scope = create_child_scope(parent_scope).unwrap_or(parent_scope);
+        let opt_stored = in_scope(form_scope, || StoredValue::new(optimistic));
         let submit_ctx = ActionFormSubmitContext {
             ctrl,
             reset_on_success,
+            optimistic: opt_stored,
             on_success,
             on_error,
             on_rejected,
         };
-        let parent_scope = current_scope_id();
-        let form_scope = create_child_scope(parent_scope).unwrap_or(parent_scope);
         provide_context_in_scope(form_scope, submit_ctx);
 
         let err_seq = NEXT_FORM_ERROR_ID.fetch_add(1, Ordering::Relaxed);
@@ -392,11 +468,13 @@ where
             .with(TypedEventModifier::<HtmlForm> {
                 event: HtmlFormEvent::Submit,
                 listener: Rc::new(move |ev_cx| {
+                    let opt = opt_stored.try_with(Clone::clone).ok().flatten();
                     let text = ev_cx.event().text();
                     if text.is_empty() {
                         submit_authoritative_empty(
                             ctrl,
                             reset_on_success,
+                            opt,
                             on_success,
                             on_error,
                             on_rejected,
@@ -409,6 +487,7 @@ where
                                     ctrl,
                                     pairs,
                                     reset_on_success,
+                                    opt,
                                     on_success,
                                     on_error,
                                     on_rejected,

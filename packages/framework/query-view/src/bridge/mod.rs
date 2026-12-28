@@ -1,37 +1,50 @@
-//! Transport-erased [`ErasedQueryClient`], zero-polling `SurfaceWaker` drain hook, detached
-//! `QuerySlotId -> Trigger` bridge ([`QueryBridge`]), and [`QueryClientProvider`].
+//! Transport-erased [`ErasedQueryClient`], zero-polling `SurfaceWaker` drain hook, unified
+//! query + entity + outbox + realtime [`QueryBridge`], [`QueryClientProvider`], and session-reset
+//! helpers.
+
+mod provider;
+mod session;
 
 use core::cell::RefCell;
 use core::future::Future;
-use core::marker::PhantomData;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 
 use nativeview_query::{
-    OptimisticDropGuard, OptimisticTx, QueryHandle, QuerySlotId, Shared, SlotTaskTable,
-    SuspenseIdAllocator,
+    EntityId, EntityStore, OptimisticDropGuard, OptimisticTx, QueryHandle, QuerySlotId,
+    RealtimeBridge, Shared, SlotTaskTable, SuspenseIdAllocator,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nativeview_query::{erased_query_client, erased_ssr_query_client};
 pub use nativeview_query::{erased_query_client_with_clock, DynTransport, ErasedQueryClient};
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, current_surface_waker, in_scope, notify_triggers,
-    on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, spawn_in_scope,
-    try_use_context, ScopeId, SlotTriggerTable, Task, Trigger,
+    notify_triggers, spawn_in_scope, try_use_context, ScopeId, SlotTriggerTable, StoredValue,
+    SurfaceWaker, Task, Trigger,
 };
 use nativeview_rpc::{Action, CborCodec, Procedure, Query, RpcCodec};
-use nativeview_view::{ChildTarget, MountCx, View};
 
-use crate::sleep::{default_sleep_callback, SleepHandle};
+use crate::entities::bridge::{push_unique_trigger, EntityBridge, EntityRecordToken};
+use crate::sleep::SleepHandle;
 
-struct BridgeSlots {
-    alive: bool,
-    last_clear_epoch: u64,
-    suspense_ids: SuspenseIdAllocator,
-    triggers: SlotTriggerTable,
-    slot_tasks: SlotTaskTable<Task, u64>,
-    enabled_counts: Vec<u32>,
-    dirty_buf: Vec<(QuerySlotId, u32)>,
-    to_notify_buf: Vec<Trigger>,
+pub use self::provider::QueryClientProvider;
+use self::session::{PendingUnauthQueue, UiUnauthorizedCallback};
+
+pub(super) struct BridgeSlots {
+    pub(super) alive: bool,
+    pub(super) last_clear_epoch: u64,
+    pub(super) suspense_ids: SuspenseIdAllocator,
+    pub(super) triggers: SlotTriggerTable,
+    pub(super) slot_tasks: SlotTaskTable<Task, u64>,
+    pub(super) enabled_counts: Vec<u32>,
+    pub(super) dirty_buf: Vec<(QuerySlotId, u32)>,
+    pub(super) to_notify_buf: Vec<Trigger>,
+    pub(super) entities: EntityBridge,
+    pub(super) realtime: Option<RealtimeBridge>,
+    pub(super) realtime_wake_token: Option<u64>,
+    pub(super) coalesce_seq: u64,
+    pub(super) coalesce_task: Option<(u64, Task)>,
+    pub(super) outbox_flusher_task: Option<Task>,
+    pub(super) on_unauthorized: Option<UiUnauthorizedCallback>,
 }
 
 struct SlotTaskGuard {
@@ -55,16 +68,25 @@ impl Drop for SlotTaskGuard {
     }
 }
 
-/// Reactive UI-thread bridge connecting an [`ErasedQueryClient`] to detached per-slot
-/// [`Trigger`]s and provider-scoped tasks owned by [`QueryClientProvider`]'s scope.
+/// Reactive UI-thread bridge connecting an [`ErasedQueryClient`], [`EntityStore`], outbox flusher,
+/// and optional [`RealtimeBridge`] to detached [`Trigger`]s and provider-scoped tasks owned by
+/// [`QueryClientProvider`]'s scope.
 #[derive(Clone)]
 pub struct QueryBridge {
-    client: ErasedQueryClient,
-    provider_scope: ScopeId,
-    dead_trigger: Trigger,
-    clear_trigger: Trigger,
-    sleep: SleepHandle,
-    slots: Rc<RefCell<BridgeSlots>>,
+    pub(super) client: ErasedQueryClient,
+    pub(super) entity_store: EntityStore,
+    pub(super) provider_scope: ScopeId,
+    pub(super) surface_waker: SurfaceWaker,
+    pub(super) dead_trigger: Trigger,
+    pub(super) clear_trigger: Trigger,
+    pub(super) outbox_trigger: Trigger,
+    pub(super) realtime_trigger: Trigger,
+    pub(super) sleep: SleepHandle,
+    pub(super) realtime_dirty: Shared<AtomicBool>,
+    pub(super) pending_unauth: PendingUnauthQueue,
+    pub(super) has_pending_unauth: Shared<AtomicBool>,
+    pub(super) auto_reset_on_unauthorized: bool,
+    pub(super) slots: Rc<RefCell<BridgeSlots>>,
 }
 
 impl PartialEq for QueryBridge {
@@ -75,18 +97,34 @@ impl PartialEq for QueryBridge {
 }
 
 impl QueryBridge {
-    pub(crate) fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_full(
         client: ErasedQueryClient,
+        entity_store: EntityStore,
         provider_scope: ScopeId,
+        surface_waker: SurfaceWaker,
         sleep: SleepHandle,
+        pending_unauth: PendingUnauthQueue,
+        has_pending_unauth: Shared<AtomicBool>,
+        on_unauthorized: Option<UiUnauthorizedCallback>,
+        auto_reset_on_unauthorized: bool,
     ) -> Self {
         let initial_clear_epoch = client.clear_epoch();
+        let initial_entity_clear = entity_store.clear_epoch();
         Self {
             client,
+            entity_store,
             provider_scope,
+            surface_waker,
             dead_trigger: Trigger::new_in_scope(provider_scope),
             clear_trigger: Trigger::new_in_scope(provider_scope),
+            outbox_trigger: Trigger::new_detached(),
+            realtime_trigger: Trigger::new_detached(),
             sleep,
+            realtime_dirty: Shared::new(AtomicBool::new(false)),
+            pending_unauth,
+            has_pending_unauth,
+            auto_reset_on_unauthorized,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
                 last_clear_epoch: initial_clear_epoch,
@@ -96,6 +134,13 @@ impl QueryBridge {
                 enabled_counts: Vec::with_capacity(16),
                 dirty_buf: Vec::with_capacity(16),
                 to_notify_buf: Vec::with_capacity(16),
+                entities: EntityBridge::new(initial_entity_clear),
+                realtime: None,
+                realtime_wake_token: None,
+                coalesce_seq: 0,
+                coalesce_task: None,
+                outbox_flusher_task: None,
+                on_unauthorized,
             })),
         }
     }
@@ -104,28 +149,47 @@ impl QueryBridge {
         consume_bridge()
     }
 
-    fn mark_unmounted(&self) {
-        let (to_dispose, tasks_to_cancel) = {
-            let mut slots = self.slots.borrow_mut();
-            slots.alive = false;
-            slots.enabled_counts.clear();
-            (slots.triggers.drain_all(), slots.slot_tasks.drain_all())
-        };
-        for entry in tasks_to_cancel {
-            entry.task.cancel();
-        }
-        for trig in to_dispose {
-            trig.dispose();
-        }
-        self.clear_trigger.dispose();
-        self.dead_trigger.dispose();
-    }
-
     /// Returns the provider-wide trigger notified whenever [`nativeview_query::QueryClient::clear`]
     /// advances `clear_epoch`.
     #[inline]
     pub(crate) fn clear_trigger(&self) -> Trigger {
         self.clear_trigger
+    }
+
+    /// Returns the provider-wide detached trigger notified when outbox state changes.
+    #[inline]
+    pub(crate) fn outbox_trigger(&self) -> Trigger {
+        self.outbox_trigger
+    }
+
+    /// Returns the provider-wide detached trigger notified when realtime connection state changes.
+    #[inline]
+    pub(crate) fn realtime_trigger(&self) -> Trigger {
+        self.realtime_trigger
+    }
+
+    /// Returns the disposed sentinel trigger used after provider unmount.
+    #[inline]
+    pub(crate) fn dead_trigger(&self) -> Trigger {
+        self.dead_trigger
+    }
+
+    /// Returns a reference to the wrapped transport-erased [`ErasedQueryClient`].
+    #[inline]
+    pub fn client(&self) -> &ErasedQueryClient {
+        &self.client
+    }
+
+    /// Returns a reference to the provider-scoped [`EntityStore`].
+    #[inline]
+    pub fn entity_store(&self) -> &EntityStore {
+        &self.entity_store
+    }
+
+    /// Returns the reactive [`ScopeId`] owned by [`QueryClientProvider`].
+    #[inline]
+    pub fn provider_scope(&self) -> ScopeId {
+        self.provider_scope
     }
 
     /// Increments the active enabled-subscriber count for `slot`.
@@ -161,18 +225,6 @@ impl QueryBridge {
         if let Some(task) = dropped_task {
             task.cancel();
         }
-    }
-
-    /// Returns a reference to the wrapped transport-erased [`ErasedQueryClient`].
-    #[inline]
-    pub fn client(&self) -> &ErasedQueryClient {
-        &self.client
-    }
-
-    /// Returns the reactive [`ScopeId`] owned by [`QueryClientProvider`].
-    #[inline]
-    pub fn provider_scope(&self) -> ScopeId {
-        self.provider_scope
     }
 
     /// Returns the platform sleep handle used for retry backoff and periodic query polling.
@@ -319,10 +371,51 @@ impl QueryBridge {
         }
     }
 
-    /// Drains dirty `(QuerySlotId, data_version)` pairs from [`nativeview_query::QueryClient`] and notifies ONLY
-    /// affected detached [`Trigger`]s (**0 heap allocations** in steady state).
+    pub(crate) fn acquire_entity_record_trigger(
+        &self,
+        table: &str,
+        id: &EntityId,
+    ) -> Option<(EntityRecordToken, Trigger)> {
+        let mut slots = self.slots.borrow_mut();
+        if !slots.alive {
+            return None;
+        }
+        Some(slots.entities.acquire_record(&self.entity_store, table, id))
+    }
+
+    pub(crate) fn release_entity_record_trigger(&self, token: EntityRecordToken) {
+        let mut to_dispose = Vec::new();
+        {
+            let mut slots = self.slots.borrow_mut();
+            slots.entities.release_record(token, &mut to_dispose);
+        }
+        for trig in to_dispose {
+            trig.dispose();
+        }
+    }
+
+    pub(crate) fn acquire_entity_table_trigger(&self, table: &str) -> Trigger {
+        let mut slots = self.slots.borrow_mut();
+        if !slots.alive {
+            return self.dead_trigger;
+        }
+        slots.entities.acquire_table(&self.entity_store, table)
+    }
+
+    pub(crate) fn release_entity_table_trigger(&self, table: &str) {
+        let dropped = self.slots.borrow_mut().entities.release_table(table);
+        if let Some(trig) = dropped {
+            trig.dispose();
+        }
+    }
+
+    /// Drains dirty query slots, entity records/tables/promotions, outbox status, and realtime
+    /// state transitions and notifies ONLY affected detached [`Trigger`]s (**0 heap allocations**
+    /// in steady state).
     pub fn flush_dirty_slots(&self) -> usize {
-        let (mut to_notify, cleared_tasks, did_clear) = {
+        self.drain_pending_unauthorized();
+
+        let (mut to_notify, cleared_tasks, did_clear, arm_coalesce_rt) = {
             let mut slots = self.slots.borrow_mut();
             if !slots.alive {
                 return 0;
@@ -337,10 +430,23 @@ impl QueryBridge {
             } else {
                 (Vec::new(), false)
             };
+            let rt_dirty = self.realtime_dirty.load(Ordering::Acquire)
+                && self.realtime_dirty.swap(false, Ordering::AcqRel);
+            let arm_coalesce_rt = if rt_dirty
+                && slots.coalesce_task.is_none()
+                && let Some(ref rt) = slots.realtime
+                && rt.coalesce_ms() > 0
+                && rt.has_pending_coalesced()
+            {
+                Some(rt.clone())
+            } else {
+                None
+            };
             let BridgeSlots {
                 triggers,
                 dirty_buf,
                 to_notify_buf,
+                entities,
                 ..
             } = &mut *slots;
             to_notify_buf.clear();
@@ -348,10 +454,23 @@ impl QueryBridge {
             for &(slot, ver) in dirty_buf.iter() {
                 triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
-            (core::mem::take(to_notify_buf), cleared_tasks, did_clear)
+            entities.flush_into(&self.entity_store, self.outbox_trigger, to_notify_buf);
+            if rt_dirty {
+                push_unique_trigger(to_notify_buf, self.realtime_trigger);
+            }
+            (
+                core::mem::take(to_notify_buf),
+                cleared_tasks,
+                did_clear,
+                arm_coalesce_rt,
+            )
         };
+
         for entry in cleared_tasks {
             entry.task.cancel();
+        }
+        if let Some(rt) = arm_coalesce_rt {
+            self.arm_coalesce_timer(&rt);
         }
         if did_clear {
             self.clear_trigger.notify();
@@ -366,9 +485,10 @@ impl QueryBridge {
         updated + usize::from(did_clear)
     }
 
-    /// Returns the number of live slot triggers currently held by mounted UI hooks.
+    /// Returns the number of live hook-acquired query/entity/table triggers currently mounted.
     pub fn live_trigger_count(&self) -> usize {
-        self.slots.borrow().triggers.live_count()
+        let slots = self.slots.borrow();
+        slots.triggers.live_count() + slots.entities.live_trigger_count()
     }
 }
 
@@ -377,88 +497,17 @@ pub(crate) fn consume_bridge() -> QueryBridge {
         .expect("nativeview-query-view hooks must be called inside a QueryClientProvider")
 }
 
-/// Provides an [`ErasedQueryClient`] and its zero-polling [`QueryBridge`] to descendant views.
-///
-/// `children` is a lazy `FnOnce() -> V` closure invoked inside the provider's child scope after
-/// [`QueryBridge`] context is installed, so hooks called inside `children` always see the client.
-pub struct QueryClientProvider<F, V> {
-    client: ErasedQueryClient,
-    sleep: Option<SleepHandle>,
-    ssr_hydration: bool,
-    children: F,
-    _marker: PhantomData<fn() -> V>,
+/// Returns the ambient [`QueryBridge`] from the nearest [`QueryClientProvider`].
+#[inline]
+pub fn use_query_bridge() -> QueryBridge {
+    consume_bridge()
 }
 
-impl<V: View + 'static, F: FnOnce() -> V + 'static> QueryClientProvider<F, V> {
-    /// Creates a [`QueryClientProvider`] wrapping lazy `children` with `client`.
-    ///
-    /// On browser `wasm32` (`feature = "web-dom"`), automatic `NV0Q` SSR query hydration is
-    /// enabled by default; call [`Self::ssr_hydration`] with `false` to opt out.
-    #[inline]
-    pub fn new(client: ErasedQueryClient, children: F) -> Self {
-        Self {
-            client,
-            sleep: None,
-            ssr_hydration: true,
-            children,
-            _marker: PhantomData,
-        }
-    }
-
-    /// Overrides the exponential retry-backoff timer (defaults to [`nativeview_timer::sleep_ms`]).
-    #[inline]
-    pub fn sleep(mut self, sleep: SleepHandle) -> Self {
-        self.sleep = Some(sleep);
-        self
-    }
-
-    /// Enables or disables automatic browser `NV0Q` SSR query hydration (enabled by default).
-    #[inline]
-    pub fn ssr_hydration(mut self, enabled: bool) -> Self {
-        self.ssr_hydration = enabled;
-        self
-    }
-}
-
-impl<V: View + 'static, F: FnOnce() -> V + 'static> View for QueryClientProvider<F, V> {
-    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent_scope = current_scope_id();
-        let Some(provider_scope) = create_child_scope(parent_scope) else {
-            return;
-        };
-        let client = self.client;
-        let sleep_handle = self
-            .sleep
-            .unwrap_or_else(|| SleepHandle(default_sleep_callback()));
-        let ssr_hydration = self.ssr_hydration;
-        let children = self.children;
-
-        in_scope(provider_scope, || {
-            let bridge = QueryBridge::new(client.clone(), provider_scope, sleep_handle);
-            let surface_waker = current_surface_waker();
-            let wake_token = client.set_wake_callback(Shared::new(move || {
-                surface_waker.wake();
-            }));
-
-            let bridge_for_hook = bridge.clone();
-            let _ = register_drain_hook(provider_scope, move || {
-                let _ = bridge_for_hook.flush_dirty_slots();
-            });
-
-            let ssr_guard =
-                ssr_hydration.then(|| crate::ssr_hydrate::attach_ssr_query_hydration(&client));
-
-            let bridge_for_drop = bridge.clone();
-            let client_for_drop = client.clone();
-            on_cleanup_in_scope(provider_scope, move || {
-                // Detaches SSR hydration (a no-op guard off the web DOM) when the provider unmounts.
-                let _detach_ssr_hydration = ssr_guard;
-                bridge_for_drop.mark_unmounted();
-                client_for_drop.clear_wake_callback(wake_token);
-            });
-
-            provide_context_in_scope(provider_scope, bridge);
-            (children)().mount(cx, target);
-        });
+/// Returns a `Copy` session-reset callback invoking [`QueryBridge::reset_session`] on the nearest
+/// [`QueryClientProvider`] (safe no-op if called after provider unmount).
+pub fn use_session_reset() -> impl Fn() + Copy + 'static {
+    let bridge = StoredValue::new(consume_bridge());
+    move || {
+        let _ = bridge.try_with(QueryBridge::reset_session);
     }
 }

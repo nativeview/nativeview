@@ -130,4 +130,15 @@ pub trait OptimisticAction<C = CborCodec>: Procedure<Effect = Action> {
         _tx: &mut crate::entity::EntityOptimisticTx<'_>,
     ) {
     }
+
+    /// Optional post-success hook invoked with the authoritative server `output` BEFORE retiring
+    /// this action's [`crate::entity::EntityStore`] optimistic overlays, enabling zero-flicker
+    /// server-truth commits and atomic `tmp:` ID promotion.
+    #[inline]
+    fn on_settled(
+        _args: &Self::Args,
+        _output: &Self::Output,
+        _entities: &crate::entity::EntityStore,
+    ) {
+    }
 }

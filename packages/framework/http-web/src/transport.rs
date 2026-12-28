@@ -189,10 +189,23 @@ impl Clock for BrowserWallClock {
     }
 }
 
-/// RAII guard detaching browser `visibilitychange`, `focus`, and `online` listeners on drop.
+/// RAII guard detaching browser `visibilitychange`, `focus`, `online`, and `offline` listeners
+/// on drop.
 pub struct LifecycleGuard {
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
-    _inner: crate::js_fetch::JsLifecycleInner,
+    pub(crate) _inner: crate::js_fetch::JsLifecycleInner,
+}
+
+impl LifecycleGuard {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+    pub(crate) fn from_js(inner: crate::js_fetch::JsLifecycleInner) -> Self {
+        Self { _inner: inner }
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom")))]
+    pub(crate) fn inert() -> Self {
+        Self {}
+    }
 }
 
 /// Attaches browser focus (`visibilitychange` + `focus`) and `online` listeners, invoking

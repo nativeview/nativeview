@@ -24,6 +24,7 @@ struct ActiveFetchClosures {
     _on_err: Closure<dyn FnMut(String)>,
 }
 
+#[allow(dead_code)] // Fields are retained solely to keep JS closures alive until callback unwind.
 enum RetiredClosure {
     Fetch(ActiveFetchClosures),
     Timer(Closure<dyn FnMut()>),

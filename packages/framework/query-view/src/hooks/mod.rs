@@ -52,6 +52,22 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    /// Subscribes the current scope to query `P` with reactive arguments (any [`IntoOptProp`]:
+    /// value `Args`, `Option<Args>`, `Signal<Args>`, `Signal<Option<Args>>`, `Memo`, or closure)
+    /// using the client's default [`QueryOptions`].
+    #[inline]
+    pub fn reactive<M>(args: impl IntoOptProp<P::Args, M>) -> Self {
+        let opts = QueryBridge::current().client().config().default_options;
+        Self::reactive_with(args, opts)
+    }
+
+    /// Subscribes the current scope to query `P` with reactive arguments and custom
+    /// [`QueryOptions`].
+    #[inline]
+    pub fn reactive_with<M>(args: impl IntoOptProp<P::Args, M>, options: QueryOptions) -> Self {
+        Self::dependent(args, options)
+    }
+
     /// Subscribes the current scope to a dependent query driven by any reactive `Option<P::Args>`
     /// prop (`Option<Args>`, `Signal<Option<Args>>`, `Memo<Option<Args>>`, or closure
     /// `move || parent.data().map(|p| p.id)`).
@@ -202,6 +218,20 @@ where
     #[inline]
     pub fn is_stale(&self) -> bool {
         self.snapshot().is_stale
+    }
+
+    /// Returns `true` while one or more optimistic patch layers are active on this query slot
+    /// (zero heap allocations).
+    #[inline]
+    pub fn is_optimistic(&self) -> bool {
+        self.optimistic_count() > 0
+    }
+
+    /// Returns the number of active optimistic patch layers on this query slot (zero heap
+    /// allocations).
+    #[inline]
+    pub fn optimistic_count(&self) -> u32 {
+        self.snapshot().optimistic_count
     }
 
     /// Returns `true` when this hook is currently enabled AND bound to query arguments.
@@ -499,6 +529,32 @@ where
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     use_query_option_ref::<P>(args.as_ref(), options)
+}
+
+/// Zero-turbofish reactive query hook accepting procedure unit struct `_proc` and any reactive
+/// argument shape (`Args`, `Option<Args>`, `Signal`, `Memo`, or closure) using client defaults.
+#[inline]
+pub fn use_query_of<P, M>(_proc: P, args: impl IntoOptProp<P::Args, M>) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    UseQuery::<P>::reactive(args)
+}
+
+/// Zero-turbofish reactive query hook accepting procedure unit struct `_proc`, reactive arguments,
+/// and custom [`QueryOptions`].
+#[inline]
+pub fn use_query_of_with<P, M>(
+    _proc: P,
+    args: impl IntoOptProp<P::Args, M>,
+    options: QueryOptions,
+) -> UseQuery<P>
+where
+    P: Procedure<Effect = Query> + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    UseQuery::<P>::reactive_with(args, options)
 }
 
 /// Subscribes the current scope to a reactive dependent query driven by any

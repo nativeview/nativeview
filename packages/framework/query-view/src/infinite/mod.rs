@@ -26,6 +26,8 @@ use self::state::{
 };
 use crate::bridge::consume_bridge;
 
+type InfiniteMarker<P, Item, C> = PhantomData<fn() -> (P, Item, C)>;
+
 /// `Copy` reactive handle returned by [`use_infinite_query`], [`use_infinite_query_with`], and
 /// [`use_infinite_query_enabled`].
 pub struct UseInfiniteQuery<P, Item, C>
@@ -35,7 +37,7 @@ where
     C: Clone + PartialEq + 'static,
 {
     state: StoredValue<InfiniteHookState<P, Item, C>>,
-    _marker: PhantomData<fn() -> (P, Item, C)>,
+    _marker: InfiniteMarker<P, Item, C>,
 }
 
 impl<P, Item, C> Clone for UseInfiniteQuery<P, Item, C>
@@ -279,7 +281,7 @@ where
             st.last_clear_epoch = st.bridge.client().clear_epoch();
             st.needs_clear_reload = false;
             let _ = st.store.reset();
-            let retained: Vec<RetainedSlot<C>> = st.retained.drain(..).collect();
+            let retained: Vec<RetainedSlot<C>> = core::mem::take(&mut st.retained);
             (
                 st.bridge.clone(),
                 st.take_all_tasks(),
@@ -438,7 +440,7 @@ where
                         st.needs_clear_reload = false;
                         let _ = st.store.reset();
                         cleared_tasks = st.take_all_tasks();
-                        cleared_retained = st.retained.drain(..).collect();
+                        cleared_retained = core::mem::take(&mut st.retained);
                         release_was_enabled = st.enabled;
                         reload_after_clear = st.enabled;
                         did_clear = true;
@@ -524,7 +526,7 @@ where
     on_cleanup(move || {
         if let Ok((bridge, tasks, retained, was_enabled, trig)) = state.try_write(|st| {
             st.store.cancel_in_flight();
-            let retained: Vec<RetainedSlot<C>> = st.retained.drain(..).collect();
+            let retained: Vec<RetainedSlot<C>> = core::mem::take(&mut st.retained);
             (
                 st.bridge.clone(),
                 st.take_all_tasks(),

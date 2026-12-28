@@ -67,8 +67,10 @@ pub mod config;
 mod js_fetch;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 mod js_sse;
+pub mod outbox_lock;
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub mod persist;
+pub mod realtime;
 pub mod sse;
 pub mod transport;
 
@@ -76,7 +78,16 @@ pub mod transport;
 pub use broadcast::{attach_browser_sync, random_browser_sender_id, WebBroadcastTransport};
 pub use config::{CredentialsMode, FetchCacheMode, FetchConfig, DEFAULT_FETCH_TIMEOUT_MS};
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+pub use outbox_lock::WebStorageOutboxLock;
+pub use outbox_lock::{StorageBackend, StorageOutboxLock, DEFAULT_OUTBOX_LOCK_PREFIX};
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use persist::WebStoragePersister;
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
+pub use realtime::WebSseRealtimeSource;
+pub use realtime::{
+    attach_browser_data_lifecycle, sse_error_to_realtime, sse_event_to_realtime,
+    sse_state_to_realtime, BrowserDataLifecycleDriver,
+};
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi"), feature = "web-dom"))]
 pub use sse::{connect_sse, SseHandle, WebSseClient};
 pub use sse::{
