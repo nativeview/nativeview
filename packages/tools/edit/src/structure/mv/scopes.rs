@@ -10,8 +10,7 @@ use crate::edit::EditError;
 
 use super::super::Placement;
 use super::super::free_vars::{
-    analyze_free_vars, collect_if_cond_bindings, collect_let_chain_pat_idents,
-    collect_pat_idents_str, collect_syn_pat_idents,
+    analyze_free_vars, collect_let_chain_pat_idents, collect_pat_idents_str, collect_syn_pat_idents,
 };
 use super::super::locate::{Ancestor, EnclosingFn, LocatedNode, ParsedViewDoc};
 
@@ -35,32 +34,14 @@ pub(super) fn check_cross_scope_captures(
     }
 
     let mut leaving_bindings: Vec<(String, &'static str)> = Vec::new();
-    for anc in &source.ancestors {
-        let key = (anc.span(), ancestor_branch_tag(*anc));
+    for &anc in &source.ancestors {
+        let key = (anc.span(), ancestor_branch_tag(anc));
         if dest_scope_spans.contains(&key) {
             continue;
         }
         let mut bound = BTreeSet::new();
-        let kind = match anc {
-            Ancestor::For(f) => {
-                collect_pat_idents_str(&f.pat.raw, &mut bound);
-                "`for` loop"
-            }
-            Ancestor::If {
-                node,
-                branch_idx: Some(bi),
-            } => {
-                collect_if_cond_bindings(&node.branches[*bi].cond, &mut bound);
-                "`if let` branch"
-            }
-            Ancestor::Match { node, arm_idx } => {
-                collect_pat_idents_str(&node.arms[*arm_idx].pat.raw, &mut bound);
-                "`match` arm"
-            }
-            Ancestor::Element(_)
-            | Ancestor::If {
-                branch_idx: None, ..
-            } => continue,
+        let Some(kind) = anc.collect_bound_idents(&mut bound) else {
+            continue;
         };
         for name in bound {
             leaving_bindings.push((name, kind));

@@ -21,9 +21,7 @@ use super::format::{
     FocusMark, detect_indent_unit, detect_newline, finalize_edit, line_indent,
     multiline_string_spans, reindent_slice, token_from,
 };
-use super::free_vars::{
-    analyze_free_vars, collect_if_cond_bindings, collect_pat_idents_str, expr_str_mentions_ident,
-};
+use super::free_vars::{analyze_free_vars, expr_str_mentions_ident};
 use super::imports::{enclosing_inline_mod, plan_missing_prelude_imports, scope_already_imports};
 use super::locate::{
     Ancestor, EnclosingFn, ParsedViewDoc, find_enclosing_fn, is_inside_impl_or_trait,
@@ -57,28 +55,10 @@ pub(crate) fn plan_extract_in(
     // Collect enclosing `view!` pattern bindings (`for`, `if let`, `match` arm) whose types cannot
     // be proven statically.
     let mut view_scope_bindings: BTreeMap<String, &'static str> = BTreeMap::new();
-    for anc in &target.ancestors {
+    for &anc in &target.ancestors {
         let mut bound = BTreeSet::new();
-        let kind = match anc {
-            Ancestor::For(f) => {
-                collect_pat_idents_str(&f.pat.raw, &mut bound);
-                "`for` loop"
-            }
-            Ancestor::If {
-                node,
-                branch_idx: Some(bi),
-            } => {
-                collect_if_cond_bindings(&node.branches[*bi].cond, &mut bound);
-                "`if let` branch"
-            }
-            Ancestor::Match { node, arm_idx } => {
-                collect_pat_idents_str(&node.arms[*arm_idx].pat.raw, &mut bound);
-                "`match` arm"
-            }
-            Ancestor::Element(_)
-            | Ancestor::If {
-                branch_idx: None, ..
-            } => continue,
+        let Some(kind) = anc.collect_bound_idents(&mut bound) else {
+            continue;
         };
         for id in bound {
             view_scope_bindings.insert(id, kind);

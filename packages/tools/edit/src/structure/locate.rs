@@ -1,6 +1,8 @@
 //! `view!` AST location (parent block, unbraced `match` arm detection, enclosing scopes, and
 //! enclosing Rust functions).
 
+use std::collections::BTreeSet;
+
 use nativeview_view_syntax::{
     ByteSpan, ElementNode, ForNode, IfNode, Lex, MatchNode, ViewBlock, ViewNode, is_macro_rules_at,
     scan_lex_view_sites,
@@ -9,6 +11,7 @@ use nativeview_view_syntax::{
 use crate::variant::find_all_components;
 
 use super::format::token_from;
+use super::free_vars::{collect_if_cond_bindings, collect_pat_idents_str};
 
 /// Enclosing Rust function (either `#[component]` or plain `fn`) around a byte offset.
 #[derive(Debug, Clone)]
@@ -191,6 +194,33 @@ impl Ancestor<'_> {
             Self::If { node, .. } => node.span,
             Self::Match { node, .. } => node.span,
             Self::For(f) => f.span,
+        }
+    }
+
+    /// Collects pattern-bound identifiers introduced by this ancestor scope into `out`, returning
+    /// a human-readable scope kind if this ancestor introduces bindings (`for`, `if let`, `match`
+    /// arm).
+    pub(crate) fn collect_bound_idents(self, out: &mut BTreeSet<String>) -> Option<&'static str> {
+        match self {
+            Self::For(f) => {
+                collect_pat_idents_str(&f.pat.raw, out);
+                Some("`for` loop")
+            }
+            Self::If {
+                node,
+                branch_idx: Some(bi),
+            } => {
+                collect_if_cond_bindings(&node.branches[bi].cond, out);
+                Some("`if let` branch")
+            }
+            Self::Match { node, arm_idx } => {
+                collect_pat_idents_str(&node.arms[arm_idx].pat.raw, out);
+                Some("`match` arm")
+            }
+            Self::Element(_)
+            | Self::If {
+                branch_idx: None, ..
+            } => None,
         }
     }
 }

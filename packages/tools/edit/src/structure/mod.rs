@@ -24,6 +24,7 @@ use crate::edit::EditError;
 use crate::project::{DiskOp, Project, StepId, StepOp};
 
 pub use identity::{ElementId, ElementMap, MovedRange};
+pub(crate) use imports::scope_declares_item;
 pub use place_moves::{PlaceMove, compute_place_moves};
 pub use tree::{ParsedSite, TreeNode, TreeNodeId, ViewForest, ViewNodeKind};
 

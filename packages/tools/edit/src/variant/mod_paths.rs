@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use nativeview_view_syntax::{is_macro_rules_at, Lex};
+use nativeview_view_syntax::{Lex, is_macro_rules_at};
 
 /// One Rust module scope inside a tracked file (top-level or inline `mod name { ... }`).
 pub(crate) struct TrackedModule {
@@ -123,8 +123,11 @@ pub(crate) fn resolve_imported_paths(
     }
 }
 
+type NamedImport = (Vec<String>, String, String);
+type UseImports = (Vec<NamedImport>, Vec<Vec<String>>);
+
 /// Returns named import `(module_prefix, original_ident)` pairs and glob import module prefixes
-/// directly inside `[start..end)`.
+/// directly inside `[start..end)` matching `item_name`.
 pub(crate) fn find_imported_module_paths(
     lex: &Lex<'_>,
     start: usize,
@@ -132,6 +135,34 @@ pub(crate) fn find_imported_module_paths(
     item_name: &str,
     pub_only: bool,
 ) -> (Vec<(Vec<String>, String)>, Vec<Vec<String>>) {
+    let (all_named, globs) = collect_use_imports_in(lex, start, end, pub_only, Some(item_name));
+    let named = all_named
+        .into_iter()
+        .map(|(prefix, orig, _)| (prefix, orig))
+        .collect();
+    (named, globs)
+}
+
+/// Collects every `use` (or `pub use` when `pub_only` is `true`) item directly inside
+/// `[start..end)` returning:
+/// - `named`: `(module_prefix, original_ident, local_alias)` tuples
+/// - `globs`: `module_prefix` lists from `use foo::bar::*;`
+pub(crate) fn collect_all_use_imports(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    pub_only: bool,
+) -> UseImports {
+    collect_use_imports_in(lex, start, end, pub_only, None)
+}
+
+fn collect_use_imports_in(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    pub_only: bool,
+    target_filter: Option<&str>,
+) -> UseImports {
     let mut named = Vec::new();
     let mut globs = Vec::new();
     let mut i = start;
@@ -147,12 +178,12 @@ pub(crate) fn find_imported_module_paths(
                 semi = lex.step_over(semi);
             }
             if semi < end && (!pub_only || is_pub) {
-                collect_use_tree_paths(
+                collect_use_tree(
                     lex,
                     i + 1,
                     semi,
                     &mut Vec::new(),
-                    item_name,
+                    target_filter,
                     &mut named,
                     &mut globs,
                 );
@@ -196,13 +227,13 @@ fn is_pub_before(lex: &Lex<'_>, bound: usize, use_tok: usize) -> bool {
     false
 }
 
-fn collect_use_tree_paths(
+fn collect_use_tree(
     lex: &Lex<'_>,
     start: usize,
     end: usize,
     prefix: &mut Vec<String>,
-    target: &str,
-    named: &mut Vec<(Vec<String>, String)>,
+    target_filter: Option<&str>,
+    named: &mut Vec<NamedImport>,
     globs: &mut Vec<Vec<String>>,
 ) {
     let mut cur = start;
@@ -219,7 +250,7 @@ fn collect_use_tree_paths(
         while k < item_end {
             if lex.is_punct(k, b'{') {
                 let close = lex.close(k);
-                collect_use_tree_paths(lex, k + 1, close, prefix, target, named, globs);
+                collect_use_tree(lex, k + 1, close, prefix, target_filter, named, globs);
                 break;
             }
             if lex.is_punct(k, b'*') {
@@ -234,13 +265,13 @@ fn collect_use_tree_paths(
                     k += 3;
                     continue;
                 }
-                let effective = if k + 2 < item_end && lex.is_ident(k + 1, "as") {
+                let local = if k + 2 < item_end && lex.is_ident(k + 1, "as") {
                     lex.ident(k + 2).unwrap_or(id)
                 } else {
                     id
                 };
-                if effective == target && !prefix.is_empty() {
-                    named.push((prefix.clone(), id.to_owned()));
+                if !prefix.is_empty() && target_filter.is_none_or(|t| t == local) {
+                    named.push((prefix.clone(), id.to_owned(), local.to_owned()));
                 }
                 break;
             }
@@ -265,7 +296,10 @@ pub(crate) fn module_match_rank(
     let same_crate = from_crate.is_none() || cand_crate.is_none() || from_crate == cand_crate;
 
     match segments[0].as_str() {
-        "crate" => same_crate.then(|| cand_mods == &segments[1..]).filter(|&ok| ok).map(|_| 3),
+        "crate" => same_crate
+            .then(|| cand_mods == &segments[1..])
+            .filter(|&ok| ok)
+            .map(|_| 3),
         "self" => {
             if !same_crate {
                 return None;
@@ -306,99 +340,6 @@ pub(crate) fn module_match_rank(
     }
 }
 
-/// Collects every `use` (or `pub use` when `pub_only` is `true`) item directly inside
-/// `[start..end)` returning:
-/// - `named`: `(module_prefix, original_ident, local_alias)` tuples
-/// - `globs`: `module_prefix` lists from `use foo::bar::*;`
-pub(crate) fn collect_all_use_imports(
-    lex: &Lex<'_>,
-    start: usize,
-    end: usize,
-    pub_only: bool,
-) -> (Vec<(Vec<String>, String, String)>, Vec<Vec<String>>) {
-    let mut named = Vec::new();
-    let mut globs = Vec::new();
-    let mut i = start;
-    while i < end {
-        if let Some(behind) = is_macro_rules_at(lex, i, end) {
-            i = behind;
-            continue;
-        }
-        if lex.is_ident(i, "use") {
-            let is_pub = is_pub_before(lex, start, i);
-            let mut semi = i + 1;
-            while semi < end && !lex.is_punct(semi, b';') {
-                semi = lex.step_over(semi);
-            }
-            if semi < end && (!pub_only || is_pub) {
-                collect_all_use_tree(lex, i + 1, semi, &mut Vec::new(), &mut named, &mut globs);
-            }
-            i = semi + 1;
-            continue;
-        }
-        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
-            i = lex.close(i) + 1;
-        } else {
-            i += 1;
-        }
-    }
-    (named, globs)
-}
-
-fn collect_all_use_tree(
-    lex: &Lex<'_>,
-    start: usize,
-    end: usize,
-    prefix: &mut Vec<String>,
-    named: &mut Vec<(Vec<String>, String, String)>,
-    globs: &mut Vec<Vec<String>>,
-) {
-    let mut cur = start;
-    while cur < end {
-        let mut item_end = cur;
-        while item_end < end && !lex.is_punct(item_end, b',') {
-            item_end = lex.step_over(item_end);
-        }
-        let saved_len = prefix.len();
-        let mut k = cur;
-        if k + 1 < item_end && lex.is_punct(k, b':') && lex.is_punct(k + 1, b':') {
-            k += 2;
-        }
-        while k < item_end {
-            if lex.is_punct(k, b'{') {
-                let close = lex.close(k);
-                collect_all_use_tree(lex, k + 1, close, prefix, named, globs);
-                break;
-            }
-            if lex.is_punct(k, b'*') {
-                if !prefix.is_empty() {
-                    globs.push(prefix.clone());
-                }
-                break;
-            }
-            if let Some(id) = lex.ident(k) {
-                if k + 2 < item_end && lex.is_punct(k + 1, b':') && lex.is_punct(k + 2, b':') {
-                    prefix.push(id.to_owned());
-                    k += 3;
-                    continue;
-                }
-                let local = if k + 2 < item_end && lex.is_ident(k + 1, "as") {
-                    lex.ident(k + 2).unwrap_or(id)
-                } else {
-                    id
-                };
-                if !prefix.is_empty() {
-                    named.push((prefix.clone(), id.to_owned(), local.to_owned()));
-                }
-                break;
-            }
-            k += 1;
-        }
-        prefix.truncate(saved_len);
-        cur = if item_end < end { item_end + 1 } else { end };
-    }
-}
-
 /// Extracts the normalized Rust crate identifier from the directory directly preceding `src/`.
 pub(crate) fn crate_name_of(path: &Path) -> Option<String> {
     let comps: Vec<&str> = path
@@ -422,14 +363,20 @@ pub(crate) fn file_module_segments(path: &Path) -> Vec<String> {
             _ => None,
         })
         .collect();
-    let start = comps.iter().rposition(|c| c == "src").map_or(0, |idx| idx + 1);
+    let start = comps
+        .iter()
+        .rposition(|c| c == "src")
+        .map_or(0, |idx| idx + 1);
     let mut segs = comps[start..].to_vec();
     if let Some(last) = segs.last_mut()
         && let Some(stem) = last.strip_suffix(".rs")
     {
         *last = stem.to_owned();
     }
-    if matches!(segs.last().map(String::as_str), Some("lib" | "main" | "mod")) {
+    if matches!(
+        segs.last().map(String::as_str),
+        Some("lib" | "main" | "mod")
+    ) {
         segs.pop();
     }
     segs

@@ -5,12 +5,12 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use nativeview_view_syntax::{is_macro_rules_at, Lex, LexTables};
+use nativeview_view_syntax::{Lex, LexTables, is_macro_rules_at};
 
 use super::extend::is_app_rust_path;
 use super::mod_paths::{
-    collect_tracked_modules, crate_name_of, file_module_segments, find_imported_module_paths,
-    module_match_rank, resolve_imported_paths, resolve_qualifier_paths, TrackedModule,
+    TrackedModule, collect_tracked_modules, crate_name_of, file_module_segments,
+    find_imported_module_paths, module_match_rank, resolve_imported_paths, resolve_qualifier_paths,
 };
 use super::{detect_newline, line_indent};
 use crate::change::Change;
@@ -59,7 +59,9 @@ pub(crate) fn resolve_project_enum(
         if let Some(ref c) = cname {
             tracked_crates.insert(c.clone());
         }
-        let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+        let Ok(tables) = LexTables::tokenize(doc.text()) else {
+            continue;
+        };
         let lex = tables.lex(doc.text());
         let first_mod = tracked_modules.len();
         collect_tracked_modules(path, cname, &lex, &mut tracked_modules);
@@ -147,8 +149,12 @@ pub(crate) fn resolve_project_enum(
                     continue;
                 }
                 matched_reexport_mod = true;
-                let Some(doc) = project.document(&tm.path) else { continue };
-                let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+                let Some(doc) = project.document(&tm.path) else {
+                    continue;
+                };
+                let Ok(tables) = LexTables::tokenize(doc.text()) else {
+                    continue;
+                };
                 let mod_lex = tables.lex(doc.text());
                 for next_segs in
                     resolve_imported_paths(&mod_lex, tm.start, tm.end, simple_name, true)
@@ -203,7 +209,9 @@ pub(crate) fn resolve_project_enum(
                 .iter()
                 .enumerate()
                 .filter(|(_, cand)| {
-                    cand.crate_name.as_ref().is_some_and(|c| untracked_crates.contains(c))
+                    cand.crate_name
+                        .as_ref()
+                        .is_some_and(|c| untracked_crates.contains(c))
                 })
                 .map(|(idx, _)| idx)
                 .collect();
@@ -276,10 +284,14 @@ fn is_owned_tracked_item(
             {
                 continue;
             }
-            let Some(doc) = project.document(&tm.path) else { continue };
-            let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+            let Some(doc) = project.document(&tm.path) else {
+                continue;
+            };
+            let Ok(tables) = LexTables::tokenize(doc.text()) else {
+                continue;
+            };
             let lex = tables.lex(doc.text());
-            if module_declares_non_mod_item(&lex, tm.start, tm.end, &item_name) {
+            if crate::structure::scope_declares_item(&lex, tm.start, tm.end, &item_name, false) {
                 return true;
             }
             if depth >= 4 {
@@ -335,28 +347,6 @@ fn is_owned_tracked_item(
     false
 }
 
-fn module_declares_non_mod_item(lex: &Lex<'_>, start: usize, end: usize, name: &str) -> bool {
-    let mut i = start;
-    while i < end {
-        if let Some(behind) = is_macro_rules_at(lex, i, end) {
-            i = behind;
-            continue;
-        }
-        if i + 1 < end
-            && matches!(lex.ident(i), Some("enum" | "struct" | "trait" | "type"))
-            && lex.is_ident(i + 1, name)
-        {
-            return true;
-        }
-        if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {
-            i = lex.close(i) + 1;
-        } else {
-            i += 1;
-        }
-    }
-    false
-}
-
 fn arms_compatible(variants: &[String], required_arms: &[&str]) -> bool {
     required_arms
         .iter()
@@ -364,7 +354,10 @@ fn arms_compatible(variants: &[String], required_arms: &[&str]) -> bool {
 }
 
 fn ambiguous_enum_error(explicit_ty: &str, matches: &[&EnumLocation]) -> EditError {
-    let files: Vec<String> = matches.iter().map(|m| m.path.display().to_string()).collect();
+    let files: Vec<String> = matches
+        .iter()
+        .map(|m| m.path.display().to_string())
+        .collect();
     EditError::Variant(format!(
         "ambiguous enum `{explicit_ty}`: multiple definitions found ({}); qualify the axis enum path or import it explicitly",
         files.join(", ")

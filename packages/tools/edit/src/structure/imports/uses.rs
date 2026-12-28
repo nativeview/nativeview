@@ -172,22 +172,33 @@ pub(crate) fn enclosing_inline_mod(lex: &Lex<'_>, offset: usize) -> Option<(usiz
     best
 }
 
-/// Checks declarations strictly inside the current module scope (`start..end`), stepping over
+/// Checks item declarations strictly inside the current module scope (`start..end`), stepping over
 /// nested `{ ... }` bodies (`mod inner { ... }`, `fn { ... }`, `impl { ... }`).
-pub(super) fn scope_declares_name(lex: &Lex<'_>, start: usize, end: usize, name: &str) -> bool {
+///
+/// Always checks `enum`, `struct`, `trait`, and `type`; also checks `union` and `fn` when
+/// `include_fn_and_union` is `true`.
+pub(crate) fn scope_declares_item(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    name: &str,
+    include_fn_and_union: bool,
+) -> bool {
     let mut i = start;
     while i < end {
         if let Some(behind) = is_macro_rules_at(lex, i, end) {
             i = behind;
             continue;
         }
-        if i + 1 < end
-            && matches!(
+        let matches_kw = if include_fn_and_union {
+            matches!(
                 lex.ident(i),
                 Some("struct" | "enum" | "union" | "type" | "trait" | "fn")
             )
-            && lex.is_ident(i + 1, name)
-        {
+        } else {
+            matches!(lex.ident(i), Some("enum" | "struct" | "trait" | "type"))
+        };
+        if i + 1 < end && matches_kw && lex.is_ident(i + 1, name) {
             return true;
         }
         if matches!(lex.punct_byte(i), Some(b'(' | b'[' | b'{')) {

@@ -361,109 +361,62 @@ impl Project {
     /// steps on its affected files) is dropped without partial mutation and `undo` moves on to the
     /// next valid step, or returns `None`.
     pub fn undo(&mut self) -> Option<Vec<DiskOp>> {
-        while let Some(step) = self.undo.pop() {
-            if !self.can_apply_undo_step(&step.ops) {
-                let blocked: HashSet<PathBuf> =
-                    step.ops.iter().map(|op| op.path().to_path_buf()).collect();
-                rebase_steps(&mut self.undo, &HashMap::new(), &blocked);
-                continue;
-            }
-            let mut redo_step = Vec::with_capacity(step.ops.len());
-            let mut redo_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
-            let mut redo_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
-            let mut disk_ops = Vec::with_capacity(step.ops.len());
-            for op in step.ops {
-                match op {
-                    StepOp::Edited { path, patch } => {
-                        let doc = self.files.get_mut(&path).expect("verified existing doc");
-                        let expected = doc.text().to_owned();
-                        let fwd = patch.inverse(&expected);
-                        let affected = doc.affected_identities(&patch);
-                        if !affected.is_empty() {
-                            redo_restored.insert(path.clone(), affected);
-                        }
-                        let path_moves = step.moves.get(&path).map(Vec::as_slice).unwrap_or(&[]);
-                        let path_restored =
-                            step.restored.get(&path).map(Vec::as_slice).unwrap_or(&[]);
-                        doc.apply_with_moves_and_restore(&patch, path_moves, path_restored);
-                        if !path_moves.is_empty() {
-                            redo_moves.insert(
-                                path.clone(),
-                                path_moves.iter().map(|m| m.inverse()).collect(),
-                            );
-                        }
-                        let text = doc.text().to_owned();
-                        redo_step.push(StepOp::Edited {
-                            path: path.clone(),
-                            patch: fwd,
-                        });
-                        disk_ops.push(DiskOp::Replace {
-                            path,
-                            expected,
-                            text,
-                        });
-                    }
-                    StepOp::Created { path, text } => {
-                        self.files.remove(&path);
-                        redo_step.push(StepOp::Created {
-                            path: path.clone(),
-                            text: text.clone(),
-                        });
-                        disk_ops.push(DiskOp::Delete {
-                            path,
-                            expected: text,
-                        });
-                    }
-                }
-            }
-            self.redo.push(HistoryStep {
-                id: step.id,
-                ops: redo_step,
-                moves: redo_moves,
-                restored: redo_restored,
-            });
-            return Some(disk_ops);
-        }
-        None
+        self.apply_history_direction(HistoryDir::Undo)
     }
 
     /// Redoes the most recently undone unified step, returning the resulting [`DiskOp`]s.
     pub fn redo(&mut self) -> Option<Vec<DiskOp>> {
-        while let Some(step) = self.redo.pop() {
-            if !self.can_apply_redo_step(&step.ops) {
+        self.apply_history_direction(HistoryDir::Redo)
+    }
+
+    fn apply_history_direction(&mut self, dir: HistoryDir) -> Option<Vec<DiskOp>> {
+        loop {
+            let step = match dir {
+                HistoryDir::Undo => self.undo.pop()?,
+                HistoryDir::Redo => self.redo.pop()?,
+            };
+            let can_apply = match dir {
+                HistoryDir::Undo => self.can_apply_undo_step(&step.ops),
+                HistoryDir::Redo => self.can_apply_redo_step(&step.ops),
+            };
+            if !can_apply {
                 let blocked: HashSet<PathBuf> =
                     step.ops.iter().map(|op| op.path().to_path_buf()).collect();
-                rebase_steps(&mut self.redo, &HashMap::new(), &blocked);
+                let stack = match dir {
+                    HistoryDir::Undo => &mut self.undo,
+                    HistoryDir::Redo => &mut self.redo,
+                };
+                rebase_steps(stack, &HashMap::new(), &blocked);
                 continue;
             }
-            let mut undo_step = Vec::with_capacity(step.ops.len());
-            let mut undo_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
-            let mut undo_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
+            let mut reverse_step = Vec::with_capacity(step.ops.len());
+            let mut reverse_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+            let mut reverse_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
             let mut disk_ops = Vec::with_capacity(step.ops.len());
             for op in step.ops {
                 match op {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
                         let expected = doc.text().to_owned();
-                        let inv = patch.inverse(&expected);
+                        let rev_patch = patch.inverse(&expected);
                         let affected = doc.affected_identities(&patch);
                         if !affected.is_empty() {
-                            undo_restored.insert(path.clone(), affected);
+                            reverse_restored.insert(path.clone(), affected);
                         }
                         let path_moves = step.moves.get(&path).map(Vec::as_slice).unwrap_or(&[]);
                         let path_restored =
                             step.restored.get(&path).map(Vec::as_slice).unwrap_or(&[]);
                         doc.apply_with_moves_and_restore(&patch, path_moves, path_restored);
                         if !path_moves.is_empty() {
-                            undo_moves.insert(
+                            reverse_moves.insert(
                                 path.clone(),
                                 path_moves.iter().map(|m| m.inverse()).collect(),
                             );
                         }
                         let text = doc.text().to_owned();
-                        undo_step.push(StepOp::Edited {
+                        reverse_step.push(StepOp::Edited {
                             path: path.clone(),
-                            patch: inv,
+                            patch: rev_patch,
                         });
                         disk_ops.push(DiskOp::Replace {
                             path,
@@ -471,26 +424,42 @@ impl Project {
                             text,
                         });
                     }
-                    StepOp::Created { path, text } => {
-                        self.files
-                            .insert(path.clone(), Document::new(text.as_str()));
-                        undo_step.push(StepOp::Created {
-                            path: path.clone(),
-                            text: text.clone(),
-                        });
-                        disk_ops.push(DiskOp::Create { path, text });
-                    }
+                    StepOp::Created { path, text } => match dir {
+                        HistoryDir::Undo => {
+                            self.files.remove(&path);
+                            reverse_step.push(StepOp::Created {
+                                path: path.clone(),
+                                text: text.clone(),
+                            });
+                            disk_ops.push(DiskOp::Delete {
+                                path,
+                                expected: text,
+                            });
+                        }
+                        HistoryDir::Redo => {
+                            self.files
+                                .insert(path.clone(), Document::new(text.as_str()));
+                            reverse_step.push(StepOp::Created {
+                                path: path.clone(),
+                                text: text.clone(),
+                            });
+                            disk_ops.push(DiskOp::Create { path, text });
+                        }
+                    },
                 }
             }
-            self.undo.push(HistoryStep {
+            let opposite = match dir {
+                HistoryDir::Undo => &mut self.redo,
+                HistoryDir::Redo => &mut self.undo,
+            };
+            opposite.push(HistoryStep {
                 id: step.id,
-                ops: undo_step,
-                moves: undo_moves,
-                restored: undo_restored,
+                ops: reverse_step,
+                moves: reverse_moves,
+                restored: reverse_restored,
             });
             return Some(disk_ops);
         }
-        None
     }
 
     /// Whether there is a step to undo.
@@ -576,4 +545,10 @@ impl Project {
             StepOp::Created { path, .. } => !self.files.contains_key(path),
         })
     }
+}
+
+#[derive(Clone, Copy)]
+enum HistoryDir {
+    Undo,
+    Redo,
 }

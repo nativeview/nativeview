@@ -14,7 +14,9 @@ use crate::signature::{Param, component, params};
 
 use super::format::validate_props_syntax;
 
-pub(crate) use uses::{enclosing_inline_mod, plan_missing_prelude_imports, scope_already_imports};
+pub(crate) use uses::{
+    enclosing_inline_mod, plan_missing_prelude_imports, scope_already_imports, scope_declares_item,
+};
 
 /// Sorted table of `nativeview_ui` / `nativeview::prelude` components that can be auto-imported
 /// when inserted or used as a wrapper.
@@ -318,7 +320,7 @@ pub(crate) fn plan_missing_component_import(
     }
     let inline_mod = enclosing_inline_mod(lex, target_offset);
     let (scope_start, scope_end) = inline_mod.map_or((0, lex.len()), |(o, c)| (o + 1, c));
-    if uses::scope_declares_name(lex, scope_start, scope_end, trimmed)
+    if scope_declares_item(lex, scope_start, scope_end, trimmed, true)
         || scope_already_imports(lex, scope_start, scope_end, trimmed)
     {
         return None;
