@@ -34,10 +34,23 @@ struct OpenSlot {
     is_static: bool,
 }
 
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmittedOpKind {
+    OpenNode,
+    OpenSlotNode,
+    CloseNode,
+    Leaf,
+    Text,
+    Slot,
+}
+
 struct LiveBuilder<'a> {
     flat: &'a FlatTokens,
     lex: Lex<'a>,
     ops: Vec<TokenStream>,
+    #[cfg(debug_assertions)]
+    op_kinds: Vec<EmittedOpKind>,
     pool: TemplatePool,
     places: Vec<TokenStream>,
     slot_places: Vec<TokenStream>,
@@ -53,6 +66,8 @@ impl<'a> LiveBuilder<'a> {
             flat,
             lex,
             ops: Vec::new(),
+            #[cfg(debug_assertions)]
+            op_kinds: Vec::new(),
             pool: TemplatePool::default(),
             places: Vec::new(),
             slot_places: Vec::new(),
@@ -146,6 +161,8 @@ impl<'a> LiveBuilder<'a> {
                 let text_idx = self.pool.push_text(text_lit)?;
                 let style_idx = self.pool.push_style_span(self.flat, class_span)?;
                 let place_idx = self.push_place(place_span)?;
+                #[cfg(debug_assertions)]
+                self.op_kinds.push(EmittedOpKind::Text);
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::Text {
                         static_idx: #static_idx,
@@ -164,6 +181,8 @@ impl<'a> LiveBuilder<'a> {
                 };
                 let style_idx = self.pool.push_style_span(self.flat, class_span)?;
                 let place_idx = self.push_place(place_span)?;
+                #[cfg(debug_assertions)]
+                self.op_kinds.push(EmittedOpKind::Leaf);
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::Leaf {
                         static_idx: #static_idx,
@@ -185,6 +204,8 @@ impl<'a> LiveBuilder<'a> {
                     .as_ref()
                     .map_or(&[][..], |b| b.children.as_slice());
                 if children.is_empty() {
+                    #[cfg(debug_assertions)]
+                    self.op_kinds.push(EmittedOpKind::Leaf);
                     self.ops.push(quote! {
                         #view::__macro_support::BuiltOp::Leaf {
                             static_idx: #static_idx,
@@ -193,6 +214,8 @@ impl<'a> LiveBuilder<'a> {
                         }
                     });
                 } else {
+                    #[cfg(debug_assertions)]
+                    self.op_kinds.push(EmittedOpKind::OpenNode);
                     self.ops.push(quote! {
                         #view::__macro_support::BuiltOp::OpenNode {
                             static_idx: #static_idx,
@@ -203,6 +226,8 @@ impl<'a> LiveBuilder<'a> {
                     for child in children {
                         self.visit_node(child, hoist.as_deref_mut())?;
                     }
+                    #[cfg(debug_assertions)]
+                    self.op_kinds.push(EmittedOpKind::CloseNode);
                     self.ops
                         .push(quote! { #view::__macro_support::BuiltOp::CloseNode });
                 }
@@ -224,6 +249,8 @@ impl<'a> LiveBuilder<'a> {
                     shell_expr,
                     is_static,
                 });
+                #[cfg(debug_assertions)]
+                self.op_kinds.push(EmittedOpKind::OpenSlotNode);
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::OpenSlotNode {
                         slot_idx: #slot_idx,
@@ -237,6 +264,8 @@ impl<'a> LiveBuilder<'a> {
                 for child in children {
                     self.visit_node(child, hoist.as_deref_mut())?;
                 }
+                #[cfg(debug_assertions)]
+                self.op_kinds.push(EmittedOpKind::CloseNode);
                 self.ops
                     .push(quote! { #view::__macro_support::BuiltOp::CloseNode });
                 Ok(())
@@ -257,6 +286,8 @@ impl<'a> LiveBuilder<'a> {
                     let expr = lower_node(node, self.flat, None)?;
                     self.child_slots.push(ChildSlot::Attributed { attrs, expr });
                 }
+                #[cfg(debug_assertions)]
+                self.op_kinds.push(EmittedOpKind::Slot);
                 self.ops.push(quote! {
                     #view::__macro_support::BuiltOp::Slot {
                         slot_idx: #slot_idx,
@@ -303,16 +334,16 @@ pub(crate) fn lower_live_block(
     debug_assert_eq!(builder.slot_count, plan.slot_count);
     debug_assert_eq!(builder.ops.len(), plan.ops.len());
     #[cfg(debug_assertions)]
-    for (op_ts, plan_op) in builder.ops.iter().zip(&plan.ops) {
-        let s = op_ts.to_string();
-        match plan_op {
-            PlanOp::OpenNode { .. } => debug_assert!(s.contains("BuiltOp :: OpenNode")),
-            PlanOp::OpenSlotNode { .. } => debug_assert!(s.contains("BuiltOp :: OpenSlotNode")),
-            PlanOp::CloseNode => debug_assert!(s.contains("BuiltOp :: CloseNode")),
-            PlanOp::Leaf { .. } => debug_assert!(s.contains("BuiltOp :: Leaf")),
-            PlanOp::Text { .. } => debug_assert!(s.contains("BuiltOp :: Text")),
-            PlanOp::Slot { .. } => debug_assert!(s.contains("BuiltOp :: Slot")),
-        }
+    for (&kind, plan_op) in builder.op_kinds.iter().zip(&plan.ops) {
+        let expected = match plan_op {
+            PlanOp::OpenNode { .. } => EmittedOpKind::OpenNode,
+            PlanOp::OpenSlotNode { .. } => EmittedOpKind::OpenSlotNode,
+            PlanOp::CloseNode => EmittedOpKind::CloseNode,
+            PlanOp::Leaf { .. } => EmittedOpKind::Leaf,
+            PlanOp::Text { .. } => EmittedOpKind::Text,
+            PlanOp::Slot { .. } => EmittedOpKind::Slot,
+        };
+        debug_assert_eq!(kind, expected);
     }
 
     let built_hash = plan.built_hash;
